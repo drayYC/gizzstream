@@ -8,7 +8,6 @@ python-mpv
 cherrypy
 psutil
 requests
-RPi.GPIO
 adafruit-blinka
 adafruit-circuitpython-rgb-display
 Pillow

@@ -39,9 +39,9 @@ setup(
         "pre-commit",
         "pulsectl",
         "plexapi",
-        "python-mpv==0.5.2",
+        "python-mpv>=1.0",  # 0.5.x calls mpv_detach_destroy, removed in libmpv 2 (Debian 12+)
         "requests",
-        "RPi.GPIO",
+        "setuptools<81",  # pkg_resources is used at runtime; Python 3.12+ venvs no longer include setuptools
         "tenacity",
         "wheel",
     ],

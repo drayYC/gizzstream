@@ -727,11 +727,14 @@ class screen:
     def __init__(self, screen_desc, name="screen"):
         self.desc = screen_desc
         self.__set_psychedelic_row()
+        self.__set_bgr()
         x_offset = y_offset = 0
         if self.desc["psychedelic_row"]:  # handle the weird screens
             x_offset = 1
             y_offset = 1
-        cs_pin = digitalio.DigitalInOut(board.CE0)
+        # On newer kernels (Bookworm/Trixie) the SPI driver owns CE0, so claiming it
+        # as a GPIO fails with "busy". Passing cs=None lets the kernel toggle CE0.
+        cs_pin = None
         dc_pin = digitalio.DigitalInOut(board.D24)
         reset_pin = digitalio.DigitalInOut(board.D25)
         BAUDRATE = 40000000
@@ -750,6 +753,7 @@ class screen:
             height=160 + y_offset,
             x_offset=x_offset,
             y_offset=y_offset,
+            bgr=self.desc["bgr"],
         )
         self.bgcolor = color565(0, 0, 0)
         self.led = LED(config.screen_led_pin, initial_value=True)
@@ -805,6 +809,23 @@ class screen:
         except Exception:
             pass
         logger.info(f"psychedelic_row {self.desc['psychedelic_row']}")
+        return
+
+    def __set_bgr(self):
+        """Some ST7735 screens expect blue-green-red order (red and blue look swapped).
+        Enable with a line like `bgr: true` in ~/.screen_desc."""
+        if "bgr" in self.desc.keys():
+            return
+        self.desc["bgr"] = False
+        try:
+            disp_desc_path = os.path.join(os.getenv("HOME"), ".screen_desc")
+            if os.path.exists(disp_desc_path):
+                for line in open(disp_desc_path, "r").readlines():
+                    if line.lower().startswith("bgr") and ("true" in line.lower()):
+                        self.desc["bgr"] = True
+        except Exception:
+            pass
+        logger.info(f"bgr {self.desc['bgr']}")
         return
 
     @with_semaphore
