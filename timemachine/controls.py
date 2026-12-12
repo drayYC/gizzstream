@@ -235,28 +235,45 @@ class date_knob_reader:
 
     def _skip_empty_dates(self, previous_date):
         """Only land on dates that have a show.
-        Turning Day jumps to the next (or previous) show in that month.
-        Turning Month or Year jumps to the first show in the new month.
-        A month with no shows at all is left as is."""
+        Day knob: jump to the next/previous show in the same month (stay put at the ends).
+        Month knob: jump to the first show in the next month that has one (turning
+        forward) or the last show in the previous one (turning back), within the year.
+        Year knob: jump to the show nearest the same month in the new year.
+        If nothing qualifies, the date is left as is, so empty years can be passed through."""
         if self.archive is None or previous_date is None or self.date == previous_date:
             return
-        if self.fmtdate() in self.archive.tape_dates:
-            return
-        ym = self.date.strftime("%Y-%m")
-        dates = self.archive.dates
-        month_dates = dates[bisect_left(dates, f"{ym}-00") : bisect_left(dates, f"{ym}-99")]
-        if len(month_dates) == 0:
-            return
         current = self.fmtdate()
-        same_month = (previous_date.year, previous_date.month) == (self.date.year, self.date.month)
-        if same_month and self.date > previous_date:
-            later = [d for d in month_dates if d > current]
-            target = later[0] if later else previous_date.strftime("%Y-%m-%d")
-        elif same_month:
-            earlier = [d for d in month_dates if d < current]
-            target = earlier[-1] if earlier else previous_date.strftime("%Y-%m-%d")
-        else:
-            target = month_dates[0]
+        if current in self.archive.tape_dates:
+            return
+        dates = self.archive.dates
+        forward = self.date > previous_date
+
+        def between(lo, hi):  # show dates with lo <= d <= hi (ISO strings sort as dates)
+            return dates[bisect_left(dates, lo) : bisect(dates, hi)]
+
+        y, m = self.date.year, self.date.month
+        target = None
+        if (previous_date.year, previous_date.month) == (y, m):  # Day knob
+            month = between(f"{y}-{m:02d}-01", f"{y}-{m:02d}-31")
+            later = [d for d in month if d > current]
+            earlier = [d for d in month if d < current]
+            target = (later[:1] if forward else earlier[-1:]) or [previous_date.strftime("%Y-%m-%d")]
+            target = target[0]
+        elif previous_date.year == y:  # Month knob
+            if forward:
+                later = between(f"{y}-{m:02d}-01", f"{y}-12-31")
+                target = later[0] if later else previous_date.strftime("%Y-%m-%d")
+            else:
+                earlier = between(f"{y}-01-01", f"{y}-{m:02d}-31")
+                target = earlier[-1] if earlier else previous_date.strftime("%Y-%m-%d")
+        else:  # Year knob
+            year = between(f"{y}-01-01", f"{y}-12-31")
+            if year:
+                later = [d for d in year if d >= f"{y}-{m:02d}-01"]
+                target = later[0] if later else year[-1]
+        if target is None:
+            return
+        self.m.steps = int(target[5:7])
         self.d.steps = int(target[8:10])
         self._update()
 
