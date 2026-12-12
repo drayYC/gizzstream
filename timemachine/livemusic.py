@@ -707,7 +707,7 @@ def show_venue_text(arg, color=(0, 255, 255), show_id=False, offset=0, force=Fal
     TMB.scr.show_text(venue_name, TMB.scr.venue_bbox.origin(), font=TMB.scr.boldsmall, color=color, force=force)
     if len(config.optd["COLLECTIONS"]) > 1:
         TMB.scr.clear_area(TMB.scr.track1_bbox)
-        TMB.scr.show_text(artist_name, TMB.scr.track1_bbox.origin(), font=TMB.scr.boldsmall, color=color, force=True)
+        TMB.scr.show_text(artist_display_name(artist_name), TMB.scr.track1_bbox.origin(), font=TMB.scr.boldsmall, color=color, force=True)
     if num_events > 1:
         TMB.scr.show_nevents(str(num_events), force=force)
 
@@ -908,6 +908,55 @@ def _select_with_year_knob(title, options):
         sleep(0.01)
 
 
+# --- Artist switching (gizzstream) ---------------------------------------------
+# Short names for the screen. Anything not listed is split from CamelCase.
+ARTIST_NICKNAMES = {
+    "GratefulDead": "Grateful Dead",
+    "KingGizzardAndTheLizardWizard": "King Gizzard",
+}
+
+
+def artist_display_name(collection):
+    if collection in ARTIST_NICKNAMES:
+        return ARTIST_NICKNAMES[collection]
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", collection)
+
+
+def downloaded_collections():
+    """Collections whose show lists have been downloaded (metadata/<name>_ids folders)."""
+    try:
+        names = [d[: -len("_ids")] for d in os.listdir(config.DB_PATH) if d.endswith("_ids")]
+    except Exception:
+        names = []
+    for c in config.optd["COLLECTIONS"]:  # also include anything currently configured
+        if c not in names:
+            names.append(c)
+    return sorted(names, key=lambda c: artist_display_name(c).lower())
+
+
+def choose_artist():
+    """Menu: pick one artist or All. Returns the new COLLECTIONS list, or None to cancel."""
+    collections = downloaded_collections()
+    labels = ["Cancel", "All"] + [artist_display_name(c) for c in collections]
+    choice = _select_with_year_knob("Artist", labels)
+    if choice in [None, "Cancel"]:
+        return None
+    if choice == "All":
+        return collections
+    return [collections[labels.index(choice) - 2]]
+
+
+def restart_with_collections(collections):
+    """Save the new COLLECTIONS and restart this program so the archive reloads."""
+    logger.info(f"Switching COLLECTIONS to {collections}")
+    config.optd["COLLECTIONS"] = collections
+    config.save_options(config.optd.copy())
+    TMB.scr.show_text("Loading\n" + "\n".join(artist_display_name(c) for c in collections[:3]), clear=True, force=True)
+    sys.stdout.flush()
+    # Replace this process with a fresh copy. GPIO lines and mpv are released on exec.
+    os.execv(sys.executable, [sys.executable] + sys.argv)
+
+
 def run_month_menu(current_state):
     global MENU_ACTIVE, MENU_SUPPRESS_UNTIL
     resume_playback_on_exit = False
@@ -930,9 +979,18 @@ def run_month_menu(current_state):
             resume_playback_on_exit = True
 
         while True:
-            selection = _select_with_year_knob("Menu", ["Cancel", "Update code", "Shutdown", "Restart", "Info"])
+            selection = _select_with_year_knob("Menu", ["Cancel", "Artist", "Update code", "Shutdown", "Restart", "Info"])
             if selection in [None, "Cancel"]:
                 break
+
+            if selection == "Artist":
+                new_collections = choose_artist()
+                if new_collections is None or sorted(new_collections) == sorted(config.optd["COLLECTIONS"]):
+                    continue
+                shutdown_or_restart = True
+                current_state.player.stop()
+                restart_with_collections(new_collections)
+                return
 
             if selection == "Update code":
                 launched_update = True

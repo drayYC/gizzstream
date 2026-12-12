@@ -75,3 +75,16 @@ Pi's 3.5mm jack, a USB DAC, or Sonos instead.
 
 Not yet adapted: the systemd services in `timemachine/bin/` (they assume a
 `deadhead` user, `wpa_supplicant` and PulseAudio; Trixie uses NetworkManager).
+
+## gizzstream additions
+
+- **Artist menu.** Press the Month knob for the menu, choose **Artist**, then pick
+  **All** or one artist with the Year knob and press Select. The choice is saved
+  to `COLLECTIONS` in `~/.timemachine_options.txt` and the program restarts itself
+  to load that archive. The list contains every collection that has been
+  downloaded (folders named `timemachine/metadata/<collection>_ids`).
+- **Adding an artist.** Add its archive.org collection name to `COLLECTIONS` once
+  (comma-separated), run `timemachine`, and it is downloaded and appears in the
+  Artist menu from then on. To find a collection name, run
+  `curl -s https://archive.org/metadata/<any-show-identifier>/metadata/collection`.
+- **Short names on screen** come from `ARTIST_NICKNAMES` in `timemachine/livemusic.py`.
