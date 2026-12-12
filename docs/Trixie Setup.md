@@ -73,8 +73,32 @@ Pi's 3.5mm jack, a USB DAC, or Sonos instead.
    timemachine
    ```
 
-Not yet adapted: the systemd services in `timemachine/bin/` (they assume a
-`deadhead` user, `wpa_supplicant` and PulseAudio; Trixie uses NetworkManager).
+7. Start on boot. The upstream services in `timemachine/bin/` assume a
+   `deadhead` user, `wpa_supplicant` and PulseAudio, none of which apply on Trixie
+   (it uses NetworkManager, and mpv plays straight to ALSA). Use the Trixie
+   version instead, which runs as you, from your venv:
+   ```
+   source ~/tm-env/bin/activate
+   ~/gizzstream/timemachine/bin/trixie/install_service.sh
+   sudo systemctl start timemachine
+   ```
+   The script writes `/etc/systemd/system/timemachine.service` with your user
+   name and venv path filled in, and enables it. Re-run it if you move the venv.
+
+   Day-to-day commands:
+   ```
+   systemctl status timemachine            # is it running?
+   journalctl -u timemachine -f            # watch its log live (Ctrl+C to stop watching)
+   sudo systemctl restart timemachine      # restart after a git pull
+   sudo systemctl stop timemachine         # stop it, e.g. to run `timemachine` by hand
+   sudo systemctl disable timemachine      # stop it starting at boot
+   ```
+   Only one copy can own the knobs and screen, so stop the service before running
+   `timemachine` by hand. The Artist menu's self-restart works under the service
+   (the process replaces itself, so systemd sees the same program keep running).
+
+Not yet adapted for Trixie: `connect_network`, `serve_options`, `update` and
+`calibrate` services, so the menu's **Update code** does nothing yet.
 
 ## gizzstream additions
 

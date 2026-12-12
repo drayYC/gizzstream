@@ -1,0 +1,31 @@
+# Start the Time Machine at boot on Raspberry Pi OS Trixie.
+#
+# Do not copy this file by hand: install_service.sh fills in __USER__,
+# __HOME__ and __VENV__ for the person who runs it and installs it as
+# /etc/systemd/system/timemachine.service.
+#
+# Differences from ../timemachine.service (upstream, Bullseye/Bookworm image):
+# - runs as your own user instead of a "deadhead" user
+# - waits for NetworkManager's network-online.target instead of
+#   connect_network.service (which drives wpa_supplicant, not used on Trixie)
+# - no PulseAudio: mpv plays straight to ALSA (the Pi headphone jack)
+
+[Unit]
+Description=Live Music Time Machine (gizzstream)
+Wants=network-online.target
+After=network-online.target sound.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__HOME__
+# Print log lines to the journal as they happen instead of in buffered chunks
+Environment=PYTHONUNBUFFERED=1
+# The venv's own script already points at the venv's Python, so no "activate" is needed
+ExecStart=__VENV__/bin/timemachine
+# If it crashes, start it again after 5 seconds (but not after a clean exit)
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
