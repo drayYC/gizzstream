@@ -19,7 +19,7 @@ import logging
 import os
 import string
 import subprocess
-from bisect import bisect
+from bisect import bisect, bisect_left
 from threading import BoundedSemaphore, Event
 from time import sleep
 from typing import Callable
@@ -228,7 +228,36 @@ class date_knob_reader:
         return f'Date Knob Says: {self.date.strftime("%Y-%m-%d")}. {avail}'
 
     def update(self):
+        previous_date = self.date
         self.shownum = 0
+        self._update()
+        self._skip_empty_dates(previous_date)
+
+    def _skip_empty_dates(self, previous_date):
+        """Only land on dates that have a show.
+        Turning Day jumps to the next (or previous) show in that month.
+        Turning Month or Year jumps to the first show in the new month.
+        A month with no shows at all is left as is."""
+        if self.archive is None or previous_date is None or self.date == previous_date:
+            return
+        if self.fmtdate() in self.archive.tape_dates:
+            return
+        ym = self.date.strftime("%Y-%m")
+        dates = self.archive.dates
+        month_dates = dates[bisect_left(dates, f"{ym}-00") : bisect_left(dates, f"{ym}-99")]
+        if len(month_dates) == 0:
+            return
+        current = self.fmtdate()
+        same_month = (previous_date.year, previous_date.month) == (self.date.year, self.date.month)
+        if same_month and self.date > previous_date:
+            later = [d for d in month_dates if d > current]
+            target = later[0] if later else previous_date.strftime("%Y-%m-%d")
+        elif same_month:
+            earlier = [d for d in month_dates if d < current]
+            target = earlier[-1] if earlier else previous_date.strftime("%Y-%m-%d")
+        else:
+            target = month_dates[0]
+        self.d.steps = int(target[8:10])
         self._update()
 
     def _update(self):

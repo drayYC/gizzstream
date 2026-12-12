@@ -88,3 +88,8 @@ Not yet adapted: the systemd services in `timemachine/bin/` (they assume a
   Artist menu from then on. To find a collection name, run
   `curl -s https://archive.org/metadata/<any-show-identifier>/metadata/collection`.
 - **Short names on screen** come from `ARTIST_NICKNAMES` in `timemachine/livemusic.py`.
+- **Skip empty dates.** Turning Day jumps to the next (or previous) date with a
+  show in that month; turning Month or Year lands on the first show of the new
+  month. Months with no shows at all are left as they are.
+- **Menus** show a solid highlight bar on the current choice and an `n/total`
+  hint when the list is longer than the screen.

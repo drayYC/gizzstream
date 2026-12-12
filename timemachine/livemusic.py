@@ -868,9 +868,15 @@ def _render_menu(title, options, selected_idx, scroll_offset=0):
     visible = options[scroll_offset : scroll_offset + MENU_VISIBLE_ITEMS]
     for row, option in enumerate(visible):
         actual_idx = scroll_offset + row
-        color = (0, 180, 255) if actual_idx == selected_idx else (255, 255, 255)
-        prefix = ">" if actual_idx == selected_idx else " "
-        TMB.scr.show_text(f"{prefix}{option}", loc=(0, y_start + 24 * row), font=TMB.scr.boldsmall, color=color, force=False)
+        selected = actual_idx == selected_idx
+        y = y_start + 24 * row
+        if selected:  # solid highlight bar so the current choice is obvious
+            TMB.scr.draw.rectangle((0, y, TMB.scr.width - 1, y + 22), fill=(0, 90, 170))
+        color = (255, 255, 0) if selected else (255, 255, 255)
+        prefix = ">" if selected else " "
+        TMB.scr.show_text(f"{prefix}{option}", loc=(0, y), font=TMB.scr.boldsmall, color=color, force=False)
+    if len(options) > MENU_VISIBLE_ITEMS:  # position hint, e.g. 3/6
+        TMB.scr.show_text(f"{selected_idx + 1}/{len(options)}", loc=(TMB.scr.width - 34, 0), font=TMB.scr.smallfont, color=(150, 150, 150), force=False)
     TMB.scr.refresh(force=True)
 
 
