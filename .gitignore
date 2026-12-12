@@ -37,3 +37,7 @@ cld_env
 dist
 timemachine/metadata/vcs/*
 vvvscode/*
+.claude/settings.json
+plans/*/.approved
+plans/*/coding-flow-state.md
+plans/*/validation/results/
