@@ -13,6 +13,7 @@ Steps marked ✅ have been tested on real hardware.
 | `RPi.GPIO` needs compiling and nothing imports it (gpiozero uses lgpio) | dropped from requirements |
 | The kernel SPI driver owns CE0, so `DigitalInOut(board.CE0)` fails as "busy" | pass `cs=None` and let the kernel drive CE0 |
 | Some ST7735 boards show red and blue swapped | add `bgr : true` to `~/.screen_desc` |
+| `/tmp` is now its own tmpfs, so saving the show list with `os.rename` from `/tmp` failed silently ("All archives ... are empty") | write temp files next to the target and use `os.replace` |
 | `config.txt` moved to `/boot/firmware/`, so `board_version.sh` reported a v1 board and moved Rewind to GPIO3 (the power button) | check `/boot/firmware/config.txt` first |
 
 ## Pin map (Time Machine v2.1 PCB) ✅

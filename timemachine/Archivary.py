@@ -124,12 +124,15 @@ class BaseTapeDownloader(abc.ABC):
             if n_period_tapes_added > 0:  # NOTE This condition prevents updates for _everything_ unless there are new tapes.
                 logger.info(f"Writing {len(period_tapes)} tapes to {outpath}")
                 try:
-                    tmpfile = tempfile.mkstemp(".json")[1]
-                    json.dump(period_tapes, open(tmpfile, "w"), indent=2)
-                    os.rename(tmpfile, outpath)
+                    # Write the temp file next to the target: os.rename can't cross filesystems,
+                    # and /tmp is a separate tmpfs on Debian 13 (Trixie).
+                    fd, tmpfile = tempfile.mkstemp(".json", dir=iddir)
+                    with os.fdopen(fd, "w") as f:
+                        json.dump(period_tapes, f, indent=2)
+                    os.replace(tmpfile, outpath)
                     logger.debug(f"renamed {tmpfile} to {outpath}")
-                except Exception:
-                    logger.debug(f"removing {tmpfile}")
+                except Exception as e:
+                    logger.warning(f"Failed to write {outpath}: {e}. Removing {tmpfile}")
                     os.remove(tmpfile)
         if n_tapes_added > 0:
             logger.info(f"added {n_tapes_added} tapes by period")
@@ -713,11 +716,12 @@ class IATapeDownloader(BaseTapeDownloader):
 
         collection_path = os.path.join(os.getenv("HOME"), ".etree_collection_names.json")
         try:
-            tmpfile = tempfile.mkstemp(".json")[1]
-            json.dump(j, open(tmpfile, "w"))
-            os.rename(tmpfile, collection_path)
-        except Exception:
-            logger.debug(f"removing {tmpfile}")
+            fd, tmpfile = tempfile.mkstemp(".json", dir=os.path.dirname(collection_path))
+            with os.fdopen(fd, "w") as f:
+                json.dump(j, f)
+            os.replace(tmpfile, collection_path)
+        except Exception as e:
+            logger.warning(f"Failed to write {collection_path}: {e}. Removing {tmpfile}")
             os.remove(tmpfile)
         logger.info(f"saved {current_rows} collection names to {collection_path}")
         return j
