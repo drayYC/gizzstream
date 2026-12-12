@@ -126,8 +126,10 @@ def normalize_plex_servers(raw):
 def save_options(optd_to_save):
     logger.debug(f"in save_options. optd {optd_to_save}")
     options = {}
-    f = open(OPTIONS_PATH, "r")
-    tmpd = json.loads(f.read())
+    tmpd = {}
+    if os.path.exists(OPTIONS_PATH):  # a fresh install has no options file yet
+        with open(OPTIONS_PATH, "r") as f:
+            tmpd = json.loads(f.read())
     if optd_to_save["COLLECTIONS"] == None:
         optd_to_save["COLLECTIONS"] = tmpd["COLLECTIONS"]
     for arg in optd_to_save.keys():
