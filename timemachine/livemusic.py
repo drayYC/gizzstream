@@ -91,6 +91,34 @@ def sequential(func):
     return inner
 
 
+def button_handler(func):
+    """Run a button handler one at a time, in its own thread.
+
+    gpiozero (with the lgpio pin factory) delivers every pin callback from a single
+    thread. A handler that blocks on free_event there freezes ALL knobs and buttons,
+    e.g. pressing a knob while a menu holds free_event made the menu stop scrolling.
+    So handlers run in their own thread, and are ignored while a menu is open."""
+
+    def run(*args, **kwargs):
+        free_event.wait()
+        free_event.clear()
+        try:
+            func(*args, **kwargs)
+        except Exception:
+            logger.exception(f"error in {func.__name__}")
+        finally:
+            free_event.set()
+
+    def inner(*args, **kwargs):
+        if MENU_ACTIVE:
+            logger.debug(f"ignoring {func.__name__} while menu is active")
+            return
+        threading.Thread(target=run, args=args, kwargs=kwargs, daemon=True).start()
+
+    inner.__name__ = func.__name__
+    return inner
+
+
 def load_saved_state(state):
     """This function loads a subset of the fields from the state, which was saved with json"""
     state_path = os.path.join(config.DB_PATH, "etree_state.json")
@@ -263,7 +291,7 @@ def select_current_date(state, autoplay=True):
     return state
 
 
-@sequential
+@button_handler
 def select_button(button, state):
     if MENU_ACTIVE or datetime.datetime.now() < MENU_SUPPRESS_UNTIL:
         return
@@ -286,7 +314,7 @@ def select_button(button, state):
     return
 
 
-@sequential
+@button_handler
 def select_button_longpress(button, state):
     if MENU_ACTIVE or datetime.datetime.now() < MENU_SUPPRESS_UNTIL:
         return
@@ -321,7 +349,7 @@ def select_button_longpress(button, state):
     TMB.select_event.set()
 
 
-@sequential
+@button_handler
 def play_pause_button(button, state):
     current = state.get_current()
     logger.debug("pressing play_pause")
@@ -354,7 +382,7 @@ def play_pause_button(button, state):
     playstate_event.set()
 
 
-@sequential
+@button_handler
 def play_pause_button_longpress(button, state):
     global venue_counter
     logger.debug(" longpress of play_pause -- choose random date and play it")
@@ -383,7 +411,7 @@ def play_pause_button_longpress(button, state):
     playstate_event.set()
 
 
-@sequential
+@button_handler
 def stop_button(button, state):
     current = state.get_current()
     if current["PLAY_STATE"] in [config.READY, config.INIT, config.STOPPED]:
@@ -400,7 +428,7 @@ def stop_button(button, state):
     playstate_event.set()
 
 
-@sequential
+@button_handler
 def stop_button_longpress(button, state):
     logger.debug(" longpress of stop button -- loading options menu")
     pixels = TMB.scr.image.tobytes()
@@ -422,7 +450,7 @@ def stop_button_longpress(button, state):
         # exit()
 
 
-@sequential
+@button_handler
 def rewind_button(button, state):
     logger.debug("press of rewind")
     current = state.get_current()
@@ -436,14 +464,14 @@ def rewind_button(button, state):
         state.player.prev()
 
 
-@sequential
+@button_handler
 def rewind_button_longpress(button, state):
     logger.debug("longpress of rewind")
     while button.is_held:
         state.player.fseek(-15)
 
 
-@sequential
+@button_handler
 def ffwd_button(button, state):
     logger.debug("press of ffwd")
     current = state.get_current()
@@ -458,14 +486,14 @@ def ffwd_button(button, state):
     return
 
 
-@sequential
+@button_handler
 def ffwd_button_longpress(button, state):
     logger.debug("longpress of ffwd")
     while button.is_held:
         state.player.fseek(30)
 
 
-@sequential
+@button_handler
 def month_button(button, state):
     global MENU_ACTIVE, MENU_THREAD
     if MENU_ACTIVE:
@@ -475,7 +503,7 @@ def month_button(button, state):
     MENU_THREAD.start()
 
 
-@sequential
+@button_handler
 def month_button_longpress(button, state):
     logger.debug(f"long pressing month_button")
     pixels = TMB.scr.image.tobytes()
@@ -498,7 +526,7 @@ def month_button_longpress(button, state):
         TMB.scr.refresh(force=True)
 
 
-@sequential
+@button_handler
 def day_button(button, state):
     sleep(button._hold_time * 1.01)
     if button.is_pressed or button.is_held:
@@ -513,7 +541,7 @@ def day_button_longpress(button, state):
     TMB.scr.sleep()
 
 
-@sequential
+@button_handler
 def year_button(button, state):
     sleep(button._hold_time)
     if button.is_pressed:
@@ -542,7 +570,7 @@ def year_button(button, state):
     stagedate_event.set()
 
 
-@sequential
+@button_handler
 def year_button_longpress(button, state):
     sleep(button._hold_time)
     if not button.is_held:
@@ -897,6 +925,7 @@ def _select_with_year_knob(title, options):
         current_steps = TMB.y.steps
         delta = current_steps - previous_steps
         if delta != 0:
+            logger.debug(f"menu {title}: year knob steps {current_steps} (delta {delta})")
             selected_idx = divmod(selected_idx + delta, len(options))[1]
             previous_steps = current_steps
             # Scroll window: keep selected item visible
