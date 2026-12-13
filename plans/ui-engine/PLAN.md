@@ -1,0 +1,40 @@
+# Plan: ui-engine
+
+Order of work for `plans/ui-engine/spec.md`. The spec says what; this says who, where and in what order. Each build task is one engineer dispatch.
+
+**Check** below means, from the repo root: `~/.venvs/gizzstream/bin/python -m pytest test/ -q`, with nothing failing or skipped.
+
+**One test run at a time.** There is one checkout. Two pairs of tasks touch no common file and may be written in parallel: T3 with T4, and T8 with T9. Even then, only one agent runs **Check** or any other program from this repo at a time; the orchestrator says who goes first.
+
+**Test names** are fixed by the key table in spec section 7. The validation check reads those names.
+
+**Every engineer reads** the spec in full, and the part of the reference being ported: `plans/ui-engine/design/gizz_viz.py`, `gizz_ui.py` lines 1-125 and 160-275, `tools/pi_bench.py`. Run anything that imports the reference with `python -B`. Nobody edits `plans/ui-engine/design/`.
+
+| # | Task | Files | Requirements | Done when | Risk and watch-for | Owner | After |
+|---|---|---|---|---|---|---|---|
+| T0 | Validation plan and pin | `plans/ui-engine/validation/`, the pin line in `spec.md` | all agent-run checks | `validate.sh pin ui-engine` succeeds | Pin after review changes are in. Take the keys from spec section 7 | architect | - |
+| T1 | Review the spec and this plan | none | all | Findings settled or answered in `AMENDMENTS.md` | Sections 4 and 6 need the closest reading | reviewer | T0 |
+| T2 | **Owner approves** the spec | none | all | Approval recorded by the owner | No code before this | owner | T1 |
+| T3 | (The orchestrator first creates branch `build/ui-engine` and records the SHA-256 of every file in `design/`.) Fonts, licences, packaging | `timemachine/fonts/` (six copies and `README.md`), `setup.py`, `requirements.txt`, `test/test_ui_engine.py` (new) | R20-R22, R32 (hashes) | Check; `cmp` shows each copy equals its source; `test_packaging` passes | Copy bytes, do not re-save. Leave `timemachine/fonts/__init__.py` alone. `setup.py` names each file by hand | engineer | T2 |
+| T4 | Golden fixture and its generator | `test/fixtures/make_ui_engine_golden.py`, `test/fixtures/ui_engine_golden.npz.xz` (new) | R29, R30 | The command in R30 writes the file; a second run gives equal arrays; it is under 500,000 bytes; reading it back gives the reference's frames; report the size | A fresh scene per time for the 54 frames, one kept scene for each sequence. Never import `render_all` or `timemachine`. Offsets: `to_panel` takes x first, `rgb_to_panel` takes y first. Include the six `_curve` arrays (float64) and the `fog()` and `smooth_rgb()` digests. The architect's trial file was 489,604 bytes, so keep R29's layout | engineer | T2 |
+| T5 | `viz.py` core, `theme.py`, `__init__.py` | `timemachine/ui/__init__.py`, `theme.py`, `viz.py` (new), `test/test_ui_engine.py` | R1, R3-R5 (`band`, `year_range`), R7, R9 (`Rand`), R15, R18, R19, R31 | Check; keys `parity_luts`, `parity_to_panel`, `parity_band`, `rand_known_values`, `unknown_hue_avoids_amber`, `known_names_from_table`, `fonts_load`, `fixture_size` pass | Do not merge the two dither functions. Keep each float type where it is. `show_scenes` and `make_scene` are written here with their local import, and tested in T6 | engineer | T3, T4 |
+| T6 | `scenes.py` and the float spy | `timemachine/ui/scenes.py` (new), `viz.py`, `test/test_ui_engine.py` | R2, R5, R6 (`scenes`), R8-R14, R18, R19, section 6 | Check; keys `parity_frames`, `parity_trails_sequences`, `parity_show_scenes`, `parity_texture`, `deterministic`, `scene_shapes`, `no_float_allocation`, `float_spy_catches`, `panel_bytes`, `overrides_win` pass, with `test_parity_trails_sequences__curve_points` among them. Run the spy once on the reference's `Trails` and report the count | Order of random draws. `Trails` buffers come after the draws. If a frame differs, find the first table that differs; do not loosen the test | engineer | T5 |
+| T7 | `records.py` | `timemachine/ui/records.py` (new), `test/test_ui_engine.py` | R2, R8, R16-R19 | Check; keys `parity_record`, `parity_digests` (with `test_parity_digests__fog`), `art_cache`, `import_order` pass; `import_order` covers all four modules | The final cast cuts, it does not round. The cache is shared by all tests, so clear it around cache tests | engineer | T6 |
+| T8 | `tools/pi_bench.py` | `tools/pi_bench.py` (new), `test/test_ui_engine.py` | R23-R26 | Check; the three `pi_bench` keys pass; `~/.venvs/gizzstream/bin/python tools/pi_bench.py` prints the block; report its timings | The fake display has no `_block`; the test adds one and removes it after. Never run `--screen` from the command line on the Mac. No hardware import outside the `--screen` path | engineer | T7 |
+| T9 | Docs | `docs/UI.md` (new), `DEVELOP.md` | R27, R28 | Every point in R27 is covered; the `DEVELOP.md` diff is one new line and one changed line (only the new line if the owner says so at approval, spec section 9) | The example scene uses this package's names (`u8`, not `_u8`). Plain words; readers include new contributors | engineer | T7 |
+| T10 | Test the document's example scene | `test/test_ui_engine.py` | R27 (`docs_example_scene`) | Check; every key in spec section 7 has a passing test | Read the code block out of `docs/UI.md`, so the page cannot drift. Dispatch it as the end of whichever of T8 and T9 finishes last | engineer | T8, T9 |
+| T11 | Code review, then fixes | the diff | all, R32; spec section 10 | No open finding; the `design/` hashes equal those recorded in T3 | Look hardest at R18, R19, float arrays the spy cannot see, and tests that could pass on a wrong port. Confirm `..__curve_points` and `..__fog` exist: V1 does not look for them | reviewer, engineer | T10 |
+| T12 | Run the validation plan | none | all agent-run checks | A verdict per check | Run once, in the foreground | validator | T11 |
+| T13 | **Phase 8**: read the validation result | none | all | No check is FAIL and no behaviour-level question is open: say so in one line and go on. Otherwise stop for the owner, and record the answer | H1 and H2 are still pending here and do not stop the build. They come in T15: the Pi can only fetch the branch once it is pushed | orchestrator; owner only on a stop | T12 |
+| T14 | `REPORT.md`, then **Close (Phase 12)**: commit, push `build/ui-engine`, open the pull request | `plans/ui-engine/REPORT.md` | the brief's six questions | All six answered in order; the branch is on the remote; the pull request is open and not merged, and it lists H1 and H2 with their `record` phrases | First run `find plans/ui-engine -name .DS_Store`. Close would commit one found there; ask the owner to delete it. `plans/.DS_Store` stays untracked by itself | orchestrator | T13 |
+| T15 | **H1 and H2 on the box**, then the owner merges | none | human checks H1 and H2 in `validation/plan.json` | Before the merge, the owner has typed `record ui-engine H1 pass` or `record ui-engine H1 fail`, and the same for H2 | The Pi may be on another branch than `main`: note it before the checkout. A failed check is fixed on the branch before the merge; validation runs again, then the check is repeated and recorded again | owner | T14 |
+
+Engineers leave their changes uncommitted. Close makes the commit.
+
+**Where `REPORT.md`'s answers come from**: 1 module map, T5-T7; 2 differences from the reference, T5-T8 (each engineer lists them: the `Trails` buffers, the renamed helpers, the overrides arguments, `clear_art`, the local imports, and any other); 3 fixture, T4; 4 timings, T8; 5 float check, T6; 6 Pi commands, the brief's Validation section plus the return to `main`.
+
+**Assumptions the plan rests on**
+- numpy 2.5.5 and Pillow 13.0.0 stay in the Mac's test venv for the whole build. If either changes after T4, regenerate the fixture from the reference before judging a parity failure.
+- No git hook is installed in this clone, so nothing rewrites `design/` at commit time.
+
+**Unknown left for the owner checks**: real frame rates, color order and tearing on unit 1.

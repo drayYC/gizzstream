@@ -44,7 +44,7 @@ cannot be imported on a Mac. `test/conftest.py` replaces them with fakes before 
 or audio. Create the environment once:
 
 ```
-python3.13 -m venv ~/.venvs/gizzstream && ~/.venvs/gizzstream/bin/pip install pytest Pillow tenacity requests psutil "setuptools<81"
+python3.13 -m venv ~/.venvs/gizzstream && ~/.venvs/gizzstream/bin/pip install pytest Pillow numpy tenacity requests psutil "setuptools<81"
 ```
 
 Run the tests from the repository root (no editable install needed):
@@ -57,3 +57,4 @@ Run the tests from the repository root (no editable install needed):
   `<test name>.png` in that folder (created if missing). Unset, nothing is written.
 - `GIZZ_ARCHIVE_TESTS=1`: also runs `test/test_archivary.py`, which is not collected otherwise.
   Those tests use the network, run `sudo` and delete cached tape metadata files, so use this only on a machine you trust with that.
+- The new UI engine (`timemachine/ui/`) is described in `docs/UI.md`.
