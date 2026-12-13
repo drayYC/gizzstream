@@ -1,0 +1,74 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "sonos",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: test_sonos.py has a passing test for each of the brief's 20 behaviours, none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/sonos/validation/v1-sonos-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test from test/test_sonos.py passed" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/sonos/validation/v1-sonos-tests-pass.py", "--xml", "plans/sonos/validation/v1-planted-pass.xml"],
+        "from": "synthetic"
+      },
+      "timeout_s": 90
+    },
+    {
+      "id": "H1",
+      "title": "The Speaker menu lists the household's Sonos rooms",
+      "kind": "human",
+      "human": {
+        "look_at": "Do H1 to H6 once the pull request for build/sonos is open, and before you merge it. First put the build on the Pi. (1) Log in to the Pi and run `cd ~/gizzstream && git branch --show-current`. Write the answer down: it may be `trixie` or `main`, and you need it to go back. (2) Run `cd ~/gizzstream && git fetch && git checkout build/sonos && ~/tm-env/bin/pip install soco==0.33.0 && sudo systemctl restart timemachine`. If git refuses to switch, or pip reports an error, stop and report what it says. (3) When the box is ready, press the Month knob, turn the Year knob to Speaker and press Select. To go back after all six checks: choose This box in the Speaker menu, then run `cd ~/gizzstream && git checkout <the branch you wrote down> && sudo systemctl restart timemachine`.",
+        "pass_when": "Speaker is right after Artist in the menu. The screen says `Searching...`, then within about 10 seconds lists Cancel, This box, and every Sonos room in the house in name order. A long name may run off the edge of the screen."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "Choosing a room plays the show there, and the screen follows the tracks",
+      "kind": "human",
+      "human": {
+        "look_at": "With the build on the Pi (see H1): in the Speaker menu choose a Sonos room. After the box restarts, pick a show with the knobs, press Select, then Play/Pause if it is not already playing. Let one track run into the next, or press FFwd near the end of a track and wait. This replaces whatever was in that room's Sonos queue and turns its shuffle and repeat off.",
+        "pass_when": "The box restarts by itself after you choose the room. The show plays on that room and not from the headphone jack. When the room moves to the next track, the track title on the box changes to match within a few seconds."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "The buttons control the room, and the Sonos app's changes reach the screen",
+      "kind": "human",
+      "human": {
+        "look_at": "With a show playing on a Sonos room: (1) press Play/Pause twice; (2) go to a later track, press Stop, then Play/Pause; (3) press FFwd, then Rewind; (4) hold FFwd for about 6 seconds, then hold Rewind for about 6 seconds; (5) in the Sonos app, skip to the next track; (6) in the Sonos app, pause the show, wait 5 seconds, then press Play/Pause on the box once.",
+        "pass_when": "Each press reaches the room within about 2 seconds. (1) It pauses, then resumes at the same place. (2) It stops, then starts again from track 1. (3) It goes to the next track, then the one before. (4) Holding FFwd jumps ahead about 30 seconds at a time, and Rewind back about 15 seconds at a time, about every 2 seconds. Rewind stops at the start of the track. (5) The title on the box changes to the new track within a few seconds. (6) The box shows paused within about 3 seconds, and one press resumes."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "This box plays through the headphone jack as before",
+      "kind": "human",
+      "human": {
+        "look_at": "With the box set to a Sonos room (after H2 or H3): in the Speaker menu choose This box. After the box restarts, play a show with headphones or a speaker in the Pi's headphone jack, and try Play/Pause, FFwd, Rewind and Stop.",
+        "pass_when": "The box restarts by itself, the show plays from the jack and not on the Sonos room, the buttons work, and it sounds as it did before this build, at its usual volume."
+      }
+    },
+    {
+      "id": "H5",
+      "title": "A room that does not exist falls back to the jack with a message",
+      "kind": "human",
+      "human": {
+        "look_at": "Do H2 first, so the setting is saved. On the Pi run `sudo systemctl stop timemachine`, then `sed -i 's/\"SONOS_SPEAKER\": \".*\"/\"SONOS_SPEAKER\": \"No Such Room\"/' ~/.timemachine_options.txt`, then `grep SONOS_SPEAKER ~/.timemachine_options.txt` (it must show No Such Room), then `sudo systemctl start timemachine`. Watch the screen while it starts, then play a show. Afterwards choose This box or your room in the Speaker menu to put the setting right.",
+        "pass_when": "The box starts and does not hang: it searches for about 10 seconds at most. After the Powered by screen it shows `Sonos No Such Room not found` for about 4 seconds, long enough to read. The show plays through the headphone jack."
+      }
+    },
+    {
+      "id": "H6",
+      "title": "A King Gizzard show with lossless files plays as FLAC and starts quickly",
+      "kind": "human",
+      "human": {
+        "look_at": "With the box set to a Sonos room, choose King Gizzard in the Artist menu. Play the show of 2022-10-05 (it has 16-bit/44.1 kHz FLAC). Time it from pressing Select until you hear music, and press Play/Pause at once if it does not start by itself. Then open the track's info in the Sonos app. If it does not say FLAC, try 2022-10-22 (24-bit/48 kHz): the box may have picked a different recording of the first show.",
+        "pass_when": "The Sonos app's track info shows FLAC, and the music starts within about 10 seconds."
+      }
+    }
+  ]
+}

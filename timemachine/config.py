@@ -80,6 +80,7 @@ def default_options():
     d["DEFAULT_START_TIME"] = datetime.time(15, 0)
     d["TIMEZONE"] = "America/New_York"
     d["PLEX_SERVERS"] = []
+    d["SONOS_SPEAKER"] = ""
     return d
 
 
