@@ -1,0 +1,935 @@
+"""
+Play Grateful Dead Time Machine shows on a Sonos room instead of the headphone jack.
+"""
+import collections
+import json
+import logging
+import math
+import threading
+import time
+import urllib.parse
+
+import requests
+
+from timemachine import Archivary, GD
+
+logger = logging.getLogger(__name__)
+
+# SoCo's own default is 20 s, which would freeze the buttons on an unreachable room.
+REQUEST_TIMEOUT = 5.0
+SEARCH_TRY_SECONDS = 5.0
+PLAYER_SEARCH_SECONDS = 10.0
+# Adding a track is the one request with its own limit: a long show needs a little more room.
+ADD_TIMEOUT = 10
+
+# Shorten is left out on purpose: Sonos cannot play it.
+LOSSY_FORMATS = ["VBR MP3", "MP3", "Ogg Vorbis"]
+LOSSLESS_FORMATS = ["Flac", "24bit Flac"]
+HEADER_BYTES = 512
+HEADER_SECONDS = 6.0
+DOWNLOAD_PREFIX = "https://archive.org/download/"
+# Sonos plays FLAC up to 48 kHz and 24 bit.
+FLAC_MAX_RATE = 48000
+FLAC_MAX_BITS = 24
+
+
+def soco_discover(timeout):
+    """Ask the network for speakers. Returns a set, empty when none answer."""
+    import soco
+
+    soco.config.REQUEST_TIMEOUT = REQUEST_TIMEOUT
+    return soco.discover(timeout=timeout) or set()
+
+
+def _named_rooms(speakers):
+    """One (name, speaker) per room name, sorted without regard to case."""
+    rooms = {}
+    for speaker in speakers or ():
+        try:
+            name = speaker.player_name
+        except Exception as e:
+            logger.warning(f"Skipping a speaker whose name could not be read: {_describe(e)}")
+            continue
+        if isinstance(name, str) and name not in rooms:
+            rooms[name] = speaker
+    return sorted(rooms.items(), key=lambda room: (room[0].lower(), room[0]))
+
+
+def _match_room(rooms, want):
+    """The room called `want`: an exact name first, then ignoring case and outer spaces."""
+    for name, speaker in rooms:
+        if name == want:
+            return name, speaker
+    loose = want.strip().casefold()
+    for name, speaker in rooms:
+        if name.strip().casefold() == loose:
+            return name, speaker
+    return None
+
+
+def find_rooms(discover=soco_discover, want=None, deadline=10.0, pause=1.0):
+    """Sorted [(name, speaker)], found within `deadline` seconds whatever `discover` does.
+
+    The search runs in a daemon thread because a speaker can hang while its name is read.
+    It repeats until a room (the `want` room, when given) is found, since the network may
+    not be up yet at power-on.
+    """
+    end = time.monotonic() + deadline
+    over = threading.Event()
+    seen = []
+
+    def search():
+        while not over.is_set():
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            try:
+                rooms = _named_rooms(discover(min(SEARCH_TRY_SECONDS, left)))
+            except ImportError:
+                logger.info("soco is not installed, so no Sonos rooms are offered")
+                return
+            except Exception as e:
+                logger.warning(f"Sonos search failed: {_describe(e)}")
+                rooms = []
+            if over.is_set():
+                return
+            if rooms:
+                seen[:] = [rooms]
+                if want is None or _match_room(rooms, want):
+                    return
+            over.wait(max(0.0, min(pause, end - time.monotonic())))
+
+    thread = threading.Thread(target=search, daemon=True, name="sonos-search")
+    thread.start()
+    thread.join(deadline)
+    over.set()
+    return list(seen[0]) if seen else []
+
+
+def saved_speaker(optd):
+    """The saved room name, or "" for the headphone jack."""
+    name = optd.get("SONOS_SPEAKER", "")
+    return name.strip() if isinstance(name, str) else ""
+
+
+def speaker_labels(rooms):
+    return ["Cancel", "This box"] + [name for name, _ in rooms]
+
+
+def choose_speaker(select, searching, saved, running, discover=soco_discover):
+    """Ask which speaker to use. None: nothing to do. "": the jack. Else a room name."""
+    searching()
+    labels = speaker_labels(find_rooms(discover))
+    choice = select("Speaker", labels)
+    if choice is None or choice == "Cancel":
+        return None
+    target = "" if choice == "This box" else choice
+    if target == saved and target == running:
+        return None
+    return target
+
+
+class NothingToPlay(Exception):
+    """The room can play nothing from this show."""
+
+
+def encode_url(url):
+    """Percent-encode an archive.org download address once, keeping its slashes.
+
+    Sonos does not accept spaces or '#' in an address. Apply it to a raw address only:
+    a second pass would turn each '%' into '%25'.
+    """
+    if not url.startswith(DOWNLOAD_PREFIX):
+        return url
+    return DOWNLOAD_PREFIX + urllib.parse.quote(url[len(DOWNLOAD_PREFIX) :], safe="/")
+
+
+def fetch_header(url, timeout):
+    """The first bytes of the file at `url`, or raises.
+
+    Errors are re-raised without requests' own text, which holds the address.
+    """
+    try:
+        response = requests.get(url, headers={"Range": f"bytes=0-{HEADER_BYTES - 1}"}, stream=True, timeout=timeout)
+    except requests.RequestException as e:
+        raise RuntimeError(f"header request failed: {type(e).__name__}") from None
+    try:
+        if response.status_code not in (200, 206):
+            raise RuntimeError(f"header request answered {response.status_code}")
+        data = b""
+        try:
+            for chunk in response.iter_content(HEADER_BYTES):
+                data += chunk
+                if len(data) >= HEADER_BYTES:
+                    break
+        except requests.RequestException as e:
+            raise RuntimeError(f"header read failed: {type(e).__name__}") from None
+        return data[:HEADER_BYTES]
+    finally:
+        response.close()
+
+
+def flac_ok(data):
+    """True when `data` starts a FLAC stream that Sonos can play."""
+    # "fLaC", a 4 byte block header, then the 34 byte STREAMINFO block.
+    if len(data) < 42 or data[:4] != b"fLaC" or data[4] & 0x7F != 0:
+        return False
+    rate = int.from_bytes(data[18:21], "big") >> 4
+    bits = (((data[20] & 1) << 4) | (data[21] >> 4)) + 1
+    return 1 <= rate <= FLAC_MAX_RATE and bits <= FLAC_MAX_BITS
+
+
+def _is_web(url):
+    return isinstance(url, str) and url.startswith(("http://", "https://"))
+
+
+def _file_name(url):
+    return str(url).rsplit("/", 1)[-1]
+
+
+def _saved_files(tape):
+    """The file list archive.org gave for the show, as saved at `meta_path`; [] when unreadable."""
+    path = getattr(tape, "meta_path", None)
+    if not path:
+        return []
+    try:
+        with open(path, encoding="utf-8") as saved:
+            files = json.load(saved)["files"]
+    except Exception:
+        return []
+    return [x for x in files if isinstance(x, dict)] if isinstance(files, list) else []
+
+
+def _lossless_files_of(tape, labels):
+    """A `files_of` for GD.extract_urls that offers only lossless files, from the track and the saved list.
+
+    `labels` is filled with url -> label, so the caller knows which label each url carries.
+    """
+    saved = _saved_files(tape)
+
+    def files_of(track):
+        own = getattr(track, "original", None)
+        found = [f for f in track.files if f.get("format") in LOSSLESS_FORMATS]
+        for f in saved:
+            is_original = f.get("source") == "original" and f.get("name") == own
+            mine = own is not None and (is_original or f.get("original") == own)
+            if mine and f.get("format") in LOSSLESS_FORMATS and f.get("name"):
+                found.append({"format": f["format"], "url": f"{DOWNLOAD_PREFIX}{tape.identifier}/{f['name']}"})
+        found = [f for f in found if _is_web(f.get("url"))]
+        for f in found:
+            labels[f["url"]] = f["format"]
+        return found
+
+    return files_of
+
+
+def _headers_pass(probes, fetch, limit):
+    """True when the header of every url in `probes` passes flac_ok, all read within `limit` seconds."""
+    results = {}
+
+    def read(url):
+        try:
+            results[url] = flac_ok(fetch(encode_url(url), limit))
+        except Exception as e:
+            # The error text can hold the address, so only its type is logged.
+            logger.warning(f"Could not check the header of {_file_name(url)}: {type(e).__name__}")
+            results[url] = False
+
+    # Daemon threads: a fetch that hangs must not hold up the caller or the program's exit.
+    threads = [threading.Thread(target=read, args=(url,), daemon=True, name="sonos-header") for url in probes]
+    end = time.monotonic() + limit
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(max(0.0, end - time.monotonic()))
+    return all(results.get(url) is True for url in probes)
+
+
+def show_urls(tape, fetch=fetch_header, limit=HEADER_SECONDS):
+    """(tracks, urls) of what Sonos can play from `tape`, equal in length.
+
+    A show goes out lossless only when every playable track has a lossless file and the
+    files pass flac_ok; otherwise all of it goes as MP3 or Ogg. Never a mix.
+    """
+    # A Plex address holds an access key. Decide before any track, and so any address, is read.
+    if isinstance(tape, Archivary.PlexTape):
+        raise NothingToPlay("Plex shows do not play on Sonos")
+    tracks = tape.tracks()
+    web_files = lambda track: [f for f in track.files if _is_web(f.get("url"))]
+    lossy = GD.extract_urls(tape, formats=LOSSY_FORMATS, files_of=web_files)
+    labels = {}
+    lossless = GD.extract_urls(tape, formats=LOSSLESS_FORMATS, files_of=_lossless_files_of(tape, labels))
+    playable = [i for i in range(len(tracks)) if lossy[i] or lossless[i]]
+    if not playable:
+        raise NothingToPlay("no file in this show can be played on Sonos")
+    use_lossless = not tape.stream_only() and all(lossless[i] for i in playable)
+    if use_lossless:
+        probes = {}
+        for i in playable:
+            probes.setdefault(labels[lossless[i]], lossless[i])
+        use_lossless = _headers_pass(list(probes.values()), fetch, limit)
+        if not use_lossless:
+            logger.info(f"Sending {tape.identifier} as MP3: a lossless file did not pass the check")
+    chosen = lossless if use_lossless else lossy
+    playable = [i for i in playable if chosen[i]]
+    if not playable:
+        raise NothingToPlay("no file in this show can be played on Sonos")
+    return [tracks[i] for i in playable], [encode_url(chosen[i]) for i in playable]
+
+
+def _describe(error):
+    """What to log about an error: its type and any UPnP code, never its text, which can hold an address."""
+    code = getattr(error, "error_code", None)
+    return f"{type(error).__name__} {code}" if code else type(error).__name__
+
+
+def _unreachable(error):
+    """True for a time-out or a lost connection, as opposed to an answer from the speaker."""
+    return isinstance(error, requests.RequestException)
+
+
+def _queued_name(uri):
+    """The decoded file name at the end of an address, so a host or an encoding does not matter."""
+    return urllib.parse.unquote(str(uri).split("?", 1)[0].rsplit("/", 1)[-1])
+
+
+def _seconds(text):
+    """Seconds in a "0:01:23" time, or None when it is not one."""
+    try:
+        hours, minutes, seconds = (int(part) for part in str(text).split(":"))
+    except ValueError:
+        return None
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def _time_text(seconds):
+    return f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
+
+
+class _TapeView:
+    """The real tape, except that tracks() lists only what is in the room's queue.
+
+    That keeps a track's place in the list equal to its place in the queue, which is how
+    the screen code finds its title.
+    """
+
+    def __init__(self, source, tracks):
+        self.source = source
+        self._listed = tracks
+
+    def tracks(self):
+        return self._listed
+
+    def __getattr__(self, name):
+        # Only reached for names not set above; the guard stops a loop before __init__ has run.
+        if name in ("source", "_listed"):
+            raise AttributeError(name)
+        return getattr(self.source, name)
+
+
+class _Show:
+    """A show as loaded: its tape, the tracks sent, their queued addresses and the file name of each."""
+
+    def __init__(self, source, tracks, urls):
+        self.source = source
+        self.tracks = tracks
+        self.urls = urls
+        self.names = [_queued_name(url) for url in urls]
+        self.view = _TapeView(source, tracks)
+
+
+class SonosPlayer:
+    """The calls livemusic.py and controls.py make on a GDPlayer, sent to a Sonos room instead of mpv.
+
+    Threads: buttons and menus send commands one at a time under `_lock`. The screen loop only
+    reads remembered values and takes no lock. Observers are called after the lock is let go.
+    """
+
+    def __init__(
+        self,
+        room,
+        fetch=fetch_header,
+        clock=time.monotonic,
+        sleep=time.sleep,
+        poll_interval=1.0,
+        start_poller=True,
+    ):
+        self._room = room
+        self._fetch = fetch
+        self._clock = clock
+        self._sleep = sleep
+        self.poll_interval = poll_interval
+        self._start_poller = start_poller
+        self.room_name = room.player_name
+        self._coordinator_seen = room
+        self._volume = 100.0
+        self._read_volume()
+
+        self._lock = threading.RLock()
+        # Command bookkeeping, kept under its own lock so a poll can read it while a command is
+        # waiting on the network.
+        self._book = threading.Lock()
+        self._running = 0
+        self._started = 0
+        self._last_end = float("-inf")
+
+        # Where the player is in the show. `_slot` is the 0-based place in the room's queue.
+        # `_armed`: nothing is playing and the next Play starts at `_slot`. `_ended`: the show
+        # ran out (armed at 0). `_must_reload`: the queue is not known to be this show's.
+        self._show = None
+        self._slot = 0
+        self._armed = True
+        self._ended = False
+        self._must_reload = False
+        self._reported = None
+
+        self._pos_observers = []
+        self._play_observers = []
+        self._closed = threading.Event()
+
+        # Events wait here, in the order the state changed, until one thread at a time hands them
+        # on. Without that, a poll's report could overtake a command's and leave a stale index.
+        self._outbox = []
+        self._delivering = False
+
+        # What kept polls have said, newest last: "play", "start", "pause" or "stop". Two in a
+        # row that agree are needed before a report. `_memo_started` is the command count when
+        # it was last used, so a command in between wipes it.
+        self._memory = collections.deque(maxlen=3)
+        self._memo_started = 0
+        self._polls = 0
+        self._poll_failing = False
+        self._poller = None
+
+    # What the screen loop reads: remembered values only, no network and no lock.
+
+    @property
+    def tape(self):
+        show = self._show
+        return show.view if show else None
+
+    @property
+    def playlist(self):
+        show = self._show
+        return show.urls if show else []
+
+    def _pos(self):
+        if self._show is None or self._ended:
+            return None
+        return self._slot
+
+    def get_prop(self, name):
+        if name == "volume":
+            return self._volume
+        if name == "playlist-pos":
+            return self._pos()
+        if name == "audio-device":
+            # Makes event_loop skip its hour-paused workaround, which is for mpv's alsa player.
+            return "null"
+        return None
+
+    def _get_property(self, name):
+        return self.get_prop(name)
+
+    def _set_property(self, name, value):
+        """Volume is set in the Sonos app, so nothing is sent."""
+
+    def set_audio_device(self, audio_device=None):
+        """There is no sound card to choose."""
+
+    def wait_for_property(self, name, cond=None, **kw):
+        """There is nothing to wait for."""
+
+    def property_observer(self, name):
+        def register(f):
+            if name == "playlist-pos":
+                self._pos_observers.append(f)
+            return f
+
+        return register
+
+    def event_callback(self, *names):
+        def register(f):
+            return f
+
+        return register
+
+    def play_state_observer(self, f):
+        self._play_observers.append(f)
+        return f
+
+    def close(self):
+        self._closed.set()
+
+    # Bookkeeping and lookups shared by every command.
+
+    def _begin(self):
+        with self._book:
+            self._running += 1
+            self._started += 1
+
+    def _finish(self, events):
+        """Ends a command and queues its events in the same step, so a poll can never slip in between."""
+        with self._book:
+            self._running -= 1
+            self._last_end = self._clock()
+            self._outbox.extend(events)
+
+    def _commands_seen(self):
+        """(commands running, commands started so far, when the last one ended)."""
+        with self._book:
+            return self._running, self._started, self._last_end
+
+    def _read_volume(self):
+        try:
+            self._volume = self._room.volume
+        except Exception as e:
+            logger.debug(f"Could not read the volume of {self.room_name}: {_describe(e)}")
+
+    def _coordinator(self):
+        """The speaker that takes commands, looked up each time because rooms can be regrouped."""
+        try:
+            group = self._room.group
+            target = group.coordinator if group is not None else self._room
+        except Exception as e:
+            if _unreachable(e):
+                raise
+            logger.warning(f"Could not find the coordinator of {self.room_name}: {_describe(e)}")
+            return self._coordinator_seen
+        self._coordinator_seen = target
+        return target
+
+    def _publish(self, events):
+        for kind, value in events:
+            for f in list(self._pos_observers if kind == "pos" else self._play_observers):
+                try:
+                    f("playlist-pos", value) if kind == "pos" else f(value)
+                except Exception:
+                    logger.exception("A Sonos observer failed")
+
+    def _deliver(self):
+        """Calls the observers with what is queued, in order, holding no lock while it does.
+
+        Only one thread delivers at a time; one that finds another busy leaves its events to it.
+        """
+        with self._book:
+            if self._delivering:
+                return
+            self._delivering = True
+        while True:
+            with self._book:
+                batch, self._outbox = self._outbox, []
+                if not batch:
+                    self._delivering = False
+                    return
+            self._publish(batch)
+
+    def _report(self, events, force=False):
+        pos = self._pos()
+        if force or pos != self._reported:
+            self._reported = pos
+            events.append(("pos", pos))
+
+    def _command(self, name, action):
+        """Runs `action(events)` alone, logs any error instead of raising it, then tells the observers."""
+        events = []
+        with self._lock:
+            self._begin()
+            try:
+                action(events)
+            except Exception as e:
+                logger.error(f"Sonos {name} failed: {_describe(e)}")
+            finally:
+                self._finish(events)
+        self._deliver()
+
+    def _look(self, coordinator, show, need_info=False):
+        """(taken, slot, info): whether the room has been taken over, and where it is in this show.
+
+        The read is skipped within a second of this player's own last command, because the room
+        can still report the old track then. `slot` is None when unknown, which counts as this show.
+        """
+        recent = self._clock() - self._commands_seen()[2] < 1.0
+        if recent and not need_info:
+            return False, None, None
+        info = coordinator.get_current_track_info()
+        if recent:
+            return False, None, info
+        taken, slot = self._judge(show, info)
+        return taken, slot, info
+
+    @staticmethod
+    def _judge(show, info):
+        """(taken, slot) from what the room reports as its current track."""
+        uri = info.get("uri")
+        if not uri:
+            return False, None
+        name = _queued_name(uri)
+        if name not in show.names:
+            return True, None
+        try:
+            reported = int(info.get("playlist_position")) - 1
+        except (TypeError, ValueError):
+            reported = -1
+        if 0 <= reported < len(show.names) and show.names[reported] == name:
+            return False, reported
+        return False, show.names.index(name)
+
+    def _send_load(self, show):
+        """Replaces the room's queue with `show`, stopped at track 1. Returns the coordinator used."""
+        coordinator = self._coordinator()
+        try:
+            coordinator.stop()
+        except Exception as e:
+            logger.debug(f"Stop before loading failed, going on: {_describe(e)}")
+        coordinator.clear_queue()
+        for track, url in zip(show.tracks, show.urls):
+            coordinator.add_uri_to_queue(url, title=track.title, timeout=ADD_TIMEOUT)
+        coordinator.play_from_queue(0, start=False)
+        try:
+            coordinator.play_mode = "NORMAL"
+        except Exception as e:
+            logger.warning(f"Could not turn shuffle and repeat off on {self.room_name}: {_describe(e)}")
+        return coordinator
+
+    def _reload_and_start(self, show, slot, events):
+        self._must_reload = True
+        coordinator = self._send_load(show)
+        self._must_reload = False
+        self._slot, self._armed, self._ended = slot, True, False
+        coordinator.play_from_queue(slot)
+        self._armed = False
+        self._report(events)
+
+    def _arm(self, slot, events):
+        self._slot, self._armed, self._ended = slot, True, False
+        self._report(events, force=True)
+
+    # Loading.
+
+    def insert_tape(self, tape):
+        """Queues the show in the room, stopped at track 1. Raises when it cannot."""
+        source = tape.source if isinstance(tape, _TapeView) else tape
+        try:
+            tracks, urls = show_urls(source, self._fetch)
+        except NothingToPlay:
+            raise
+        except Exception as e:
+            logger.error(f"Could not work out the files to play: {_describe(e)}")
+            raise RuntimeError(f"could not work out the files to play ({type(e).__name__})") from None
+        show = _Show(source, tracks, urls)
+        events = []
+        failure = None
+        with self._lock:
+            self._begin()
+            try:
+                self._send_load(show)
+            except Exception as e:
+                failure = e
+                if self._show is not None:
+                    self._arm(0, events)
+                self._must_reload = True
+            else:
+                self._show = show
+                self._must_reload = False
+                self._arm(0, events)
+            finally:
+                self._finish(events)
+        self._deliver()
+        if failure is not None:
+            logger.error(f"Could not load the show on {self.room_name}: {_describe(failure)}")
+            raise RuntimeError(f"could not load the show on {self.room_name} ({_describe(failure)})") from None
+        self._ensure_poller()
+
+    # The poller.
+
+    def _ensure_poller(self):
+        """Starts the poller thread on the first successful load; later loads find it running."""
+        if not self._start_poller or self._closed.is_set():
+            return
+        with self._book:
+            if self._poller is not None:
+                return
+            self._poller = threading.Thread(target=self._poll_loop, daemon=True, name="sonos-poller")
+            thread = self._poller
+        thread.start()
+
+    def _poll_loop(self):
+        # The wait doubles as the sleep, so close() ends the thread without waiting out an interval.
+        while not self._closed.wait(self.poll_interval):
+            self.poll_once()
+
+    def poll_once(self):
+        """One look at the room. Never raises, and holds no lock while it waits for the network.
+
+        The answer is used only if no command ran meanwhile or just before; see `_settle`.
+        """
+        show = self._show
+        if show is None:
+            return
+        seen = self._commands_seen()
+        begun = self._clock()
+        try:
+            state, info = self._read_room()
+            if self._poll_failing:
+                logger.info(f"Sonos room {self.room_name} answers again")
+                self._poll_failing = False
+            self._settle(show, seen, begun, state, info)
+        except Exception as e:
+            self._poll_failed(e)
+
+    def _read_room(self):
+        coordinator = self._coordinator()
+        state = coordinator.get_current_transport_info().get("current_transport_state")
+        info = coordinator.get_current_track_info()
+        self._polls += 1
+        if self._polls % 5 == 0:
+            self._read_volume()
+        return state, info
+
+    def _poll_failed(self, error):
+        # A run of failures is one log line, not one a second.
+        if not self._poll_failing:
+            logger.warning(f"Could not poll Sonos room {self.room_name}: {_describe(error)}")
+            self._poll_failing = True
+        with self._book:
+            self._memory.clear()
+
+    def _settle(self, show, seen, begun, state, info):
+        """Uses a poll's answer if nothing else touched the room meanwhile, else drops it.
+
+        Checking and writing happen under one lock that a command also takes to start, so a
+        command can neither start between the two nor have its state overwritten. The events go
+        into the same queue as the commands', and are delivered after the lock is let go.
+        """
+        running, started, last_end = seen
+        taken, slot = self._judge(show, info)
+        with self._book:
+            crossed = running or self._running or self._started != started or begun - last_end < 1.0
+            if crossed:
+                self._memory.clear()
+                return
+            if self._memo_started != started:
+                self._memory.clear()
+                self._memo_started = started
+            events = self._apply(show, state, taken, slot)
+            self._outbox.extend(events)
+        self._deliver()
+
+    def _apply(self, show, state, taken, slot):
+        """What a kept poll changes. Runs under `_book`, with no command running. Returns the events."""
+        events = []
+        kind = {"PLAYING": "play", "TRANSITIONING": "start", "PAUSED_PLAYBACK": "pause"}.get(state, "stop")
+        # A takeover that is playing, starting or paused, or playing with no address, is left alone.
+        if kind != "stop" and (taken or (kind == "play" and slot is None)):
+            self._memory.clear()
+            return events
+        before = list(self._memory)
+        self._memory.append(kind)
+        twice = bool(before) and before[-1] == kind
+        live = not self._armed
+        if live and slot is not None and kind != "stop" and slot != self._slot:
+            self._slot = slot
+            self._report(events)
+        if kind == "play" and twice:
+            if not live:
+                # The room is back on this show's queue, so a mark left by a Stop during a takeover is stale.
+                self._must_reload = False
+                self._armed = self._ended = False
+                self._slot = slot
+                self._report(events)
+            events.append(("play", True))
+        elif kind == "pause" and twice:
+            events.append(("play", False))
+        elif kind == "stop" and twice:
+            # Only a stop after playing counts as the end: a show paused on its last track that
+            # later reads STOPPED was stopped from outside.
+            was_playing = len(before) >= 2 and before[-2] in ("play", "start")
+            if live and was_playing and self._slot == len(show.urls) - 1:
+                self._ended, self._armed, self._slot = True, True, 0
+                self._memory.clear()
+                self._report(events)
+            else:
+                events.append(("play", False))
+        return events
+
+    # Commands.
+
+    def play(self, wait=True):
+        """Starts or resumes. With wait=False (the menu closing) it never replaces the room's queue."""
+        self._command("play", lambda events: self._play(wait, events))
+
+    def _play(self, may_reload, events):
+        show = self._show
+        if show is None:
+            return
+        if self._must_reload:
+            if may_reload:
+                self._reload_and_start(show, self._slot, events)
+            return
+        coordinator = self._coordinator()
+        taken, _, _ = self._look(coordinator, show)
+        if taken:
+            if may_reload:
+                self._reload_and_start(show, self._slot, events)
+            return
+        try:
+            if self._armed:
+                coordinator.play_from_queue(self._slot)
+            else:
+                coordinator.play()
+        except Exception as e:
+            if _unreachable(e) or not may_reload:
+                raise
+            logger.warning(f"Sonos play was refused ({_describe(e)}); loading the show again")
+            self._reload_and_start(show, self._slot, events)
+            return
+        self._armed = False
+        self._ended = False
+        self._report(events)
+
+    def _verified(self):
+        """(show, coordinator, slot) when a button may act on the room, else None."""
+        show = self._show
+        if show is None or self._must_reload:
+            return None
+        coordinator = self._coordinator()
+        taken, slot, _ = self._look(coordinator, show)
+        if taken:
+            return None
+        return show, coordinator, slot
+
+    def pause(self, wait=True):
+        self._command("pause", self._pause)
+
+    def _pause(self, events):
+        found = self._verified()
+        if found:
+            found[1].pause()
+
+    def stop(self):
+        self._command("stop", self._stop)
+
+    def _stop(self, events):
+        if self._show is None:
+            return
+        # Armed at 0 whatever happens, so the next Play starts track 1 even when the stop never arrived.
+        try:
+            found = self._verified()
+            if found:
+                found[1].stop()
+            else:
+                self._must_reload = True
+        finally:
+            self._arm(0, events)
+
+    def next(self, blocking=False):
+        self._command("next", lambda events: self._step(1, events))
+
+    def prev(self):
+        self._command("prev", lambda events: self._step(-1, events))
+
+    def _step(self, delta, events):
+        show = self._show
+        if show is None or self._ended:
+            return
+        if self._armed:
+            if 0 <= self._slot + delta < len(show.urls):
+                self._slot += delta
+                self._report(events)
+            return
+        found = self._verified()
+        if not found:
+            return
+        _, coordinator, slot = found
+        target = (self._slot if slot is None else slot) + delta
+        if not 0 <= target < len(show.urls):
+            return
+        coordinator.seek(track=target)
+        self._slot = target
+        self._report(events)
+
+    def fseek(self, jumpsize=30, sleeptime=2):
+        """Moves within the track. Lasts at least `sleeptime`, so a held button steps at a steady pace."""
+        started = self._clock()
+        self._command("fseek", lambda events: self._fseek(jumpsize, events))
+        left = sleeptime - (self._clock() - started)
+        if left > 0:
+            self._sleep(left)
+
+    def _fseek(self, jump, events):
+        show = self._show
+        if show is None or self._ended or self._armed or self._must_reload:
+            return
+        coordinator = self._coordinator()
+        taken, slot, info = self._look(coordinator, show, need_info=True)
+        if taken:
+            return
+        position = _seconds(info.get("position"))
+        if position is None:
+            return
+        length = _seconds(info.get("duration")) or None
+        target = max(0, position + jump)
+        if length is not None and target >= length:
+            following = (self._slot if slot is None else slot) + 1
+            if following < len(show.urls):
+                coordinator.seek(track=following)
+                self._slot = following
+                self._report(events)
+            return
+        coordinator.seek(position=_time_text(target))
+
+
+def choose_player(name, make_jack, discover=soco_discover, **player_args):
+    """(player, missing): a SonosPlayer for room `name`, else the jack player.
+
+    `missing` is the room name that was not found, else None. The jack player is built
+    only when needed, because building it stops pulseaudio.
+    """
+    if not name:
+        return make_jack(), None
+    found = _match_room(find_rooms(discover, want=name, deadline=PLAYER_SEARCH_SECONDS), name)
+    if found:
+        try:
+            return SonosPlayer(found[1], **player_args), None
+        except Exception as e:
+            logger.error(f"Could not use Sonos room {found[0]}: {_describe(e)}")
+    return make_jack(), name
+
+
+def follow_play_state(cfg, playing, busy, now):
+    """Bring the box's play state in line with what the room reports. True when it changed.
+
+    Nothing is sent to the room. While a button or the menu is in use the box is left alone.
+    """
+    if busy:
+        return False
+    if playing:
+        if cfg.PLAY_STATE == cfg.PLAYING:
+            return False
+        cfg.PLAY_STATE = cfg.PLAYING
+        return True
+    # Only a playing box becomes paused: ready, stopped and ended boxes are already not playing.
+    if cfg.PLAY_STATE != cfg.PLAYING:
+        return False
+    cfg.PLAY_STATE = cfg.PAUSED
+    cfg.PAUSED_AT = now
+    return True
+
+
+def jack_volume(loaded_state):
+    """The volume to keep for the headphone jack: the saved number, else 100.0."""
+    try:
+        volume = loaded_state.get("VOLUME")
+    except AttributeError:
+        return 100.0
+    if isinstance(volume, bool) or not isinstance(volume, (int, float)) or not math.isfinite(volume):
+        return 100.0
+    return volume
+
+
+def state_to_save(current, player, volume):
+    """`current` as it should be saved: on Sonos its VOLUME is the jack's, not the room's."""
+    if isinstance(player, SonosPlayer):
+        return dict(current, VOLUME=volume)
+    return current

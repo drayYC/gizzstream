@@ -34,7 +34,7 @@ from tenacity import retry
 from tenacity.stop import stop_after_delay
 from typing import Callable
 
-from timemachine import Archivary, config, controls, GD
+from timemachine import Archivary, config, controls, GD, sonos
 
 knob_sense_path = os.path.join(os.getenv("HOME"), ".knob_sense")
 
@@ -66,6 +66,7 @@ AUTO_PLAY = True
 MENU_ACTIVE = False
 MENU_SUPPRESS_UNTIL = datetime.datetime.min
 MENU_THREAD = None
+JACK_VOLUME = 100.0  # the headphone jack's own saved volume, kept while a Sonos room is in use
 
 random.seed(datetime.datetime.now().timestamp())  # to ensure that random show will be new each time.
 parms = None
@@ -121,6 +122,7 @@ def button_handler(func):
 
 def load_saved_state(state):
     """This function loads a subset of the fields from the state, which was saved with json"""
+    global JACK_VOLUME
     state_path = os.path.join(config.DB_PATH, "etree_state.json")
     logger.info(f"Loading Saved State from {state_path}")
     if not os.path.exists(state_path):
@@ -135,6 +137,7 @@ def load_saved_state(state):
         )
         return
 
+    JACK_VOLUME = sonos.jack_volume(loaded_state)
     state_orig = state
     try:
         current = state.get_current()
@@ -194,7 +197,7 @@ def save_state(state):
         return
 
     with open(state_path, "w") as statefile:
-        json.dump(current, statefile, indent=1, default=str)
+        json.dump(sonos.state_to_save(current, state.player, JACK_VOLUME), statefile, indent=1, default=str)
 
 
 # def save_pid():
@@ -263,6 +266,10 @@ def select_tape(tape, state, autoplay=True):
             current["PLAY_STATE"] = config.PLAYING
             playstate_event.set()
             state.set(current)
+    except sonos.NothingToPlay as e:
+        logger.exception(e)
+        TMB.scr.show_venue("No Audio", color=(255, 255, 255), force=True)
+        sleep(2)
     except Exception as e:
         logger.exception(e)
         pass
@@ -981,15 +988,31 @@ def choose_artist():
     return [collections[labels.index(choice) - 2]]
 
 
-def restart_with_collections(collections):
-    """Save the new COLLECTIONS and restart this program so the archive reloads."""
-    logger.info(f"Switching COLLECTIONS to {collections}")
-    config.optd["COLLECTIONS"] = collections
+def restart_with_options(changes, loading_text):
+    """Save the changed options and restart this program so they take effect."""
+    config.optd.update(changes)
     config.save_options(config.optd.copy())
-    TMB.scr.show_text("Loading\n" + "\n".join(artist_display_name(c) for c in collections[:3]), clear=True, force=True)
+    TMB.scr.show_text("Loading\n" + loading_text, clear=True, force=True)
     sys.stdout.flush()
     # Replace this process with a fresh copy. GPIO lines and mpv are released on exec.
     os.execv(sys.executable, [sys.executable] + sys.argv)
+
+
+def restart_with_collections(collections):
+    """Save the new COLLECTIONS and restart this program so the archive reloads."""
+    logger.info(f"Switching COLLECTIONS to {collections}")
+    restart_with_options({"COLLECTIONS": collections}, "\n".join(artist_display_name(c) for c in collections[:3]))
+
+
+# --- Speaker switching ----------------------------------------------------------
+def show_searching():
+    TMB.scr.show_text("Searching...", clear=True, force=True)
+
+
+def restart_with_speaker(speaker):
+    """Save the new SONOS_SPEAKER ("" for this box) and restart so the player is chosen again."""
+    logger.info(f"Switching SONOS_SPEAKER to {speaker!r}")
+    restart_with_options({"SONOS_SPEAKER": speaker}, speaker or "This box")
 
 
 def run_month_menu(current_state):
@@ -1014,7 +1037,7 @@ def run_month_menu(current_state):
             resume_playback_on_exit = True
 
         while True:
-            selection = _select_with_year_knob("Menu", ["Cancel", "Artist", "Update code", "Shutdown", "Restart", "Info"])
+            selection = _select_with_year_knob("Menu", ["Cancel", "Artist", "Speaker", "Update code", "Shutdown", "Restart", "Info"])
             if selection in [None, "Cancel"]:
                 break
 
@@ -1025,6 +1048,17 @@ def run_month_menu(current_state):
                 shutdown_or_restart = True
                 current_state.player.stop()
                 restart_with_collections(new_collections)
+                return
+
+            if selection == "Speaker":
+                player = current_state.player
+                running = player.room_name if isinstance(player, sonos.SonosPlayer) else ""
+                new_speaker = sonos.choose_speaker(_select_with_year_knob, show_searching, sonos.saved_speaker(config.optd), running)
+                if new_speaker is None:
+                    continue
+                shutdown_or_restart = True
+                player.stop()
+                restart_with_speaker(new_speaker)
                 return
 
             if selection == "Update code":
@@ -1125,10 +1159,35 @@ archive = Archivary.Archivary(
     collection_list=config.optd["COLLECTIONS"],
     date_range=date_range,
 )
-player = GD.GDPlayer()
-if config.optd["PULSEAUDIO_ENABLE"]:
-    logger.debug("Setting Audio device to pulse")
-    player.set_audio_device("pulse")
+
+
+def start_player(discover=sonos.soco_discover):
+    """The player to use and the saved room name that was not found, else None."""
+    name = sonos.saved_speaker(config.optd)
+    if name:
+        show_searching()
+    player, missing = sonos.choose_player(name, GD.GDPlayer, discover=discover)
+    if not isinstance(player, sonos.SonosPlayer) and config.optd["PULSEAUDIO_ENABLE"]:
+        logger.debug("Setting Audio device to pulse")
+        player.set_audio_device("pulse")
+    return player, missing
+
+
+def follow_player(player):
+    """Keep the box's play state in line with a Sonos room. The jack player has nothing to follow."""
+    if not isinstance(player, sonos.SonosPlayer):
+        return
+
+    @player.play_state_observer
+    def on_play_state(playing):
+        # Before the event loop starts free_event is clear, so the box is left alone until then.
+        busy = not free_event.is_set()
+        if sonos.follow_play_state(config, playing, busy, datetime.datetime.now()):
+            playstate_event.set()
+
+
+player, missing_speaker = start_player()
+follow_player(player)
 
 
 @player.property_observer("playlist-pos")
@@ -1210,6 +1269,10 @@ TMB.scr.show_text("Powered by\n archive.org\n & phish.in", color=(0, 255, 255), 
 TMB.scr.show_text(
     str(len(archive.collection_list)).rjust(3), font=TMB.scr.boldsmall, loc=(120, 100), color=(255, 100, 0), force=True
 )
+if missing_speaker:
+    # Shown only now: anything put on the screen before the "Powered by" text is overwritten.
+    TMB.scr.show_text(f"Sonos\n{missing_speaker}\nnot found", clear=True, force=True)
+    sleep(4)
 
 # save_pid()
 lock = Lock()

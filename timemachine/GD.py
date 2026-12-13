@@ -87,6 +87,37 @@ def to_decade(datestring):
     return 10 * divmod(to_date(datestring[:10]).year, 10)[0]
 
 
+def extract_urls(tape, formats=None, files_of=None):
+    """One url per track, None where no file is playable.
+
+    Without formats, a file of the tape's preferred format wins, else the first playable one in
+    list order. With formats, the earliest listed format wins, so the caller decides the order.
+    """
+    tape.get_metadata()
+    if files_of is None:
+        files_of = lambda track: track.files
+    urls = []
+    if formats is not None:
+        for track in tape.tracks():
+            files = files_of(track)
+            urls.append(next((f["url"] for fmt in formats for f in files if f["format"] == fmt), None))
+        return urls
+    playable_formats = tape._playable_formats
+    preferred_format = playable_formats[0]
+    for track in tape.tracks():
+        best_track = None
+        candidates = []
+        for f in files_of(track):
+            if f["format"] == preferred_format:
+                best_track = f["url"]
+            elif f["format"] in playable_formats:
+                candidates.append(f["url"])
+        if best_track is None and len(candidates) > 0:
+            best_track = candidates[0]
+        urls.append(best_track)
+    return urls
+
+
 class GDPlayer(MPV):
     """A media player to play a GDTape"""
 
@@ -135,22 +166,7 @@ class GDPlayer(MPV):
         self.playlist_clear()
 
     def extract_urls(self, tape):  # NOTE this should also give a list of backup URL's.
-        tape.get_metadata()
-        urls = []
-        playable_formats = tape._playable_formats
-        preferred_format = playable_formats[0]
-        for track_files in [x.files for x in tape.tracks()]:
-            best_track = None
-            candidates = []
-            for f in track_files:
-                if f["format"] == preferred_format:
-                    best_track = f["url"]
-                elif f["format"] in playable_formats:
-                    candidates.append(f["url"])
-            if best_track is None and len(candidates) > 0:
-                best_track = candidates[0]
-            urls.append(best_track)
-        return urls
+        return extract_urls(tape)
 
     def create_playlist(self):
         self.playlist_clear()

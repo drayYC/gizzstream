@@ -118,3 +118,32 @@ Not yet adapted for Trixie: `connect_network`, `serve_options`, `update` and
   Years with no shows at all can still be passed through.
 - **Menus** show a solid highlight bar on the current choice and an `n/total`
   hint when the list is longer than the screen.
+
+## Playing on Sonos
+
+The box can play through a Sonos room instead of its own audio output.
+
+1. Install the Sonos library into the venv, then restart the service:
+   ```
+   ~/tm-env/bin/pip install soco==0.33.0
+   sudo systemctl restart timemachine
+   ```
+2. The Raspberry Pi and the Sonos speakers must be on the same network.
+3. Press the Month knob for the menu and choose **Speaker**. The screen shows
+   `Searching...`, then a list: **Cancel**, **This box**, and each Sonos room found.
+   Pick a room with the Year knob and press Select. The box restarts and plays in
+   that room from then on. Pick **This box** to go back to the jack. The choice is
+   saved in `SONOS_SPEAKER` in `~/.timemachine_options.txt`.
+4. If the saved room cannot be found when the box starts (the speaker is off, or
+   the network is not up), the box plays on its own audio output and shows
+   `Sonos <room> not found` for a few seconds. The saved name is kept, so the next
+   start looks for the room again.
+
+What to expect:
+
+- Loading a show replaces the room's queue and turns shuffle and repeat off.
+- Set the volume in the Sonos app. The box does not change it.
+- Set breaks are skipped.
+- Plex shows, and shows that are only on the box's own disk, do not play on Sonos.
+  The screen says `No Audio` and goes back to the show that was loaded before.
+  They still play on the box's own audio output.
