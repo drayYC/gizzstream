@@ -1,0 +1,38 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "ui-engine",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: test_ui_engine.py has a passing test for each of the spec's 27 required keys, none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/ui-engine/validation/v1-ui-engine-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test from test/test_ui_engine.py passed" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/ui-engine/validation/v1-ui-engine-tests-pass.py", "--xml", "plans/ui-engine/validation/v1-planted-pass.xml"],
+        "from": "synthetic"
+      },
+      "timeout_s": 150
+    },
+    {
+      "id": "H1",
+      "title": "pi_bench finishes on unit 1 and every scene plays on the screen with the right colors",
+      "kind": "human",
+      "human": {
+        "look_at": "Do H1 and then H2 in one sitting, once the pull request for build/ui-engine is open and before you merge it. The box plays no music during H1. (1) On the Mac, log in to the box: `ssh drayensor@timemachine1.local`. (2) Run `cd ~/gizzstream && git branch --show-current` and write the answer down. (3) Run `cd ~/gizzstream && git fetch && git checkout build/ui-engine && sudo systemctl stop timemachine && ~/tm-env/bin/python tools/pi_bench.py --screen`. If git refuses to switch, stop and report what it says; nothing has changed on the box. (4) Watch the box's screen. Nine moving patterns play one after the other, about 6 seconds each. The first eight use the same colors: red, cream, bright blue and dark blue. The ninth, `trails`, looks different, and that is right: a thin line glowing red, cream and white, with dark red echoes around it, black in places, and no blue at all. If the cream looks pale blue in the first eight, or `trails` glows blue instead of red, red and blue are swapped: run `~/tm-env/bin/python tools/pi_bench.py --screen --bgr`, and if it still does, the same with `--rgb` in place of `--bgr`; report which one looked right. (5) In the terminal, copy everything from `--- paste this back ---` to the end and paste it into the design thread. (6) Go on to H2, also if H1 failed: the box stays silent until you do. If you repeat H1 after a fix, run `git checkout build/ui-engine && git pull` before step 3.",
+        "pass_when": "The program ends by itself, without an error, and prints the `--- paste this back ---` block with one line for each of the nine patterns. All nine played on the screen and kept moving, and the first eight filled it. The light color was cream and not pale blue, and `trails` glowed red and not blue, without needing `--bgr` or `--rgb`. Black areas and no blue in `trails` are right. You saw no visible tearing (a picture cut across, with its two halves out of step). The block is in the design thread. The speeds in it are not part of this check."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "Back on main, the box starts and plays a show with the classic screen as before",
+      "kind": "human",
+      "human": {
+        "look_at": "Do this right after H1, logged in to the box. (1) Run `cd ~/gizzstream && git checkout main`. If git says your branch is behind origin/main, run `git pull`. (2) Run `git branch --show-current`; it must say `main`. (3) Run `sudo systemctl start timemachine`. (4) When the box is ready, choose a show with the knobs, press Select, then Play/Pause if it is not already playing, and listen for a minute. If the box does not start on main and you wrote down another branch in H1, run `git checkout <the branch you wrote down> && sudo systemctl restart timemachine` to get it working again, and report it.",
+        "pass_when": "The box starts by itself after step 3 and shows the classic screen, the one you had before H1. The show plays, and the knobs and buttons work as before. Nothing of the moving patterns is left on the screen."
+      }
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+# AMENDMENTS: ui-engine
+
+Details the architect decided where the brief leaves them open. R numbers refer to `spec.md`. There is no memo: no open point is a behaviour-level choice. D-14 is also on the approval card.
+
+- D-1 (R12): `trails` keeps its float work in buffers made in `setup()`. Reason: the brief wants both no float arrays in `frame()` and no changed pixel, and a test of 24,000 curves showed the results are bit-identical.
+- D-2 (R29): the fixture is one LZMA file with frames stored as row differences; extra cases are SHA-256 values. Reason: plain frames plus the rest would pass 512 KB. Frames stay whole, so a failure shows which pixels differ.
+- D-3 (R30): the generator is `test/fixtures/make_ui_engine_golden.py`. Reason: `test/` is released, `tools/` is released only for `pi_bench.py`, and the script belongs beside its output.
+- D-4 (R13, R29): a fresh scene for each of the 54 frames, plus two `Trails` call sequences. Reason: `Trails` depends on earlier calls, so both ways of calling it need a reference.
+- D-5 (R29): the offset case for `to_panel` is x 3, y 1. Reason: the record's own offset, 84 and 0, gives the same result as no offset, so it would prove nothing.
+- D-6 (R5): `band()` keeps its three values; `year_range()` and `band_scenes()` give the other two, and `show_scenes()` takes `overrides` too. Reason: `band()` must equal the reference exactly, and an override nobody can read could not be tested.
+- D-7 (R5, R16): `art()` takes no overrides; callers pass `palette` and `scene`, as in the reference. Reason: its cache does not know about overrides, so the argument would mislead.
+- D-8 (R2): `viz` imports `scenes` inside the two functions that need it. Reason: the brief puts those functions in `viz.py` and the tables in `scenes.py`, which is a circle at import time.
+- D-9 (R16): the art cache key stays without the palette, and `clear_art()` is added. Reason: the brief names the key, and `pi_bench` needs to empty the cache.
+- D-10 (section 6): float arrays are found with a spy on the scene's arrays and on `np`. Reason: it sees types, not just sizes, and it caught the reference's own `Trails` and every broken scene tried.
+- D-11 (R23, R26): `pi_bench` has a `main()` guard, imports inside functions, and its `--screen` path is tested on fakes. Reason: a typo there would otherwise show up first on the owner's box.
+- D-12 (R24): the record spin is timed as record, paste on a 76x66 black box, dither at (84, 0). Reason: that is the part of the Playing screen the reference timed, without the text.
+- D-13 (R7): fonts are found from the module's path, not with `pkg_resources`. Reason: `controls.py` already has that pattern, and `pkg_resources` is being retired.
+- D-14 (R28): `numpy` is added to the `DEVELOP.md` venv command besides the one pointer line. Reason: a venv made from that page could not run the tests otherwise. It goes past the brief's wording, so the owner sees it on the approval card (spec section 9).
+- D-15 (contracts): `_u8`, `_phase`, `_sin_lut` and `_tp` become `u8`, `phase`, `sin_lut` and `time_phase`. Reason: `scenes.py` and contributors use them across modules.
+- D-16 (R32): the design package is committed unedited and no size exemption is declared. Reason: its largest file is 489,385 bytes, under Close's 512,000.
+- D-17 (spec section 10): `plans/.DS_Store` is left alone. Reason: Close leaves untracked files in other plan folders out of the commit, and no agent deletes the owner's files.
+- D-18 (V1): pytest gets 120 s and the check 150 s. Reason: the suite took up to 21.6 s on a busy Mac, the bench test may use up to 60 s, and both limits stay under Close's 180 s.
+- D-19 (V1): any skipped test fails the check, with no exception for `test_archivary.py`. Reason: the harness leaves that file out unless it is asked for, and V1 does not pass on the variable that asks.
+- D-20 (V1): the planted pass is `synthetic`, made from a real pytest run of the harness tests plus stub tests with the required names. Reason: the new test file has no output before the build.
+- D-21 (V1): the network block watches the pytest process only, not programs a test starts. Reason: covering them means replacing Homebrew Python's own `sitecustomize`; code review covers the few programs started.
+- D-22 (H1): a cream that looks pale blue is the sign of swapped colors, and a picture that needs `--bgr` or `--rgb` is a fail. Reason: the bench show has both red and blue, so a swap is easy to miss, and the bench reads the same color setting as the classic screen.
+- D-23 (H2): the brief's one line is split, with `git pull` only if git says `main` is behind. Reason: the box may have been on another branch, with an old copy of `main`.
+- D-24 (R12): `Trails` keeps the reference's `_curve(t)` name and result, and the test calls it. Reason: a test that caught the points on their way into Pillow would depend on how they are drawn.
+- D-25 (R12, R29): curves are stored as float64 for `GratefulDead` only, at three times and both sizes. Reason: the file stays 10,396 bytes under its limit, against 3,860 with both shows, and the six curves caught both reordered sums tried.
+- D-26 (R12): on a numpy version other than the fixture's, curve points may differ by 1e-9 pixel; index frames may not differ. Reason: numpy may change the last bit of `sin` and `cos`, and last-bit changes measured here moved a point by about 3e-14 pixel. The exact rule still holds wherever the fixture's version runs, as on the Mac during this build.
+- D-27 (R19, R29): `fog()`, `smooth_rgb()` and the fog tables are checked by SHA-256, for tunnel and for swirl. Reason: whole float arrays would not fit, and separate digests still tell which step went wrong.
+- D-28 (section 7): the curve and fog tests use the existing keys `parity_trails_sequences` and `parity_digests`, with fixed names. Reason: both keys already cover this work; code review confirms the two names, which V1 does not look for.
+- D-29 (PLAN T7): `import_order` moves from T6 to T7. Reason: it covers all four modules, and `records.py` is written in T7.
+- D-30 (H1, H2, orchestrator's ruling): they are human checks in `plan.json`, recorded with `record ui-engine H1 pass|fail` and `record ui-engine H2 pass|fail`; the spec declares no owner step. Reason: one check needs one record.
+- D-31 (H1): the text describes `trails` apart from the other eight patterns. Reason: it has no blue and has black in the picture, so the owner could have failed a correct one.
+- D-32 (R29, T4): frames use section 8's fallback: `kaleido` and `nonagon` plain, the other seven as differences along rows and then columns. Reason: row differences alone gave 510,004 bytes; the fallback gives 488,336 with no case dropped.
+- D-33 (R30, T4): the generator writes the `.npz` with fixed zip dates and sorted keys. Reason: a second run then gives an identical file, not only equal arrays.
+- D-34 (R29, T4): the `playing` input images are stored in the fixture, and the `to_panel` and `rgb_to_panel` cases cover both shows. Reason: `playing` is not ported, and the tests may not read `plans/`.
+- D-35 (R21, T3): `test_packaging` evaluates only the literal arguments of `setup()` and checks that every font listed exists, the older three included. Reason: `version=` is a variable, and R21 says every listed font must exist.
+- D-36 (R5, T5): an override field counts as present unless it is `None` or has length 0. Reason: R5 says fields left out, `None` or empty keep their normal value.
+- D-37 (R7, T5): `theme.FONTS_DIR` is a public module name. Reason: the missing-file test can point it at an empty folder.
+- D-38 (R3, T5): `band()` returns the table's own palette list for a known band, as the reference does. Reason: parity; the docstrings and tests treat it as read-only.
+- D-39 (R5, T6): `band_scenes()` applies the "None or empty means not set" rule itself and always returns a new list. Reason: section 2 lets `scenes` import only `viz`, and a copy keeps callers from changing the tables.
+- D-40 (R12, T6): `Trails._curve(t)` has no `n` argument; the count is the class attribute `points = 120`. Reason: the buffers are made for that count in `setup()`.
+- D-41 (section 6, T6): the spy on `np` hands float results back as spied arrays, and the test file's broken scenes use their own name for numpy. Reason: operators on a fresh `linspace` are then counted too, and the test module's real `np` stays untouched.
+- D-42 (R8, T7): `neutral_art()` is compared by exact digest on every Pillow version, through a rebuild made with numpy alone. Reason: Pillow only wraps the array there and resamples nothing, so no tolerance is needed and the test never skips.
+- D-43 (R2, T7): each `import_order` child gets a short environment, a temporary folder and a 60 s limit. Reason: it must not depend on the owner's shell or hang the suite.
+- D-44 (R27, T9): the `DEVELOP.md` pointer is a bullet at the end of the test section's list, and the Pi commands in `docs/UI.md` leave out `ssh` and the branch checkout. Reason: a bullet keeps the edit to one added line, and a branch name would go stale.
+- D-45 (R26, T8): the last picture is the swirl scene at t = 1.0; the bench holds the backlight object until it ends; each scene pushes at least one frame. Reason: the reference's last picture needs `playing`, which is not ported; a collected backlight object can switch the light off; a short play time must still work.
+- D-46 (R26, T8): the color order is read from `~/.screen_desc` by the same rule as `controls.py`. Reason: the bench then shows the colors the classic screen shows.
+- D-47 (R25, R26, T8): the fake-screen test replaces the math part with a stub; the real math part runs in the subprocess test. Reason: five screen cases stay fast.
+- D-48 (R27, T10): the example scene is run on all three geometries, and the spy also replaces the example's own `np`. Reason: the example binds its own numpy, and a float made from nothing there would otherwise be missed.
+- D-49 (R8, R13, R19, after the code review): 35 deliberate port mistakes were planted in a scratch copy. Three kinds got past the tests (a floor in `ripple`'s time step, the order of operations in `phase`, the 5 s limit in `trails`) and now have tests with values worked out by hand. Reason: the golden times cannot show them. The one variant left swaps the two sides of an addition and cannot change any output.
+- D-50 (R13, R19, after the test review): the 5 s limit of `trails` is judged by its tick count, and `test_frame_changes_no_table` compares every scene's tables before and after three frames. Only the four float buffers of `trails` are left out. Reason: the old picture comparison rested on faint residue, and no test would have caught a scene that changed its own tables.
+- D-51 (flow): Phase 9 had no dispatch of its own. Reason: the engineer who fixed the code review findings had already completed the tests (D-49), and the Phase 7 validation asked for nothing more.

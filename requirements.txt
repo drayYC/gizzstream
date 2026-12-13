@@ -11,6 +11,7 @@ requests
 adafruit-blinka
 adafruit-circuitpython-rgb-display
 Pillow
+numpy
 gpiozero
 tenacity
 pre-commit
