@@ -3,7 +3,7 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (220) root
+## . (241) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
@@ -15,7 +15,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (55) the device program
+## timemachine/ (56) the device program
 
 - `main.py`: command entry; loads options, picks the app module
 - `livemusic.py`: the main app; buttons, menus, event loop
@@ -34,9 +34,10 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `.latest_tag`: version number
 - `__init__.py`: empty
 
-### timemachine/ui/ (5) the new UI engine, not used by the app yet
+### timemachine/ui/ (6) the new UI engine and input model; the app uses only the press guard in `input.py`
 
 - `viz.py`: engine core; random stream, palettes, geometry, panel conversion
+- `input.py`: input model, GPIO adapter and press guard; standard library only
 - `theme.py`: colors, band table, fonts, date format
 - `scenes.py`: nine art scenes and each band's list
 - `records.py`: record art and its cache
@@ -70,13 +71,14 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (11)
+## test/ (12)
 
 - `conftest.py`: hardware and mpv fakes, fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
 - `test_harness_hooks.py`: the harness's own rules
 - `test_sonos.py`, `test_sonos_buttons.py`, `test_sonos_extra.py`: Sonos player, menu, buttons
 - `test_ui_engine.py`: pixel-exact checks of the UI engine
+- `test_ui_input.py`: input model, GPIO adapter, press guard, classic wiring
 - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
 - `fixtures/`: stored UI frames and the script that makes them
 
@@ -98,9 +100,9 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `IMPLEMENTATION.md`: baseline and change log
 - `MEMORY.md`: lessons from agent sessions
 
-## plans/ (109) Mason build records, one folder per feature
+## plans/ (127) Mason build records, one folder per feature
 
-- `test-harness/` (10), `sonos/` (19), `ui-engine/` (79): brief, spec, amendments, reviews, report, `validation/`
+- `test-harness/` (10), `sonos/` (19), `ui-engine/` (79), `ui-input/` (18): brief, spec, amendments, reviews, report, `validation/`
 - `init-workspace/` (1): the spec for these context docs
 - `ui-engine/design/` (63): the design package for all six UI builds; `SPEC.md`, reference code and pictures. Do not edit.
 

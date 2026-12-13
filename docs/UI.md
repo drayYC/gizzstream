@@ -5,10 +5,11 @@
 The new UI is a redesign of the Time Machine's screen. It is black, each band gets its own colors, and every show gets
 a generated "record" picture. The picture can also fill the screen as moving art.
 
-**Nothing in the box uses it yet.** The package only holds the parts that later builds draw with: colors, bands, fonts,
-nine art scenes, record art and the dithering that turns pictures into what the panel can show. No existing module
-imports it, and the classic screen is unchanged. The new UI lands as six builds (GZ-D-021); this page is kept up to date
-as each one arrives.
+**The box uses one piece of it.** The classic screen uses the press guard from `input.py`, which ignores a second press
+of one button that comes too soon after the first. Nothing else is used yet. The package holds the parts that later
+builds draw with: colors, bands, fonts, nine art scenes, record art, the dithering that turns pictures into what the
+panel can show, and the input model. The classic screen is otherwise unchanged. The new UI lands as six builds
+(GZ-D-021); this page is kept up to date as each one arrives.
 
 Everything is a pixel-exact port of the design package in `plans/ui-engine/design/` (`gizz_viz.py` and part of
 `gizz_ui.py`). Where code and the design differ on a pixel, the design wins (GZ-D-025).
@@ -17,7 +18,7 @@ numpy is required. On the Pi it comes from apt (`python3-numpy`).
 
 ## Layout
 
-The package is `timemachine/ui/` (GZ-D-022). Later builds add modules next to the first four.
+The package is `timemachine/ui/` (GZ-D-022). Later builds add modules next to the first five.
 
 | Module | Holds | State |
 | --- | --- | --- |
@@ -26,7 +27,7 @@ The package is `timemachine/ui/` (GZ-D-022). Later builds add modules next to th
 | `viz.py` | The engine core: random stream, palettes, geometry, `Scene` base class, panel conversion. | exists |
 | `scenes.py` | The nine art scenes and which scenes each band uses. | exists |
 | `records.py` | Record art, the round record and the cached art of a show. | exists |
-| `input.py` | Dial and button input. | not yet |
+| `input.py` | Dial and button input. | exists |
 | `text.py` | Text drawing helpers. | not yet |
 | `screens.py` | The screens. | not yet |
 | `display.py` | Pushing pictures to the panel. | not yet |
@@ -38,7 +39,7 @@ The package is `timemachine/ui/` (GZ-D-022). Later builds add modules next to th
 
 The option `UI` (`"classic"` or `"gizz"`) will choose the screen (GZ-D-023). It does not exist yet.
 
-Each of the four modules that exist can be imported on its own. Importing draws nothing, reads no font and touches no
+Each of the five modules that exist can be imported on its own. Importing draws nothing, reads no font and touches no
 hardware. The one link back from `viz` to `scenes` is made inside `show_scenes` and `make_scene`, so there is no import
 circle.
 
@@ -154,6 +155,69 @@ Rules for a scene:
    (`Geom.square(200)`, used for record art).
 
 Draw random numbers only in `setup()`. Their order fixes every later value, so moving one changes the art of every show.
+
+## Input model
+
+`input.py` turns raw presses and turns of the knobs into a few clear events. The screens will read those events. It uses
+the standard library only, so the classic screen can load it without delay.
+
+It handles eight controls that can be pressed: Select, Play/Pause, Stop, FFwd, Rewind, and the Month, Day and Year
+knobs (they press in). It also handles the turning of the three knobs.
+
+### The seven kinds of event
+
+| Kind | When it comes |
+| --- | --- |
+| `press` | A control with no hold on this screen goes down. It comes at once. |
+| `tap` | A control with a hold is let go before 0.7 s. |
+| `hold` | A control with a hold has been held for 0.7 s. It comes once. Letting go afterwards does nothing. |
+| `repeat` | FFwd or Rewind is still held, every 0.5 s after the `hold`. |
+| `hold_progress` | From 0.25 s to 0.7 s of a hold, on every tick (20 times a second). It says how far the hold bar is filled, from 0 to 1. |
+| `hold_cancel` | A control is let go between 0.25 s and 0.7 s. The bar goes away, and a `tap` follows. |
+| `turn` | A knob moves one click, up or down. Pressing a knob can also send a `turn` that takes back clicks it caused. |
+
+### The timings
+
+| Time | What it does |
+| --- | --- |
+| 30 ms | Bounce. The contact must stay still this long before the board reports it. Every button has it. |
+| 120 ms | A second press of the same button this soon after the first is ignored. |
+| 0.25 s | The hold bar starts. |
+| 0.7 s | A hold fires. Before it, letting go is a `tap`. |
+| 0.5 s | The gap between `repeat` events. |
+| 150 ms | Knob press guard. Clicks in the 150 ms before a knob is pressed are taken back. Clicks while it is down, and for 150 ms after, are ignored. |
+| 60 ms | Reverse filter. A click the other way within 60 ms of the last click is dropped, because it is probably a bounce. |
+
+A time that is exactly on the edge counts as inside it.
+
+### What the app gives the model
+
+The app gives two small functions.
+
+- The hold policy. It is asked at press-down: does this control have a hold on the current screen, and what is its label
+  (for example `HOLD: RANDOM SHOW`)? Answer `None` for no hold.
+- The screen token. It is any value that can be compared with `==`. The model stores it at press-down and checks it again
+  at release. If the screen changed in between, the press belongs to the old screen and gives no `tap`.
+
+Both functions run while `GpioInput` holds its lock, so they must be quick. They must not wait for anything, and they
+must not call back into `GpioInput`. If one fails, `GpioInput` logs the error and carries on: no hold, or the token
+`None`. The model itself does not catch the error.
+
+Every event of a press carries the token from press-down, so the app can ignore an event whose screen is gone. A hold
+that fires after the screen changed still arrives, with the old token.
+
+### Ending the hold bar
+
+The bar stays up until the app is told it is over. Any other event of the same control ends it: a `hold`, a
+`hold_cancel` or a `tap`. A screen change ends it too. Then the release gives no event at all, so the app must remove
+the bar itself.
+
+### Connecting it to the board
+
+`GpioInput` connects the model to the real knobs and buttons. The board must have run `setup_knobs` and `setup_buttons`
+first, or `GpioInput` raises an error and changes nothing. It sets `when_pressed` on the eight buttons, which replaces
+the classic ones. The classic `when_held` lines must not be connected beside it, or a hold would act twice. Events wait
+in a queue, which the app's main loop reads. Callbacks never wait and never call the player.
 
 ## Fonts and licences
 

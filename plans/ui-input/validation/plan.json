@@ -1,0 +1,47 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "ui-input",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: test_ui_input.py has a passing test for each of the spec's 32 required keys, none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/ui-input/validation/v1-ui-input-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test from test/test_ui_input.py passed" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/ui-input/validation/v1-ui-input-tests-pass.py", "--xml", "plans/ui-input/validation/v1-planted-pass.xml"],
+        "from": "synthetic"
+      },
+      "timeout_s": 150
+    },
+    {
+      "id": "H1",
+      "title": "The box starts on the new code, and on the headphone jack ten FFwd presses move ten tracks and five Rewind presses move back five",
+      "kind": "human",
+      "human": {
+        "look_at": "Do H1, H2 and H3 in one sitting, at the box with the laptop, once the pull request for build/ui-input is open and before you merge it. (1) On the laptop, log in: `ssh drayensor@timemachine1.local`. (2) Run `cd ~/gizzstream && git fetch && git checkout build/ui-input && sudo systemctl restart timemachine`. If git refuses to switch, stop and report what it says; the box is still running what it ran before. If you repeat this after a fix, run `cd ~/gizzstream && git checkout build/ui-input && git pull && sudo systemctl restart timemachine` instead. (3) Wait until the box shows its normal screen, then run `systemctl is-active timemachine; dpkg-query -W python3-gpiozero python3-lgpio`. Copy the three lines into the design thread. If the box does not reach its normal screen, or the first line is not `active`: H1 fails. Run `journalctl -u timemachine -n 50 --no-pager`, copy the result into the design thread, then go back to main with `cd ~/gizzstream && git checkout main && git pull && sudo systemctl restart timemachine`, and leave H2 and H3 until there is a fix. (4) The sound must come from the headphone jack. If a Sonos room is chosen, press Month, choose Speaker, then This box, and wait for the box to restart. The Year knob moves in a menu and Select chooses. (5) Choose a show with at least 12 tracks, play it, and stay on its first track. The box does not show how many tracks a show has, so pick a full-length show; its page on archive.org lists the tracks. If the show ends before the tenth press although the number went up by one each time, it was too short: choose a longer one and count again. (6) Run `journalctl -u timemachine -f -n 0 | grep --line-buffered \"track event callback\"`. Every track change now prints one line that ends in the track's number; the first track is 0. (7) Press FFwd briefly, ten times. After each press, let go and wait for the new line before the next press; the classic screen takes about a second to act. (8) Press Rewind briefly, five times, in the same way. (9) Press Ctrl+C to end the list. If a track ends by itself while you count, or you pressed again before the line came, go back to the first track and count again.",
+        "pass_when": "Step 3 says `active`, 2.0.1 for python3-gpiozero and 0.2.2 for python3-lgpio (extra text after the version number is fine). Each FFwd press printed one line, with the number one higher, and after ten presses it is 10. Each Rewind press printed one line, with the number one lower, and after five presses it is 5. It is a fail if the box does not start, if one short press moves two tracks or more, or if a normal short press moves none. If only a version number is different, report it before you record anything. Record it with `record ui-input H1 pass` or `record ui-input H1 fail`. If H1 fails on the counting, still do H2 and H3."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "On a Sonos room the counts are the same, and one Play press after a restart starts the show and it keeps playing",
+      "kind": "human",
+      "human": {
+        "look_at": "Do this right after H1, still logged in and on build/ui-input. Use a room where nothing else is playing: the box replaces that room's queue and turns its shuffle and repeat off. (1) Press Month, choose Speaker, choose the Sonos room, and wait for the box to restart. (2) Choose a show with at least 12 tracks (the one from H1 is fine if it plays there), play it in the room, and stay on its first track. (3) Run `journalctl -u timemachine -f -n 0 | grep --line-buffered \"track event callback\"`. (4) Press FFwd briefly ten times, then Rewind briefly five times. After each press, wait for the new line before the next one; Sonos can take a few seconds. If a track ends by itself while you count, start the count again from the first track. (5) Press Ctrl+C. (6) Now the fresh start: run `sudo systemctl restart timemachine` and wait until the box shows its normal screen with a date that has a show. (7) Press Play/Pause once, briefly, and touch nothing else. The sound may take several seconds to begin. (8) When it begins, listen for one full minute.",
+        "pass_when": "Ten FFwd presses took the number from 0 to 10, one at a time, and five Rewind presses took it back to 5, one at a time. After the restart, the single Play press started the show in the Sonos room, and it was still playing a minute later without another press. It is a fail if one short press moves two tracks or more, if a normal short press moves none, if the single Play press does not start the show, or if the show pauses or stops by itself. If it fails, run `journalctl -u timemachine -n 50 --no-pager` and copy the result into the design thread. Record it with `record ui-input H2 pass` or `record ui-input H2 fail`. Then go on to H3, also after a fail."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "Holds still seek, every other button and knob works as before, a long Month hold only opens the menu, and the box is back on main",
+      "kind": "human",
+      "human": {
+        "look_at": "Do this right after H2, still on build/ui-input. If you want the sound on the headphone jack, press Month, choose Speaker, then This box, and wait for the restart. Play a show. (1) Hold FFwd for about 6 seconds, then let go. Hold Rewind for about 6 seconds, then let go. (2) Press Play/Pause briefly, wait for the pause, and press it again. (3) Press Stop briefly, then Play/Pause. Do not hold Stop: a long hold starts Update code, which is old behaviour and not part of this build. (4) Turn the Month, Day and Year knobs, each one both ways. (5) Press the Day knob briefly: it goes to the next show. Press the Year knob briefly: it goes to a show from today's date in history. (6) Choose another date that has a show and press Select briefly. It acts about two seconds later. (7) Press the Month knob briefly. The menu opens. Choose Cancel (Year knob to Cancel, then press Select). (8) Hold the Month knob down for 6 seconds, then let go. The menu opens as soon as you press, as it always has; watch that nothing else happens. Choose Cancel (Year knob to Cancel, then press Select). (9) Go back to main, also if something failed: run `cd ~/gizzstream && git checkout main && git pull && sudo systemctl restart timemachine`, then `git branch --show-current`, which must say `main`. Wait for the normal screen and play a show for a moment. Until you merge the pull request, main still has the old double skip.",
+        "pass_when": "Holding FFwd jumps forward inside the show, again and again until you let go, and holding Rewind jumps back in the same way. Play/Pause pauses and plays again, and stays in the state you chose. Stop stops, and Play/Pause starts the show again. The knobs change the date in the direction you turn them. Day, Year and Select do what step 5 and step 6 say, once for each press. The Month menu opens, and Cancel closes it. During the 6 second Month hold only the menu is on the screen: no message about 78 RPM appears, and the box does not change mode or restart. It is a fail if any of these is different, or if one short press acts twice. If the box does not come back on main after step 9, that is a fail too: copy the result of `journalctl -u timemachine -n 50 --no-pager` into the design thread. Record it with `record ui-input H3 pass` or `record ui-input H3 fail`."
+      }
+    }
+  ]
+}

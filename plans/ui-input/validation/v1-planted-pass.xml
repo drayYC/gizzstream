@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="37" time="1.000" timestamp="2026-12-13T14:00:00.000000-05:00" hostname="localhost">
+<testcase classname="test.test_harness" name="test_fakes_replace_real_modules" time="0.001" />
+<testcase classname="test.test_harness" name="test_modules_import_under_fakes[controls]" time="0.000" />
+<testcase classname="test.test_ui_engine" name="test_rand_known_values" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_model_is_pure" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_boundaries[hold-700]" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_boundaries[guard-120]" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_press_without_hold" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_policy_read_at_press_down" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_tap_and_hold" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_hold_fires_once" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_hold_progress" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_hold_cancel" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_late_tick" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_repeat__stops_at_release" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_screen_change" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_one_press_one_skip" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_repeat_guard" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_unmatched_release" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_two_controls" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_knob_press_undo" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_knob_press_ignores_steps" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_reverse_filter[clockwise]" time="0.000" />
+<testcase classname="test.test_ui_input.TestGpioInput" name="test_gpio_attaches" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_handler_signatures" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_gpio_posts" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_gpio_never_blocks" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_tick_thread_runs_only_while_down" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_tick_thread_restarts" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_gpio_close" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_press_guard" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_app_callback_raises" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_import_is_light" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_bounce_time_on_every_button" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_classic_wiring" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_month_hold_removed" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_docs_input_model" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_a_test_with_a_free_name" time="0.000" />
+</testsuite></testsuites>

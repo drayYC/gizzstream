@@ -57,7 +57,7 @@ Pi's 3.5mm jack, a USB DAC, or Sonos instead.
 4. Install this repo in editable mode, so `git pull` takes effect without reinstalling:
    ```
    git clone https://github.com/drayYC/gizzstream.git ~/gizzstream
-   cd ~/gizzstream && git checkout trixie
+   cd ~/gizzstream && git checkout main
    pip install -e .
    ```
 

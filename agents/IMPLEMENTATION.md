@@ -11,9 +11,14 @@ Fork of `eichblatt/deadstream`, changed directly in commits with no build plan:
 - Artist menu, opened by pressing the Month knob; dates with no show are skipped.
 - Button handlers run in their own threads, so a busy handler no longer freezes the knobs.
 
-Next planned build: `ui-input` (order in `docs/CONTEXT.md`). Open questions: `docs/ASSUMPTIONS.md`.
+Next planned build: `ui-screens` (order in `docs/CONTEXT.md`). Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
+
+### 2026-12-13 ui-input (PR #4)
+
+Added `timemachine/ui/input.py`: the input model, the board adapter and the press guard. On the box now: a 30 ms debounce on every button, a second press within 120 ms is ignored, and holding Month no longer starts 78 rpm mode. The owner's checks on a real box are still to do. For `ui-app`: the classic knob `when_rotated` lines must not stay connected beside `GpioInput`.
+Report: `plans/ui-input/REPORT.md`
 
 ### 2026-12-13 ui-engine (PR #3)
 

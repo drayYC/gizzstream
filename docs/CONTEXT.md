@@ -15,7 +15,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - It is a fork of `eichblatt/deadstream`, the Grateful Dead Time Machine, under GPL-3.0.
 - The fork runs on current Raspberry Pi OS (Trixie), lets you choose other bands from the box, and adds Sonos. It is building a new screen design.
 - Only a Raspberry Pi 4B on Trixie is supported. The upstream SD card image is not.
-- Inherited and not maintained: 78 rpm mode, the cloud server, the SD card image and the "Update code" script. The box can still start 78 rpm mode and "Update code" from long button presses.
+- Inherited and not maintained: 78 rpm mode, the cloud server, the SD card image and the "Update code" script. The box can still start "Update code" from a long button press. 78 rpm mode can no longer start from a button.
 - `README.md` and `docs/Building Pi Image.md` describe upstream. Use `docs/Trixie Setup.md` for this fork.
 
 ## Who it is for
@@ -50,7 +50,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 ## Not live
 
 - "Update code" does nothing on Trixie yet. The Wi-Fi setup, calibration and options-page services are not adapted either.
-- The new screen. Only its art engine exists, and the app does not use it. Planned builds after `ui-engine`: `ui-input`, `ui-screens`, `ui-render`, `ui-app`, `ui-menus`.
+- The new screen. Only its art engine and input model exist. The classic UI uses the input model's press guard and nothing else of it. Planned builds after `ui-input`: `ui-screens`, `ui-render`, `ui-app`, `ui-menus`.
 
 ## New screen: design intent
 
