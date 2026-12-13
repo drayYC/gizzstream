@@ -35,3 +35,25 @@ tox --recreate
 ```
 
 This will force tox to rebuild its virtual environments.
+
+# Running the tests on a Mac (gizzstream)
+
+The Pi-only libraries (`board`, `digitalio`, `adafruit_rgb_display`, `gpiozero`, `mpv`)
+cannot be imported on a Mac. `test/conftest.py` replaces them with fakes before any
+`timemachine` module loads (on the Pi too), so the tests never touch pins, the display
+or audio. Create the environment once:
+
+```
+python3.13 -m venv ~/.venvs/gizzstream && ~/.venvs/gizzstream/bin/pip install pytest Pillow tenacity requests psutil "setuptools<81"
+```
+
+Run the tests from the repository root (no editable install needed):
+
+```
+~/.venvs/gizzstream/bin/python -m pytest test/
+```
+
+- `GIZZ_SCREENSHOTS=<folder>`: saves the last image each test sent to the fake screen as
+  `<test name>.png` in that folder (created if missing). Unset, nothing is written.
+- `GIZZ_ARCHIVE_TESTS=1`: also runs `test/test_archivary.py`, which is not collected otherwise.
+  Those tests use the network, run `sudo` and delete cached tape metadata files, so use this only on a machine you trust with that.

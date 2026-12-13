@@ -1,0 +1,20 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "test-harness",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes with the fakes: 6 or more tests run, none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/test-harness/validation/v1-harness-passes.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test from test/test_harness.py ran" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/test-harness/validation/v1-harness-passes.py", "--xml", "plans/test-harness/validation/v1-planted-pass.xml"],
+        "from": "base-output"
+      },
+      "timeout_s": 90
+    }
+  ]
+}
