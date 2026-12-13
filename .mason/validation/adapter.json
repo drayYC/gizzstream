@@ -1,0 +1,9 @@
+{
+  "contract": "mason-validation/1",
+  "adapter_version": "0.1.0",
+  "targets": [
+    { "env": "dev", "identity": "gizzstream-local", "base_url": "http://127.0.0.1:9" }
+  ],
+  "personas": [],
+  "baselines": []
+}

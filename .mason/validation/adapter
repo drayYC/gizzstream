@@ -1,0 +1,30 @@
+#!/usr/bin/env node
+'use strict';
+// Mason's own validation adapter (mason-validation/1). Store-free: the Mason repo's plans declare
+// no persona and no baseline, so there is no session to open and no baseline to reset.
+// describe prints the manifest; target prints the one dev target; session and reset refuse (exit 3).
+// CommonJS (require, __dirname), like the fixture stub: an extensionless file with no package.json
+// "type" loads as CommonJS on every supported Node.
+const fs = require('node:fs');
+const path = require('node:path');
+
+const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, 'adapter.json'), 'utf8'));
+const say = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+const fail = (code, message) => {
+  process.stderr.write('mason-adapter: ' + message + '\n');
+  process.exitCode = code;
+};
+
+const cmd = process.argv[2];
+if (cmd === 'describe') {
+  say(manifest);
+} else if (cmd === 'target') {
+  const wanted = process.env.MASON_TARGET_IDENTITY;
+  const found = wanted ? manifest.targets.find((t) => t.identity === wanted) : manifest.targets[0];
+  if (!found) fail(3, 'target identity is not in the manifest');
+  else say({ env: found.env, identity: found.identity, base_url: found.base_url });
+} else if (cmd === 'session' || cmd === 'reset') {
+  fail(3, cmd + ': this adapter declares no persona and no baseline');
+} else {
+  fail(2, 'usage: adapter describe|target|session|reset');
+}
