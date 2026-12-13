@@ -420,15 +420,15 @@ class Time_Machine_Board:
         )
 
     def setup_buttons(self):
-        self.m_button = retry_call(Button, config.month_pins[2])
-        self.d_button = retry_call(Button, config.day_pins[2], hold_time=0.3, hold_repeat=False)
-        self.y_button = retry_call(Button, config.year_pins[2], hold_time=0.5)
+        self.m_button = retry_call(Button, config.month_pins[2], bounce_time=0.03)
+        self.d_button = retry_call(Button, config.day_pins[2], bounce_time=0.03, hold_time=0.3, hold_repeat=False)
+        self.y_button = retry_call(Button, config.year_pins[2], bounce_time=0.03, hold_time=0.5)
 
-        self.rewind = retry_call(Button, config.rewind_pin)
-        self.ffwd = retry_call(Button, config.ffwd_pin)
-        self.play_pause = retry_call(Button, config.play_pause_pin)
-        self.select = retry_call(Button, config.select_pin, hold_time=2, hold_repeat=True)
-        self.stop = retry_call(Button, config.stop_pin)
+        self.rewind = retry_call(Button, config.rewind_pin, bounce_time=0.03)
+        self.ffwd = retry_call(Button, config.ffwd_pin, bounce_time=0.03)
+        self.play_pause = retry_call(Button, config.play_pause_pin, bounce_time=0.03)
+        self.select = retry_call(Button, config.select_pin, bounce_time=0.03, hold_time=2, hold_repeat=True)
+        self.stop = retry_call(Button, config.stop_pin, bounce_time=0.03)
 
     def setup_screen(self, screen_desc):
         self.scr = screen(screen_desc)

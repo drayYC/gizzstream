@@ -35,6 +35,7 @@ from tenacity.stop import stop_after_delay
 from typing import Callable
 
 from timemachine import Archivary, config, controls, GD, sonos
+from timemachine.ui.input import PressGuard
 
 knob_sense_path = os.path.join(os.getenv("HOME"), ".knob_sense")
 
@@ -1241,27 +1242,26 @@ TMB.m.when_rotated = lambda x: twist_knob(TMB.m, "month", date_reader)
 TMB.d.when_rotated = lambda x: twist_knob(TMB.d, "day", date_reader)
 TMB.y.when_rotated = lambda x: twist_knob(TMB.y, "year", date_reader)
 
-TMB.play_pause.when_pressed = lambda button: play_pause_button(button, state)
+TMB.play_pause.when_pressed = PressGuard(lambda button: play_pause_button(button, state)).pressed
 TMB.play_pause.when_held = lambda button: play_pause_button_longpress(button, state)
 
-TMB.select.when_pressed = lambda button: select_button(button, state)
+TMB.select.when_pressed = PressGuard(lambda button: select_button(button, state)).pressed
 TMB.select.when_held = lambda button: select_button_longpress(button, state)
 
-TMB.ffwd.when_pressed = lambda button: ffwd_button(button, state)
+TMB.ffwd.when_pressed = PressGuard(lambda button: ffwd_button(button, state)).pressed
 TMB.ffwd.when_held = lambda button: ffwd_button_longpress(button, state)
 
-TMB.rewind.when_pressed = lambda button: rewind_button(button, state)
+TMB.rewind.when_pressed = PressGuard(lambda button: rewind_button(button, state)).pressed
 TMB.rewind.when_held = lambda button: rewind_button_longpress(button, state)
 
-TMB.stop.when_pressed = lambda button: stop_button(button, state)
+TMB.stop.when_pressed = PressGuard(lambda button: stop_button(button, state)).pressed
 TMB.stop.when_held = lambda button: stop_button_longpress(button, state)
 
-TMB.m_button.when_pressed = lambda button: month_button(button, state)
-TMB.d_button.when_pressed = lambda button: day_button(button, state)
-TMB.y_button.when_pressed = lambda button: year_button(button, state)
+TMB.m_button.when_pressed = PressGuard(lambda button: month_button(button, state)).pressed
+TMB.d_button.when_pressed = PressGuard(lambda button: day_button(button, state)).pressed
+TMB.y_button.when_pressed = PressGuard(lambda button: year_button(button, state)).pressed
 
 TMB.d_button.when_held = lambda button: day_button_longpress(button, state)
-TMB.m_button.when_held = lambda button: month_button_longpress(button, state)
 TMB.y_button.when_held = lambda button: year_button_longpress(button, state)
 
 TMB.scr.clear_area(controls.Bbox(0, 0, 160, 100))
