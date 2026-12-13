@@ -1,0 +1,64 @@
+# CONTEXT
+
+Purpose: what this product is, who it is for, and what its words mean.
+Style: business and domain only, short sentences. How it works is in `docs/ARCHITECTURE.md`. Update it when the product changes, not when the code does.
+
+## What it is
+
+- gizzstream is the software for a Time Machine: a small box with three knobs that also press in, five buttons and a little color screen.
+- You turn the knobs to a month, day and year. The box plays the concert a band gave on that date.
+- Recordings come from archive.org, phish.in, a Plex server, or files on the box.
+- Sound comes out of the box's own output or a Sonos room.
+
+## Relation to upstream
+
+- It is a fork of `eichblatt/deadstream`, the Grateful Dead Time Machine, under GPL-3.0.
+- The fork runs on current Raspberry Pi OS (Trixie), lets you choose other bands from the box, and adds Sonos. It is building a new screen design.
+- Only a Raspberry Pi 4B on Trixie is supported. The upstream SD card image is not.
+- Inherited and not maintained: 78 rpm mode, the cloud server, the SD card image and the "Update code" script. The box can still start 78 rpm mode and "Update code" from long button presses.
+- `README.md` and `docs/Building Pi Image.md` describe upstream. Use `docs/Trixie Setup.md` for this fork.
+
+## Who it is for
+
+- People at home who want to play live concerts without a phone or computer.
+- The build plans expect a small number of boxes: the first unit, a second one, and one as a gift. The Sonos brief says both households that will have one use Sonos.
+- The owner plans to share the work with the Time Machine community. Artists should be able to add record art; `docs/UI.md` is written for them.
+
+## Domain terms
+
+- **Show**: one concert by one band on one date.
+- **Tape**: one recording of a show. A date can have several. The box picks the best; holding Select steps through the others.
+- **Soundboard / audience**: recorded from the mixing desk, or by someone in the crowd.
+- **Collection**: the archive's name for a band's recordings, such as `GratefulDead`. The Artist menu shows friendlier names.
+- **Set break**: the pause between sets. The box plays silence there. On Sonos it is skipped. Encore, location and record-flip breaks work the same way.
+- **Staged date**: the date the knobs are set to. Select loads and plays it.
+- **Playing date** (or selected date): the date of the loaded show. After 20 s without a turn, the screen shows it again in place of the staged date.
+- **Today in history**: pressing the Year knob moves to today's month and day, then to the next year with a show.
+- **78 rpm mode**: upstream's second app, which plays old 78 rpm records by decade. Not maintained here.
+- **Jack**: the box's own sound output, as opposed to a Sonos room.
+
+## Live now
+
+- Choosing a date, playing, skipping, seeking, and a random show (hold Play/Pause).
+- Dates with no show are skipped while turning.
+- The menu (press the Month knob): Artist, Speaker, Update code, Shutdown, Restart, Info.
+- Sonos playback. It replaces that room's queue. Volume is set in the Sonos app. Plex shows and shows stored only on the box do not play there.
+- The classic upstream screen.
+
+"Live" means merged. The owner has checked Sonos playback and the new art engine on a real box.
+
+## Not live
+
+- "Update code" does nothing on Trixie yet. The Wi-Fi setup, calibration and options-page services are not adapted either.
+- The new screen. Only its art engine exists, and the app does not use it. Planned builds after `ui-engine`: `ui-input`, `ui-screens`, `ui-render`, `ui-app`, `ui-menus`.
+
+## New screen: design intent
+
+- It should feel like a record player for concerts. Each show has its own generated record art, the same every time.
+- Black background, one accent color per band. Amber marks what you are turning or what needs attention.
+- The date is the hero, written `MAY 8 1977`. No scrolling text.
+- Fetching a show is an animation, not a wait. Knobs and buttons always answer at once.
+- Music keeps playing while a menu is open. (Today it pauses.)
+- Band names appear as text only. No logos or borrowed artwork.
+- The classic screen stays as a choice, and stays the default until the last build.
+- Full design: `plans/ui-engine/design/`. The design code decides pixels; the written spec decides behaviour.

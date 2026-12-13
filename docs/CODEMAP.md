@@ -1,0 +1,119 @@
+# CODEMAP
+
+Purpose: where every folder and file is, with a few words on each.
+Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
+
+## . (220) root
+
+- `setup.py`: package, dependencies, console commands
+- `requirements.txt`: development dependencies
+- `requirements.lock.txt`: upstream lock file, stale
+- `tox.ini`, `.pre-commit-config.yaml`, `.style.yapf`, `.gitignore`: tool settings
+- `README.md`: upstream readme, partly stale
+- `DEVELOP.md`: development setup and how to run tests
+- `LICENSE`: GPL-3.0
+- `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
+- `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
+
+## timemachine/ (55) the device program
+
+- `main.py`: command entry; loads options, picks the app module
+- `livemusic.py`: the main app; buttons, menus, event loop
+- `m78rpm.py`: the 78 rpm records version of the app
+- `Archivary.py`: shows, tapes, tracks; archive.org, phish.in, local, Plex
+- `GD.py`: mpv player for the box's own output
+- `sonos.py`: Sonos rooms and the Sonos player
+- `controls.py`: knobs, buttons, classic screen, date reader, state
+- `config.py`: options file, play states, pin numbers
+- `utils.py`: OS, board, network and USB helpers
+- `calibrate.py`: first-boot knob, screen and sound setup
+- `connect_network.py`: on-device Wi-Fi setup
+- `serve_options.py`: options web page, port 9090
+- `bluetoothctl.py`: wrapper around `bluetoothctl`
+- `testcontrols.py`, `testplayer.py`, `test78.py`: manual hardware scripts, not pytest
+- `.latest_tag`: version number
+- `__init__.py`: empty
+
+### timemachine/ui/ (5) the new UI engine, not used by the app yet
+
+- `viz.py`: engine core; random stream, palettes, geometry, panel conversion
+- `theme.py`: colors, band table, fonts, date format
+- `scenes.py`: nine art scenes and each band's list
+- `records.py`: record art and its cache
+- `__init__.py`: docstring only
+
+### timemachine/bin/ (13) services and device scripts
+
+- `timemachine.service`, `calibrate.service`, `connect_network.service`, `serve_options.service`, `update.service`, `pulseaudio.service`: upstream systemd units
+- `services.sh`: installs the upstream units
+- `update.sh`: updates a device from upstream
+- `make_image.sh`: builds an upstream SD card image
+- `calibrate.sh`: runs calibration at boot
+- `board_version.sh`: reports board version 1 or 2
+
+#### timemachine/bin/trixie/ (2) the service used on Trixie
+
+- `install_service.sh`: fills in user and venv, installs the unit
+- `timemachine.service`: unit template
+
+### timemachine/fonts/ (11)
+
+- `LeagueGothic-Regular.ttf`, `Inter-Bold.otf`, `Inter-SemiBold.otf`, `Inter-Medium.otf`: new UI fonts
+- `ariallgt.ttf`, `DejaVuSansMono-Bold.ttf`, `FreeMono.ttf`: classic screen fonts
+- `README.md`: font sources and licences
+- `licenses/`: two OFL texts
+
+### timemachine/metadata/ (8)
+
+- `set_breaks.csv`: where sets break in each show
+- `silence0.ogg`, `silence30.ogg`, `silence120.ogg`, `silence600.ogg`: silent tracks for breaks
+- `timezones.txt`: time zone list; no code reads it
+- Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
+
+## test/ (11)
+
+- `conftest.py`: hardware and mpv fakes, fixtures, opt-in rules
+- `test_harness.py`: imports, screen, knobs, player on the fakes
+- `test_harness_hooks.py`: the harness's own rules
+- `test_sonos.py`, `test_sonos_buttons.py`, `test_sonos_extra.py`: Sonos player, menu, buttons
+- `test_ui_engine.py`: pixel-exact checks of the UI engine
+- `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
+- `fixtures/`: stored UI frames and the script that makes them
+
+## tools/ (1)
+
+- `pi_bench.py`: times the UI engine on Mac or Pi
+
+## docs/ (12) documentation
+
+- `CONTEXT.md`, `ARCHITECTURE.md`, `TECHSTACK.md`, `DEPENDENCIES.md`, `CODEMAP.md`, `ASSUMPTIONS.md`: workspace context
+- `Trixie Setup.md`: device setup, pin map, gizzstream features
+- `UI.md`: the new UI engine and how to add scenes
+- `AddingArchives.md`: adding a collection
+- `Building Pi Image.md`: upstream image steps, stale
+- `front_panel.eps`, `front_panel.fig`: front panel drawing
+
+## agents/ (2) agent notes
+
+- `IMPLEMENTATION.md`: baseline and change log
+- `MEMORY.md`: lessons from agent sessions
+
+## plans/ (109) Mason build records, one folder per feature
+
+- `test-harness/` (10), `sonos/` (19), `ui-engine/` (79): brief, spec, amendments, reviews, report, `validation/`
+- `init-workspace/` (1): the spec for these context docs
+- `ui-engine/design/` (63): the design package for all six UI builds; `SPEC.md`, reference code and pictures. Do not edit.
+
+## cloud_server/ (3)
+
+- `app.py`: Flask API for show and track lookups
+- `app.yaml`: App Engine settings
+- `requirements.txt`: its dependencies
+
+## .githooks/ (12)
+
+- `pre-commit`: pre-commit stub, not active by default; the rest are git samples
+
+## .mason/validation/ (2)
+
+- `adapter`, `adapter.json`: lets Mason run validation plans here

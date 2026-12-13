@@ -1,0 +1,125 @@
+# ARCHITECTURE
+
+Purpose: how the device program works and what breaks if you change it carelessly.
+Style: technical only, short bullets, function names over line numbers. Files are listed in `docs/CODEMAP.md`, versions in `docs/TECHSTACK.md`, words in `docs/CONTEXT.md`. Source wins over this file.
+
+## Shape
+
+- One Python process on the Pi, started by systemd (`timemachine/bin/trixie/`). Console command `timemachine` runs `main.main`.
+- `main.py` picks the app by the `MODULE` option: `livemusic.py` (normal) or `m78rpm.py` (78 rpm). They are separate copies of similar code. `m78rpm.py` is not maintained, so fixes to `livemusic.py` need not be copied to it.
+- `livemusic.py` joins three parts: `controls.py` (hardware, screen, dates), `Archivary.py` (shows), and a player (`GD.py` or `sonos.py`).
+- Separate commands, not part of the running app: `serve_options`, `calibrate`, `connect_network`.
+- `cloud_server/` and `update_cloud_meta.py` are upstream server code, not maintained. The device does not import them.
+- Boxes run the `main` branch. The `trixie` checkout in `docs/Trixie Setup.md` step 4 is out of date.
+
+## Startup
+
+1. Importing `main.py` parses arguments, loads the options file, and rewrites it.
+2. `config.load_options` sets the time zone and runs two `sudo` LED commands (not on Ubuntu).
+3. Importing `livemusic.py` **is** the program start. In order: board and screen, date range, `Archivary`, player, player observers, knobs, date reader, `controls.state`, button callbacks, "Powered by" screen, lock and event loop thread object.
+4. `livemusic.main` restores the saved state. It starts `Archivary_Updater` only if `AUTO_UPDATE_ARCHIVE` or `UPDATE_COLLECTIONS` is set.
+5. `event_loop` runs on the main thread until the program ends. With debug on, it runs in its own thread instead.
+
+Changing artist or speaker saves the options and replaces the process with `os.execv` (`restart_with_options`). Nothing is switched live.
+
+## Module dependencies
+
+- `config` and `utils` import each other. Import `config` first; `utils` first fails.
+- `controls` imports `Archivary` and `config`. `sonos` imports `Archivary` and `GD`. `livemusic` imports them all.
+- `ui` modules import nothing from the rest of the package. `viz` imports `scenes` inside functions to avoid a circle.
+
+## Threads and locks
+
+| Thread | Does |
+|---|---|
+| main | `event_loop`: polls about every 10 ms, draws the screen |
+| gpiozero callbacks | one thread for all knobs and buttons; `twist_knob` runs here |
+| one per button press | the handler body, started by `@button_handler` |
+| menu | `run_month_menu`, started by pressing the Month knob |
+| mpv | property observers |
+| `sonos-poller` | asks the room for its state (Sonos only) |
+| `Archivary_Updater` | hourly check for new shows, when enabled |
+
+- Never block in a gpiozero callback. It freezes every knob and button. Wrap new button handlers in `@button_handler`.
+- `free_event` means "no handler is busy". Handlers wait for it, clear it, and set it when done. The event loop skips its work while it is clear. The menu holds it for as long as it is open.
+- Waiting and clearing are two steps, so two handlers can rarely both get through. It is not a real lock.
+- `lock` is shared by the event loop and the updater.
+- The screen and `state.set` have semaphores with a 5 s wait. Their decorators drop return values.
+- Handlers do not redraw everything. They set an Event (`stagedate_event`, `track_event`, `playstate_event`, `TMB.select_event`, `TMB.screen_event`) and the loop draws.
+
+## State
+
+- Live state is module globals in `config` (`PLAY_STATE`, `DATE`, `VENUE`, `ARTIST`, ...). `controls.state.get_current()` copies them and adds date reader and player values. `state.set()` writes them back.
+- Play states: `NOT_READY` -1, `INIT` 0, `READY` 1, `PAUSED` 2, `STOPPED` 3, `PLAYING` 4, `ENDED` 5.
+- The date reader holds the staged date. `config.DATE` is the playing date.
+- After 20 s idle the loop draws the playing date again. It does **not** reset the date reader, so Select still loads the date the knobs were left on.
+- The loop saves state about every 5 s. After an hour without playing it turns the screen off and points mpv at a null device.
+
+## Files on disk
+
+| Path | Holds |
+|---|---|
+| `~/.timemachine_options.txt` | options, JSON; only upper-case keys are saved; can hold Plex login details |
+| `<package>/metadata/etree_state.json` | last show, track and volume |
+| `<package>/metadata/<collection>_ids/` | downloaded show lists, one file per period |
+| `~/.etree_collection_names.json` | archive.org collection names |
+| `~/.knob_sense`, `~/.screen_desc` | knob direction; screen quirks (`bgr`, `psychedelic_row`) |
+| `~/.phishinkey` | phish.in API key |
+| `~/archive` | shows stored on the box |
+
+- Show lists are written to a temp file in the same folder, then `os.replace`d. Keep that: `/tmp` is another filesystem on Trixie. The options file is not written this way.
+
+## Archives and tapes
+
+- `Archivary` splits the `COLLECTIONS` option: `Phish` to `PhishinArchive`, `Local_*` to `LocalArchive`, `Plex_*` to `PlexArchive`, anything else to `GDArchive` (archive.org).
+- It merges them into `tape_dates` (ISO date to a list of tapes) and `dates` (sorted). `best_tape` takes the first.
+- Each source subclasses `BaseTapeDownloader`, `BaseArchive`, `BaseTape` and `BaseTrack`. A new source needs all four roles and a branch in `Archivary.__init__`.
+- Track lists load on first use of `tape.tracks()`, which may use the network.
+- Set breaks are silent tracks inserted from `set_breaks.csv`, so track numbers include them.
+
+## Players
+
+- `GDPlayer` (a python-mpv `MPV`) plays on the box. `SonosPlayer` offers the same calls to a room through SoCo. They share **no base class**: a method the app calls must exist on both.
+- `sonos.choose_player` returns the box player if no room is set, the room is not found in 10 s, or `SonosPlayer` cannot be built.
+- Build `GDPlayer` only when needed. Building it runs `sudo service pulseaudio stop`.
+- `SonosPlayer`: commands run one at a time under `_lock`. The screen loop reads remembered values and must never touch the network. Polls overtaken by a command are dropped.
+- Some mpv calls do nothing on Sonos: setting properties, audio device, waiting for a property, event callbacks.
+- `playlist-pos` becoming `None` means the show ended. The jack's volume is kept apart from the room's.
+- Sonos gets FLAC up to 48 kHz / 24 bit, else MP3. Plex is refused, because its address holds an access key.
+
+## Screen
+
+- `controls.screen` draws with Pillow on one 160x128 image in fixed boxes, then sends the whole image to the ST7735R.
+- The kernel drives the chip-select pin (`cs=None`). Claiming it fails on Trixie.
+
+## New UI engine (`timemachine/ui/`)
+
+Built and tested, not used by the app. No `UI` option exists yet. Contributor guide: `docs/UI.md`.
+
+- Pillow and numpy only. No hardware imports.
+- It is a pixel-exact port of `plans/ui-engine/design/`. A changed pixel fails the golden test.
+- Scenes: no per-pixel Python loops, no float arrays made in `frame()`, random draws only in `setup()`, must work for any `Geom`.
+- Art is fixed by the show. Use the engine's seeded stream, never `random` or the clock.
+- Planned rules for later builds: one renderer, push only changed rectangles, and never let drawing block input.
+
+## Testing
+
+- Run `~/.venvs/gizzstream/bin/python -m pytest test/`. Setup is in `DEVELOP.md`.
+- `test/conftest.py` always replaces the Pi-only libraries and mpv with fakes, even on a Pi. It also records `os.system` calls instead of running them, except in `test_archivary.py`.
+- The fake mpv raises on any command but `loadfile`. Add the command to the fake when a test needs it.
+- `livemusic.py` cannot be imported in a test. Tests lift single functions out of its source with `ast`.
+- `sonos.py` takes `discover`, clocks and speakers as arguments. Tests must not reach the real network.
+- `test_archivary.py` runs `sudo`, uses the network and deletes cached tape data. It needs `GIZZ_ARCHIVE_TESTS=1`.
+- Fakes do not prove the hardware works. The owner checks that on a box.
+
+## Traps
+
+- **A `KeyError` in `event_loop` ends the program.** It leaves with exit code 0, so systemd (`Restart=on-failure`) does not start it again. With the updater running, which is the default (`AUTO_UPDATE_ARCHIVE`), the process stays alive with a dead screen instead.
+- **`COLLECTIONS` is a string in the file and a list in memory.** `save_options` converts the dict you pass in place, so pass a copy.
+- **`utils.get_local_mode` never returns 2 or 3.** It calls `.split` on the list and hides the error. Building `Archivary` also calls it, and it may mount a USB stick with `sudo`.
+- **Options are logged in full** by `config.load_options` and `livemusic.py`, Plex login details included. Do not paste device logs anywhere.
+- **Startup fails if every archive is empty**: `max(year_list)` has nothing to work on.
+- **`update.sh` installs upstream's code and the stale lock file**, replacing this fork. It is not maintained. Do not run it or enable `update.service` on a fork box.
+- **Two long presses still reach unmaintained parts.** Holding Month about 5 s saves `MODULE` as `78rpm` and restarts into that app (`month_button_longpress`). Holding Stop about 5 s starts the update service (`stop_button_longpress`).
+- **`update.sh` contains a phish.in API key.** Do not copy it into docs, logs or reports.
+- **Broad `except` blocks hide failures** across the older code. A default value may be a swallowed error.
