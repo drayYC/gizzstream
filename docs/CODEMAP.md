@@ -3,7 +3,7 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (241) root
+## . (265) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
@@ -15,7 +15,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (56) the device program
+## timemachine/ (58) the device program
 
 - `main.py`: command entry; loads options, picks the app module
 - `livemusic.py`: the main app; buttons, menus, event loop
@@ -26,6 +26,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `controls.py`: knobs, buttons, classic screen, date reader, state
 - `config.py`: options file, play states, pin numbers
 - `utils.py`: OS, board, network and USB helpers
+- `updater.py`: updates the box from the `stable` branch, goes back if the new version fails; standard library only
 - `calibrate.py`: first-boot knob, screen and sound setup
 - `connect_network.py`: on-device Wi-Fi setup
 - `serve_options.py`: options web page, port 9090
@@ -43,7 +44,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `records.py`: record art and its cache
 - `__init__.py`: docstring only
 
-### timemachine/bin/ (13) services and device scripts
+### timemachine/bin/ (14) services and device scripts
 
 - `timemachine.service`, `calibrate.service`, `connect_network.service`, `serve_options.service`, `update.service`, `pulseaudio.service`: upstream systemd units
 - `services.sh`: installs the upstream units
@@ -52,10 +53,11 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `calibrate.sh`: runs calibration at boot
 - `board_version.sh`: reports board version 1 or 2
 
-#### timemachine/bin/trixie/ (2) the service used on Trixie
+#### timemachine/bin/trixie/ (3) the services used on Trixie
 
-- `install_service.sh`: fills in user and venv, installs the unit
+- `install_service.sh`: fills in user and venv, installs both units
 - `timemachine.service`: unit template
+- `gizzstream-update.service`: unit template for the update; never enabled
 
 ### timemachine/fonts/ (11)
 
@@ -71,7 +73,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (12)
+## test/ (14)
 
 - `conftest.py`: hardware and mpv fakes, fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -79,6 +81,8 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_sonos.py`, `test_sonos_buttons.py`, `test_sonos_extra.py`: Sonos player, menu, buttons
 - `test_ui_engine.py`: pixel-exact checks of the UI engine
 - `test_ui_input.py`: input model, GPIO adapter, press guard, classic wiring
+- `test_updater.py`: the updater on real git in temp folders, its units, and the classic app's update screen
+- `test_updater_texts.py`: the screen text of each update state
 - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
 - `fixtures/`: stored UI frames and the script that makes them
 
@@ -100,9 +104,9 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `IMPLEMENTATION.md`: baseline and change log
 - `MEMORY.md`: lessons from agent sessions
 
-## plans/ (127) Mason build records, one folder per feature
+## plans/ (147) Mason build records, one folder per feature
 
-- `test-harness/` (10), `sonos/` (19), `ui-engine/` (79), `ui-input/` (18): brief, spec, amendments, reviews, report, `validation/`
+- `test-harness/` (10), `sonos/` (19), `ui-engine/` (79), `ui-input/` (18), `updater/` (20): brief, spec, amendments, reviews, report, `validation/`
 - `init-workspace/` (1): the spec for these context docs
 - `ui-engine/design/` (63): the design package for all six UI builds; `SPEC.md`, reference code and pictures. Do not edit.
 

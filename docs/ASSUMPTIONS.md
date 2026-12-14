@@ -39,7 +39,7 @@ Changes: `docs/ARCHITECTURE.md` (Threads and locks)
 
 ### Traps found by reading
 
-The `KeyError` exit, the empty-archive crash and the `free_event` race were read in the source, not reproduced. Confidence: high for the first two, medium for the race.
+The empty-archive crash and the `free_event` race were read in the source, not reproduced. Confidence: high for the crash, medium for the race.
 Changes: `docs/ARCHITECTURE.md` (Traps, Threads and locks)
 
 ### Plans for the new screen

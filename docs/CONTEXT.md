@@ -15,7 +15,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - It is a fork of `eichblatt/deadstream`, the Grateful Dead Time Machine, under GPL-3.0.
 - The fork runs on current Raspberry Pi OS (Trixie), lets you choose other bands from the box, and adds Sonos. It is building a new screen design.
 - Only a Raspberry Pi 4B on Trixie is supported. The upstream SD card image is not.
-- Inherited and not maintained: 78 rpm mode, the cloud server, the SD card image and the "Update code" script. The box can still start "Update code" from a long button press. 78 rpm mode can no longer start from a button.
+- Inherited and not maintained: 78 rpm mode, the cloud server and the SD card image. 78 rpm mode can no longer start from a button.
 - `README.md` and `docs/Building Pi Image.md` describe upstream. Use `docs/Trixie Setup.md` for this fork.
 
 ## Who it is for
@@ -42,6 +42,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - Choosing a date, playing, skipping, seeking, and a random show (hold Play/Pause).
 - Dates with no show are skipped while turning.
 - The menu (press the Month knob): Artist, Speaker, Update code, Shutdown, Restart, Info.
+- "Update code" (in the menu, or hold Stop). The box follows the `stable` branch, which the owner moves forward by hand. If the new version does not start and stay up, the box goes back by itself and shows "Rolled back" once.
 - Sonos playback. It replaces that room's queue. Volume is set in the Sonos app. Plex shows and shows stored only on the box do not play there.
 - The classic upstream screen.
 
@@ -49,7 +50,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 
 ## Not live
 
-- "Update code" does nothing on Trixie yet. The Wi-Fi setup, calibration and options-page services are not adapted either.
+- The Wi-Fi setup, calibration and options-page services are not adapted.
 - The new screen. Only its art engine and input model exist. The classic UI uses the input model's press guard and nothing else of it. Planned builds after `ui-input`: `ui-screens`, `ui-render`, `ui-app`, `ui-menus`.
 
 ## New screen: design intent

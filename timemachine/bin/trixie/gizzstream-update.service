@@ -1,0 +1,22 @@
+# Update the Time Machine to the tip of its update branch (Raspberry Pi OS Trixie).
+#
+# Do not copy this file by hand: install_service.sh fills in __USER__,
+# __HOME__ and __VENV__ for the person who runs it and installs it as
+# /etc/systemd/system/gizzstream-update.service.
+#
+# It is started on demand (the menu's Update code, or the Stop hold), never at boot,
+# so it has no [Install] part and is never enabled. It also has no Requires=, BindsTo=
+# or PartOf= on timemachine.service: that service is restarted by the update, and any
+# of those would stop the update with it.
+
+[Unit]
+Description=Update the Live Music Time Machine (gizzstream)
+
+[Service]
+# Runs once and ends. A oneshot has no start time limit, which a slow pip install needs.
+Type=oneshot
+User=__USER__
+WorkingDirectory=__HOME__
+# Print log lines to the journal as they happen instead of in buffered chunks
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__VENV__/bin/gizzstream-update --apply

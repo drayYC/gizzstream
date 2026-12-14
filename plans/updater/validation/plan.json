@@ -1,0 +1,65 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "updater",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: test_updater.py has a passing test for each of the spec's 58 required keys, none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/updater/validation/v1-updater-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test from test/test_updater.py passed" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/updater/validation/v1-updater-tests-pass.py", "--xml", "plans/updater/validation/v1-planted-pass.xml"],
+        "from": "synthetic"
+      },
+      "timeout_s": 170
+    },
+    {
+      "id": "H5",
+      "title": "An update that is cut off part way is undone at the next start, and the box says Rolled back once",
+      "kind": "human",
+      "human": {
+        "look_at": "Do H5, H1, H2, H3 and H4 in that order, in one sitting, at the box with the laptop, once the pull request for build/updater is open and before you merge it. The exact commands for every step are in plans/updater/REPORT.md; use those. This check stands in for pulling the power, which you need not do. (1) Put this build on the box with the deploy commands in REPORT.md, and wait for the normal screen. If the box does not reach it, H5 fails: follow the way back to main in REPORT.md and leave the other checks until there is a fix. (2) Make the throwaway branch for H1, and point the box at it as REPORT.md says. Note the version the box is on now. (3) On the laptop, log in to the box and type the cut-off commands from REPORT.md, but do not press Enter yet. They kill the updater and then restart the program. (4) On the box, press Month, choose Update code and press Select. (5) Watch the screen. Press Enter on the laptop as soon as it says `Restarting...`, or as soon as the box begins to start again. `Restarting...` can be gone too quickly to see. You have until about 30 seconds after the normal screen is back. (6) Watch the screen until the normal screen is back, then look at the version and at `update.json` as REPORT.md says. (7) Restart the program once more and watch the screen until the normal screen is back. If you pressed Enter too early (the screen still said `Checking...` or `Updating...`) or too late (`update.json` says `done`), the check may not have tested anything: that is not a fail. Follow REPORT.md to set it up again.",
+        "pass_when": "After the cut-off the box starts by itself and, just before the normal screen, shows `Rolled back` for about 5 seconds. The box is on the version you noted in step 2, and `update.json` says `rolled_back`. After the second restart `Rolled back` does not show again. It is a fail if the box does not start, if it stays on the new version, if `Rolled back` never shows, or if it shows again after the second restart. If it fails, copy what REPORT.md asks for into the design thread. Record it with `record updater H5 pass` or `record updater H5 fail`. If the box works again, go on to H1 also after a fail."
+      }
+    },
+    {
+      "id": "H1",
+      "title": "Update code in the menu moves the box to the new version, with status on the screen, and the box comes back ready to play",
+      "kind": "human",
+      "human": {
+        "look_at": "Do this right after H5. The box still points at the H1 throwaway branch, so there is an update waiting. (1) Press Month, choose Update code and press Select. This time leave the laptop alone. (2) Watch the screen until the normal screen is back. (3) Play a show for a moment. (4) Wait at least a minute after the normal screen came back, then look at the version and at `update.json` as REPORT.md says.",
+        "pass_when": "The screen said `Checking...` and then `Updating...`. The program then restarted by itself, the normal screen came back without `Rolled back`, and a show plays. `update.json` says `done`, and the box is on the newest version of the throwaway branch. `Restarting...` may flash by or not show at all, because the program is stopped at that moment; that is not a fail. It is a fail if the screen says `Update failed`, `No network` or `Rolled back`, if the box does not come back, or if `update.json` does not say `done` two minutes after the normal screen is back. Record it with `record updater H1 pass` or `record updater H1 fail`. H2 and H3 need the box on this version: if H1 fails, stop here, clean up as in step 7 of H4, and report it."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "A second Update code says Up to date, and the music resumes",
+      "kind": "human",
+      "human": {
+        "look_at": "Do this after H1, once `update.json` says `done`. (1) Play a show and let it run. (2) Press Month. The menu opens and the music pauses. (3) Choose Update code and press Select. (4) Watch the screen and listen.",
+        "pass_when": "The screen says `Checking...`, then `Up to date` for about 5 seconds. Then the screen you had before the menu is back and the music goes on by itself. The program does not restart. It is a fail if it says anything else, if the box restarts, if the old screen does not come back, or if the music stays paused. Record it with `record updater H2 pass` or `record updater H2 fail`. Then go on to H3, also after a fail."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "A new version that cannot start is undone by the box itself",
+      "kind": "human",
+      "human": {
+        "look_at": "Do this after H2. (1) Make the second throwaway branch, whose newest version stops the program as it starts, and point the box at it, both as REPORT.md says. Note the version the box is on now. (2) Press Month, choose Update code and press Select. (3) Do nothing more, and touch neither the box nor the laptop. The program cannot start on the new version, so for about 3 minutes the box does not work. Allow 5 minutes in all, counted from when the screen stops changing. (4) Watch for the box starting by itself. Stay near it for the last minutes, because `Rolled back` shows for only about 5 seconds. (5) When the normal screen is back, play a show for a moment, then look at the version and at `update.json` as REPORT.md says.",
+        "pass_when": "Without any help the box starts again, shows `Rolled back` once for about 5 seconds just before the normal screen, and plays a show. It is on the version you noted in step 1, and `update.json` says `rolled_back`. It is a fail if the box is not back after 5 minutes, if it needed any help, if it is on another version, or if `Rolled back` did not show. If the box does not come back, follow the way back in REPORT.md and copy what it asks for into the design thread. Record it with `record updater H3 pass` or `record updater H3 fail`. If the box works again, go on to H4 also after a fail."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "With no network, Update code says No network and changes nothing",
+      "kind": "human",
+      "human": {
+        "look_at": "Do this after H3, with the box on its normal screen. (1) Note the version the box is on. (2) Take the box off the network: unplug the router, or turn the Wi-Fi off as REPORT.md says. You cannot log in to the box while it is off. (3) Wait a minute. (4) Press Month, choose Update code and press Select. (5) Watch the screen for up to a minute. (6) Put the network back, wait until you can log in again, and look at the version and at `update.json` as REPORT.md says. (7) Clean up, also if a check failed: set the update branch back and delete both throwaway branches, as REPORT.md says.",
+        "pass_when": "The screen says `Checking...`, then `No network` for about 5 seconds, and then the screen you had before the menu is back. The program does not restart. The box is on the version you noted in step 1, and `update.json` says `offline`. It is a fail if it says anything else, if the box restarts, if the old screen does not come back, or if the version changed. Record it with `record updater H4 pass` or `record updater H4 fail`."
+      }
+    }
+  ]
+}
