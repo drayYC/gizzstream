@@ -34,7 +34,7 @@ from tenacity import retry
 from tenacity.stop import stop_after_delay
 from typing import Callable
 
-from timemachine import Archivary, config, controls, GD, sonos
+from timemachine import Archivary, config, controls, GD, sonos, updater
 from timemachine.ui.input import PressGuard
 
 knob_sense_path = os.path.join(os.getenv("HOME"), ".knob_sense")
@@ -436,26 +436,50 @@ def stop_button(button, state):
     playstate_event.set()
 
 
+def show_update_status(text):
+    """Draw one update status alone on the screen. "Update failed" is wider than the screen,
+    so it is broken here, the one place that knows the screen."""
+    if text == "Update failed":
+        text = "Update\nfailed"
+    TMB.scr.wake_up()
+    TMB.scr.show_text(text, clear=True, force=True)
+
+
+def run_update_screen():
+    """Start the update and show its progress. Returns the final state, None if it is still
+    going, or "failed". An error here must not keep the caller's menu open."""
+    try:
+        return updater.follow_update(show_update_status)
+    except Exception:
+        logger.exception("error while following the update")
+        return "failed"
+
+
 @button_handler
 def stop_button_longpress(button, state):
+    global MENU_ACTIVE
     logger.debug(" longpress of stop button -- loading options menu")
     pixels = TMB.scr.image.tobytes()
     TMB.scr.show_experience(text="Hold 5s to Update\nCode and Restart", force=True)
     sleep(5)
     if button.is_held:
-        TMB.scr.clear()
-        cmd = "sudo service update start"
-        os.system(cmd)
         TMB.stop_event.set()
-        TMB.scr.wake_up()
-        TMB.scr.show_text("Updating\nCode\n\nStand By...", force=True)
-        sleep(25)
-        # if this program hasn't been killed after 25 seconds, then the code was already the latest version
-        TMB.scr.show_text("Code is\nup to Date", clear=True, force=True)
-        sleep(5)
-        TMB.scr.image.frombytes(pixels)
-        TMB.scr.refresh(force=True)
-        # exit()
+        date_reader = state.date_reader
+        date, shownum = date_reader.date, date_reader.shownum
+        menu_was_active = MENU_ACTIVE
+        # Presses and turns during the update would otherwise wait for it and all act at the end.
+        MENU_ACTIVE = True
+        try:
+            run_update_screen()
+        finally:
+            try:
+                # A dropped turn still moved the knob's own count, so put the knobs back.
+                date_reader.set_date(date, shownum)
+                TMB.scr.image.frombytes(pixels)
+                TMB.scr.refresh(force=True)
+            finally:
+                # Not False: a Month press that was already waiting may have set it for its own menu.
+                MENU_ACTIVE = menu_was_active
 
 
 @button_handler
@@ -750,7 +774,6 @@ def show_venue_text(arg, color=(0, 255, 255), show_id=False, offset=0, force=Fal
 
 def event_loop(state, lock):
     global venue_counter
-    key_error_count = 0
     date_reader = state.date_reader
     last_sdevent = datetime.datetime.now()
     q_counter = False
@@ -865,12 +888,6 @@ def event_loop(state, lock):
                 TMB.screen_event.set()
             lock.release()
 
-    except KeyError as e:
-        logger.warning(e)
-        key_error_count = key_error_count + 1
-        logger.warning(f"{key_error_count} key errors")
-        if key_error_count > 100:
-            return
     except KeyboardInterrupt as e:
         logger.warning(e)
         exit(0)
@@ -1020,7 +1037,7 @@ def run_month_menu(current_state):
     global MENU_ACTIVE, MENU_SUPPRESS_UNTIL
     resume_playback_on_exit = False
     shutdown_or_restart = False
-    launched_update = False
+    restart_expected = False
     original_date = current_state.date_reader.date
     original_steps = TMB.y.steps
     saved_screen = TMB.scr.image.tobytes()
@@ -1063,10 +1080,9 @@ def run_month_menu(current_state):
                 return
 
             if selection == "Update code":
-                launched_update = True
-                TMB.scr.clear()
-                TMB.scr.show_text("Updating\nCode\n\nStand By...", force=True)
-                os.system("sudo service update start")
+                result = run_update_screen()
+                # A restart is coming unless the update ended without one, so the music stays paused.
+                restart_expected = result not in ("up_to_date", "offline", "failed")
                 return
             elif selection == "Shutdown":
                 shutdown_or_restart = True
@@ -1093,7 +1109,7 @@ def run_month_menu(current_state):
     finally:
         TMB.y.steps = original_steps
         current_state.date_reader.set_date(original_date)
-        if resume_playback_on_exit and not shutdown_or_restart and not launched_update:
+        if resume_playback_on_exit and not shutdown_or_restart and not restart_expected:
             current = current_state.get_current()
             if current["PLAY_STATE"] == config.PAUSED:
                 current["PLAY_STATE"] = config.PLAYING
@@ -1104,7 +1120,7 @@ def run_month_menu(current_state):
         MENU_ACTIVE = False
         MENU_SUPPRESS_UNTIL = datetime.datetime.now() + datetime.timedelta(seconds=0.5)
         # Restore the screen exactly as it was before the menu
-        if not shutdown_or_restart and not launched_update:
+        if not shutdown_or_restart:
             TMB.scr.image.frombytes(saved_screen)
             TMB.scr.refresh(force=True)
         free_event.set()
@@ -1279,6 +1295,25 @@ lock = Lock()
 eloop = threading.Thread(target=event_loop, args=[state, lock])
 
 
+def run_event_loop(run):
+    """Run the main loop. An error in it ends the process with code 1 at once, so that systemd
+    starts it again. A plain exit would wait for Archivary_Updater, a non-daemon thread, and
+    leave a live process with a dead screen."""
+    failed = False
+    try:
+        run()
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException:
+        failed = True
+        logger.exception("error in the main loop, exiting so that the program is started again")
+        logging.shutdown()  # flushes the log, which os._exit would not
+    finally:
+        # In a finally so that a failure while logging cannot keep the process alive.
+        if failed:
+            os._exit(1)
+
+
 def main(parms_arg):
     global parms
     parms = parms_arg
@@ -1290,10 +1325,14 @@ def main(parms_arg):
         archive_updater.start()
         if config.UPDATE_COLLECTIONS:
             archive_updater.update()  # Do it now
+    if updater.take_rollback_notice():
+        show_update_status("Rolled back")
+        sleep(5)
+    updater.record_health()
     if parms.debug:
         eloop.start()
     else:
-        eloop.run()
+        run_event_loop(eloop.run)
         sys.exit()
 
 

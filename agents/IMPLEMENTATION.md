@@ -15,6 +15,11 @@ Next planned build: `ui-screens` (order in `docs/CONTEXT.md`). Open questions: `
 
 ## Change log
 
+### 2026-12-13 updater
+
+Added `timemachine/updater.py`, the command `gizzstream-update` and `gizzstream-update.service`. Menu > Update code and the Stop hold now work on Trixie: the box follows the branch `stable`, goes back by itself if the new version fails, and repairs a cut-off update at the next start. If the main loop fails, the program exits non-zero so systemd restarts it. Each box needs this build once by hand. The owner's checks on a real box are still to do.
+Report: `plans/updater/REPORT.md`
+
 ### 2026-12-13 ui-input (PR #4)
 
 Added `timemachine/ui/input.py`: the input model, the board adapter and the press guard. On the box now: a 30 ms debounce on every button, a second press within 120 ms is ignored, and holding Month no longer starts 78 rpm mode. The owner's checks on a real box are still to do. For `ui-app`: the classic knob `when_rotated` lines must not stay connected beside `GpioInput`.

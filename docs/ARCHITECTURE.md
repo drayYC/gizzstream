@@ -10,7 +10,7 @@ Style: technical only, short bullets, function names over line numbers. Files ar
 - `livemusic.py` joins three parts: `controls.py` (hardware, screen, dates), `Archivary.py` (shows), and a player (`GD.py` or `sonos.py`).
 - Separate commands, not part of the running app: `serve_options`, `calibrate`, `connect_network`.
 - `cloud_server/` and `update_cloud_meta.py` are upstream server code, not maintained. The device does not import them.
-- Boxes run the `main` branch.
+- Boxes follow the `stable` branch, which the owner moves forward from `main` by hand. See Updates.
 
 ## Startup
 
@@ -18,7 +18,7 @@ Style: technical only, short bullets, function names over line numbers. Files ar
 2. `config.load_options` sets the time zone and runs two `sudo` LED commands (not on Ubuntu).
 3. Importing `livemusic.py` **is** the program start. In order: board and screen, date range, `Archivary`, player, player observers, knobs, date reader, `controls.state`, button callbacks, "Powered by" screen, lock and event loop thread object.
 4. `livemusic.main` restores the saved state. It starts `Archivary_Updater` only if `AUTO_UPDATE_ARCHIVE` or `UPDATE_COLLECTIONS` is set.
-5. `event_loop` runs on the main thread until the program ends. With debug on, it runs in its own thread instead.
+5. `event_loop` runs on the main thread until the program ends or an error in it restarts the program. With debug on, it runs in its own thread instead.
 
 Changing artist or speaker saves the options and replaces the process with `os.execv` (`restart_with_options`). Nothing is switched live.
 
@@ -27,6 +27,7 @@ Changing artist or speaker saves the options and replaces the process with `os.e
 - `config` and `utils` import each other. Import `config` first; `utils` first fails.
 - `controls` imports `Archivary` and `config`. `sonos` imports `Archivary` and `GD`. `livemusic` imports them all.
 - `ui` modules import nothing from the rest of the package. `viz` imports `scenes` inside functions to avoid a circle.
+- `updater` imports the standard library only and nothing from the package. `livemusic` imports it.
 
 ## Threads and locks
 
@@ -44,7 +45,7 @@ Changing artist or speaker saves the options and replaces the process with `os.e
 - Never block in a gpiozero callback. It freezes every knob and button. Wrap new button handlers in `@button_handler`.
 - `free_event` means "no handler is busy". Handlers wait for it, clear it, and set it when done. The event loop skips its work while it is clear. The menu holds it for as long as it is open.
 - Waiting and clearing are two steps, so two handlers can rarely both get through. It is not a real lock.
-- `lock` is shared by the event loop and the updater.
+- `lock` is shared by the event loop and `Archivary_Updater`.
 - The screen and `state.set` have semaphores with a 5 s wait. Their decorators drop return values.
 - Handlers do not redraw everything. They set an Event (`stagedate_event`, `track_event`, `playstate_event`, `TMB.select_event`, `TMB.screen_event`) and the loop draws.
 
@@ -67,8 +68,28 @@ Changing artist or speaker saves the options and replaces the process with `os.e
 | `~/.knob_sense`, `~/.screen_desc` | knob direction; screen quirks (`bgr`, `psychedelic_row`) |
 | `~/.phishinkey` | phish.in API key |
 | `~/archive` | shows stored on the box |
+| `~/.gizzstream/update.json` | progress of the last update: `state`, `from`, `to`, `time`, `message` |
+| `~/.gizzstream/healthy` | the commit the running program started on, or `unknown` |
+| `~/.gizzstream/update.lock` | held with `flock` while an update or a recovery runs |
+| `~/.gizzstream/update-in-progress.json` | the journal: an update is half done |
+| `~/.gizzstream/rolled-back` | one-time notice; the program shows it once and deletes it |
 
 - Show lists are written to a temp file in the same folder, then `os.replace`d. Keep that: `/tmp` is another filesystem on Trixie. The options file is not written this way.
+
+## Updates
+
+Code: `timemachine/updater.py`, console command `gizzstream-update`. Not `Archivary_Updater`, which checks for new shows.
+
+- **Channel.** A box moves to the tip of the remote branch named by the `UPDATE_BRANCH` option, default `stable`. The updater reads the option straight from the options file and does not import `config`.
+- **Forward only.** It refuses (`failed`, nothing changed) on edits to tracked files, `.git/index.lock`, a tip that is not a descendant of `HEAD`, or a path the new version adds that already exists on disk. It checks the commit out detached. It runs `pip install -e .` only if `setup.py` or `requirements.txt` changed.
+- **Three modes.** `--check` only reads. `--apply` runs in the oneshot unit `gizzstream-update.service`, which is never enabled and has no tie to `timemachine.service`, so the restart does not stop it. `--recover` runs before every start of `timemachine.service`. Start an update only through the unit: Menu > Update code, the Stop hold, or `sudo systemctl start gizzstream-update`.
+- **States file.** `update.json` holds `checking`, `available`, `downloading`, `installing`, `restarting`, then a final `up_to_date`, `offline`, `failed`, `rolled_back` or `done`. It is written to a temp file and renamed. The classic screen reads it about once a second (`follow_update`) and gives up after 200 s. `Restarting...` may never be drawn, because the restart ends the program that draws it.
+- **Health mark.** `record_health` writes the running commit to `healthy` just before the main loop. After the restart the updater waits up to 180 s for the mark to name the new commit. It then watches `ActiveState`, `NRestarts` and `MainPID` from `systemctl show` for 30 s. A crash in that time rolls back. It does not read the mark again: changing artist replaces the program in place, with the same `MainPID`, and rewrites the mark.
+- **Rollback.** Restore the files, run pip again if it ran, restart, write the `rolled-back` notice. The program shows `Rolled back` once for 5 s as it starts. A failed fetch, or a checkout that fails and is undone, ends in `failed` with no restart and no notice.
+- **Restore.** `git read-tree <new>`, then `git checkout -f --detach <old>`. The first step makes git treat the new version's added files as its own, so the second deletes them. Ignored and untracked files are never touched. `git clean` is never run.
+- **Journal.** `update-in-progress.json` is written just before the files change and removed only when the update is confirmed or undone. It means "half done". The kernel lock `update.lock` means "running now", and a dead process cannot leave it behind.
+- **Recovery.** With a journal and a free lock, `--recover` restores the files before the program starts, so a power cut mid-update does not leave a mixed tree. With no journal it does nothing and runs no command. After three failed tries it gives up and removes the journal.
+- **Keep recovery small.** `updater.py` is replaced by git while it runs, and recovery must work when the rest of the package does not import. Imports stay at the top of the file, standard library only, nothing from the package. A mistake in this one file can disable updates and recovery.
 
 ## Archives and tapes
 
@@ -115,12 +136,12 @@ Built and tested. The app uses only the press guard in `input.py`; the rest is n
 
 ## Traps
 
-- **A `KeyError` in `event_loop` ends the program.** It leaves with exit code 0, so systemd (`Restart=on-failure`) does not start it again. With the updater running, which is the default (`AUTO_UPDATE_ARCHIVE`), the process stays alive with a dead screen instead.
+- **An error in the main loop exits non-zero without waiting for threads, so systemd restarts it.** `run_event_loop` logs it, then calls `os._exit(1)`. `Archivary_Updater` is a non-daemon thread, and a plain exit would leave the process alive with a dead screen. An error that comes back at every start restarts the program for ever.
 - **`COLLECTIONS` is a string in the file and a list in memory.** `save_options` converts the dict you pass in place, so pass a copy.
 - **`utils.get_local_mode` never returns 2 or 3.** It calls `.split` on the list and hides the error. Building `Archivary` also calls it, and it may mount a USB stick with `sudo`.
 - **Options are logged in full** by `config.load_options` and `livemusic.py`, Plex login details included. Do not paste device logs anywhere.
 - **Startup fails if every archive is empty**: `max(year_list)` has nothing to work on.
-- **`update.sh` installs upstream's code and the stale lock file**, replacing this fork. It is not maintained. Do not run it or enable `update.service` on a fork box.
-- **One long press still reaches an unmaintained part.** Holding Stop about 5 s starts the update service (`stop_button_longpress`). The Month hold is no longer connected; `month_button_longpress` stays in `livemusic.py`, unused.
+- **`update.sh` installs upstream's code and the stale lock file**, replacing this fork. It is not maintained, and nothing calls it. Do not run it or enable `update.service` on a fork box.
+- **The Stop hold starts an update.** Holding Stop about 5 s starts `gizzstream-update` through its unit (`stop_button_longpress`), as Menu > Update code does. The Month hold is no longer connected; `month_button_longpress` stays in `livemusic.py`, unused.
 - **`update.sh` contains a phish.in API key.** Do not copy it into docs, logs or reports.
 - **Broad `except` blocks hide failures** across the older code. A default value may be a swallowed error.

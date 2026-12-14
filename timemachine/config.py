@@ -81,6 +81,7 @@ def default_options():
     d["TIMEZONE"] = "America/New_York"
     d["PLEX_SERVERS"] = []
     d["SONOS_SPEAKER"] = ""
+    d["UPDATE_BRANCH"] = "stable"
     return d
 
 

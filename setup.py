@@ -73,6 +73,7 @@ setup(
             "calibrate=timemachine.calibrate:main",
             "serve_options=timemachine.serve_options:main",
             "timemachine=timemachine.main:main",
+            "gizzstream-update=timemachine.updater:main",
             "timemachine_test_update=timemachine.main:main_test_update",
         ]
     },

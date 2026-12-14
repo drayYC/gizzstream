@@ -60,6 +60,8 @@ Pi's 3.5mm jack, a USB DAC, or Sonos instead.
    cd ~/gizzstream && git checkout main
    pip install -e .
    ```
+   After its first update a box is on a commit, not on a branch, and `git pull`
+   no longer applies. See Updates below.
 
 5. Per-device settings in your home folder:
    ```
@@ -82,14 +84,16 @@ Pi's 3.5mm jack, a USB DAC, or Sonos instead.
    ~/gizzstream/timemachine/bin/trixie/install_service.sh
    sudo systemctl start timemachine
    ```
-   The script writes `/etc/systemd/system/timemachine.service` with your user
-   name and venv path filled in, and enables it. Re-run it if you move the venv.
+   The script installs two units, `/etc/systemd/system/timemachine.service` and
+   `/etc/systemd/system/gizzstream-update.service`, with your user name and venv
+   path filled in. It enables only `timemachine`. The update unit is never
+   enabled: an update starts it. Re-run the script if you move the venv.
 
    Day-to-day commands:
    ```
    systemctl status timemachine            # is it running?
    journalctl -u timemachine -f            # watch its log live (Ctrl+C to stop watching)
-   sudo systemctl restart timemachine      # restart after a git pull
+   sudo systemctl restart timemachine      # restart after a change by hand
    sudo systemctl stop timemachine         # stop it, e.g. to run `timemachine` by hand
    sudo systemctl disable timemachine      # stop it starting at boot
    ```
@@ -97,8 +101,101 @@ Pi's 3.5mm jack, a USB DAC, or Sonos instead.
    `timemachine` by hand. The Artist menu's self-restart works under the service
    (the process replaces itself, so systemd sees the same program keep running).
 
-Not yet adapted for Trixie: `connect_network`, `serve_options`, `update` and
-`calibrate` services, so the menu's **Update code** does nothing yet.
+Not yet adapted for Trixie: `connect_network`, `serve_options` and `calibrate`
+services. The menu's **Update code** works: see Updates below.
+
+## Updates
+
+A box follows the remote branch `stable`. The owner moves it forward when a
+version is ready. Nothing updates by itself: no timer, no schedule.
+
+**Install by hand, once.** A box gets the updater by hand the first time, from a
+`stable` that already holds it. After that, updates work from the box:
+```
+cd ~/gizzstream && git fetch origin && git checkout --detach origin/stable
+source ~/tm-env/bin/activate
+pip install -e .
+~/gizzstream/timemachine/bin/trixie/install_service.sh
+sudo systemctl restart timemachine
+```
+
+**Release (owner).** Move `stable` to `main`. Git refuses unless it is a
+fast-forward, and that is the rule: a box never goes backwards.
+```
+git push origin main:stable
+```
+A release that changes `timemachine/updater.py` can break updating and
+recovery on every box. Try it first on your own box: set its `UPDATE_BRANCH` to
+`main` and update it before you move `stable`.
+
+**Update from the box.** Press the Month knob and choose **Update code**, or
+hold Stop for about 5 s. The screen shows `Checking...`, `Updating...` and
+`Restarting...` (this last one may flash by unseen), then `Up to date`,
+`No network`, `Update failed` or `Rolled back`. After a good update the
+program restarts by itself.
+
+**Update over SSH.** Ask first, without changing anything:
+```
+~/tm-env/bin/gizzstream-update --check
+```
+Then start the update unit. It waits until the update ends, which can take
+minutes:
+```
+sudo systemctl start gizzstream-update
+```
+Start an update only through the unit, never by running
+`gizzstream-update --apply` yourself.
+
+**What an update does.** It fetches `stable`, moves the clone to that commit
+(detached), runs `pip install -e .` only if `setup.py` or `requirements.txt`
+changed, then restarts `timemachine`. It counts as good only when the new
+program reaches its main loop within 180 s and then stays up for 30 s. The
+options file and the downloaded show lists are never changed. The updater keeps
+its own files in `~/.gizzstream/` (the record, the journal, the lock, the
+health mark and the notice) and touches nothing else there.
+
+**Rollback.** If the new version does not start or does not stay up, the box
+puts the old files back, runs pip again if it ran, restarts, and shows
+`Rolled back` once for about 5 s. If the download fails, or the checkout fails
+and is undone, nothing restarts and the screen says `Update failed`.
+
+**Recovery after a power cut.** Before every start, `timemachine.service` runs
+`gizzstream-update --recover`. With an update half done it puts the old files
+back first, so the box starts on the old version, and shows `Rolled back`. In
+every normal start it does nothing. After three failed tries it gives up and
+starts the program on whatever is there. Then you need Raspberry Pi Connect.
+
+**Refusals.** The update says `Update failed` and changes nothing if a tracked
+file has local edits, if `stable` does not continue from the box's commit, or if a file the new
+version adds is already on disk. A box that is ahead of `stable` gets
+`Update failed` until `stable` catches up.
+
+**Changing the channel.** The branch is `UPDATE_BRANCH` in
+`~/.timemachine_options.txt` and defaults to `stable`. Stop the program, edit
+the value, and start it again. The running program must be restarted, or it may
+write the old value back:
+```
+sudo systemctl stop timemachine
+nano ~/.timemachine_options.txt
+sudo systemctl start timemachine
+```
+
+**When a release changes a unit file.** Updates never change files outside the
+clone. Run the installer again on the box, then restart:
+```
+source ~/tm-env/bin/activate
+~/gizzstream/timemachine/bin/trixie/install_service.sh
+sudo systemctl restart timemachine
+```
+
+**Where to look when one fails.**
+```
+cat ~/.gizzstream/update.json
+journalctl -u gizzstream-update
+journalctl -u timemachine
+```
+`update.json` has the state and a plain message.
+`journalctl -u gizzstream-update` has each step. The recovery step logs under `timemachine`.
 
 ## gizzstream additions
 

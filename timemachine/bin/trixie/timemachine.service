@@ -21,6 +21,14 @@ User=__USER__
 WorkingDirectory=__HOME__
 # Print log lines to the journal as they happen instead of in buffered chunks
 Environment=PYTHONUNBUFFERED=1
+# Before every start, finish going back after an update that was cut off (for example by a
+# power loss). Normally it does nothing and ends at once. The "-" lets the program start
+# even if this fails, so a broken recovery never keeps the box from starting.
+ExecStartPre=-__VENV__/bin/gizzstream-update --recover
+# The step above counts against the start time limit (90 s by default) and can take about
+# 250 s. Running over the limit fails the start despite the "-", and Restart=on-failure
+# would then loop.
+TimeoutStartSec=300
 # The venv's own script already points at the venv's Python, so no "activate" is needed
 ExecStart=__VENV__/bin/timemachine
 # If it crashes, start it again after 5 seconds (but not after a clean exit)
