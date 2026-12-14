@@ -57,4 +57,14 @@ Run the tests from the repository root (no editable install needed):
   `<test name>.png` in that folder (created if missing). Unset, nothing is written.
 - `GIZZ_ARCHIVE_TESTS=1`: also runs `test/test_archivary.py`, which is not collected otherwise.
   Those tests use the network, run `sudo` and delete cached tape metadata files, so use this only on a machine you trust with that.
+- The new screens are compared with reference pictures, and that needs Pillow's `raqm` text layout. On a Mac:
+  `brew install fribidi`. Check it:
+
+  ```
+  ~/.venvs/gizzstream/bin/python -c "from PIL import features; print(features.check('raqm'))"
+  ```
+
+  It must print `True`. Without it, the tests that compare text **fail** (they do not skip) with the message
+  `raqm text layout is off, so text spacing cannot match the references. On a Mac: brew install fribidi. See DEVELOP.md.`
+  The render tool prints the same message and goes on.
 - The new UI engine (`timemachine/ui/`) is described in `docs/UI.md`.

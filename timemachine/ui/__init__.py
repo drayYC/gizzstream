@@ -4,6 +4,8 @@ viz.py     engine core: random stream, palettes, geometry, scene base class, pan
 theme.py   colors, bands and their overrides, date format and fonts.
 scenes.py  the nine art scenes and which scenes each band draws from.
 records.py record art, the spinning record and the cached art of a show.
+text.py    one-line text, fitting and wrapping, chips, track-title cleaning and tape rows.
+screens.py every screen as a pure function of a view, checked against reference pictures.
 input.py   the input model, the board adapter and the press guard.
 
 The classic UI uses only the press guard in input.py. See docs/UI.md.

@@ -3,7 +3,7 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (265) root
+## . (342) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
@@ -15,7 +15,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (58) the device program
+## timemachine/ (60) the device program
 
 - `main.py`: command entry; loads options, picks the app module
 - `livemusic.py`: the main app; buttons, menus, event loop
@@ -35,13 +35,15 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `.latest_tag`: version number
 - `__init__.py`: empty
 
-### timemachine/ui/ (6) the new UI engine and input model; the app uses only the press guard in `input.py`
+### timemachine/ui/ (8) the new UI engine, input model and screens; the app uses only the press guard in `input.py`
 
 - `viz.py`: engine core; random stream, palettes, geometry, panel conversion
 - `input.py`: input model, GPIO adapter and press guard; standard library only
 - `theme.py`: colors, band table, fonts, date format
 - `scenes.py`: nine art scenes and each band's list
-- `records.py`: record art and its cache
+- `records.py`: record art, the zoomed record and their cache
+- `text.py`: one-line text, fitting, chips, title cleaning, tape rows
+- `screens.py`: every screen as a pure function; `ShowView` and `RowView`
 - `__init__.py`: docstring only
 
 ### timemachine/bin/ (14) services and device scripts
@@ -73,7 +75,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (14)
+## test/ (68)
 
 - `conftest.py`: hardware and mpv fakes, fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -83,12 +85,16 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_ui_input.py`: input model, GPIO adapter, press guard, classic wiring
 - `test_updater.py`: the updater on real git in temp folders, its units, and the classic app's update screen
 - `test_updater_texts.py`: the screen text of each update state
+- `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix
+- `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share
 - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
 - `fixtures/`: stored UI frames and the script that makes them
+- `reference/ui/` (52): reference pictures of the new screens, `screens/` (46 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
 
-## tools/ (1)
+## tools/ (2)
 
 - `pi_bench.py`: times the UI engine on Mac or Pi
+- `render_screens.py`: renders every new screen, compares it with its reference, writes a contact sheet and difference pictures
 
 ## docs/ (12) documentation
 
@@ -99,14 +105,15 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `Building Pi Image.md`: upstream image steps, stale
 - `front_panel.eps`, `front_panel.fig`: front panel drawing
 
-## agents/ (2) agent notes
+## agents/ (3) agent notes
 
 - `IMPLEMENTATION.md`: baseline and change log
 - `MEMORY.md`: lessons from agent sessions
+- `init-workspace-flow-state.md`: working notes of the workspace setup
 
-## plans/ (147) Mason build records, one folder per feature
+## plans/ (167) Mason build records, one folder per feature
 
-- `test-harness/` (10), `sonos/` (19), `ui-engine/` (79), `ui-input/` (18), `updater/` (20): brief, spec, amendments, reviews, report, `validation/`
+- `test-harness/` (10), `sonos/` (19), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20): brief, spec, amendments, reviews, report, `validation/`
 - `init-workspace/` (1): the spec for these context docs
 - `ui-engine/design/` (63): the design package for all six UI builds; `SPEC.md`, reference code and pictures. Do not edit.
 
