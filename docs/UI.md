@@ -8,10 +8,12 @@ a generated "record" picture. The picture can also fill the screen as moving art
 **The box uses one piece of it.** The classic screen uses the press guard from `input.py`, which ignores a second press
 of one button that comes too soon after the first. Nothing else is used yet. The package holds the parts that later
 builds draw with: colors, bands, fonts, nine art scenes, record art, the dithering that turns pictures into what the
-panel can show, the input model, text helpers, and every screen as a function. The screens are not shown on the box
-yet. The box looks the same as before. One classic file changed: in `timemachine/controls.py`, `_getfontsize` can now
-measure text that has a line break, where a newer `raqm` text layout refused to. Fonts, sizes and drawing are the
-same. The new UI lands as six builds (GZ-D-021); this page is kept up to date as each one arrives.
+panel can show, the input model, text helpers, every screen as a function, and the renderer that shows them with their
+motion. The screens are not shown on the box yet. The box looks the same as before. Two classic files changed without
+changing what the box shows. In `timemachine/controls.py`, `_getfontsize` can now measure text that has a line break,
+where a newer `raqm` text layout refused to, and the panel flags come from `screen_flags` in `display.py`. Fonts,
+sizes and drawing are the same. The new UI lands as six builds (GZ-D-021); this page is kept up to date as each one
+arrives.
 
 Everything is a pixel-exact port of the design package in `plans/ui-engine/design/` (`gizz_viz.py` and part of
 `gizz_ui.py`). Where code and the design differ on a pixel, the design wins (GZ-D-025).
@@ -32,8 +34,9 @@ The package is `timemachine/ui/` (GZ-D-022). Later builds add modules next to th
 | `input.py` | Dial and button input. | exists |
 | `text.py` | Text drawing helpers, title cleaning and tape rows. | exists |
 | `screens.py` | The screens, as functions. | exists |
-| `display.py` | Pushing pictures to the panel. | not yet |
-| `render.py` | The renderer. | not yet |
+| `display.py` | The panel: pushing pictures in blocks, the backlight, the screen flags. | exists |
+| `render.py` | The renderer: one thread that draws, pushes and fades the light. | exists |
+| `anim.py` | The requests the renderer takes, and the animation each one runs. | exists |
 | `app.py` | The app that ties it together. | not yet |
 | `settings.py` | Reading and saving `~/.gizzstream/ui.json` (GZ-D-024). | not yet |
 | `adapters.py` | Links to the rest of the program. | not yet |
@@ -41,8 +44,9 @@ The package is `timemachine/ui/` (GZ-D-022). Later builds add modules next to th
 
 The option `UI` (`"classic"` or `"gizz"`) will choose the screen (GZ-D-023). It does not exist yet.
 
-Each of the seven modules that exist can be imported on its own. Importing draws nothing, reads no font and touches no
-hardware. The one link back from `viz` to `scenes` is made inside `show_scenes` and `make_scene`, so there is no import
+Each of the ten modules that exist can be imported on its own. Importing draws nothing, reads no font and touches no
+hardware. `display.py` loads only the standard library on import; numpy, `viz`, the board libraries and `gpiozero`
+load on first use. The one link back from `viz` to `scenes` is made inside `show_scenes` and `make_scene`, so there is no import
 circle.
 
 ## Bands
@@ -225,7 +229,8 @@ in a queue, which the app's main loop reads. Callbacks never wait and never call
 
 `timemachine/ui/screens.py` holds every screen as a pure function. The same arguments give the same 160x128 RGB
 picture. A screen never reads the archive, the player or the clock. Time and turn of the record are arguments. The
-caller runs `viz.to_panel` on the finished picture. Nothing in the app imports `screens.py` or `text.py` yet.
+caller runs `viz.to_panel` on the finished picture. Only `render.py` and `anim.py` import `screens.py`; nothing in the
+app does.
 
 Every state of the design has a reference picture in `test/reference/ui/`. Each docstring in `screens.py` names its
 states and its reference pictures.
@@ -271,7 +276,7 @@ Missing or odd values do not raise. A `frac` that is `None` counts as 0. A `venu
 same time either way. `trails` builds on its earlier frames, so a new scene at every frame would look wrong.
 
 So the caller makes a scene once when a screen starts, keeps it while that screen is shown, and passes it as `sc` to
-`travel`, `opening` and `ambient`. The app that draws the frames does this.
+`travel`, `opening` and `ambient`. The renderer does this (see Rendering below).
 
 ### Text in screens
 
@@ -345,6 +350,211 @@ Both families are under the SIL Open Font License 1.1, a Latin subset. The texts
 (`ariallgt.ttf`, `DejaVuSansMono-Bold.ttf`, `FreeMono.ttf`) are not covered by those texts. See
 `timemachine/fonts/README.md`.
 
+## Rendering
+
+`render.py` is the renderer, `anim.py` holds the requests it takes, and `display.py` is the panel. The classic screen
+does not use them, and nothing in the app uses them yet. This section is for whoever builds the app on them.
+
+### One thread draws
+
+One `Renderer` thread, named `ui-renderer`, is the only code that draws and the only code that pushes to the panel.
+Nothing else may touch the panel while it runs. The loop is only "wait, then do the next step".
+
+These methods may be called from any thread. Each takes one short lock that guards only assignments. Nothing is drawn,
+pushed, logged or called back while the lock is held.
+
+| Method | Does |
+| --- | --- |
+| `Renderer(display, clock=time.monotonic, fps_cap=20, on_slow_scene=None, on_error=None)` | Makes it. `fps_cap` is limited to 1..20. |
+| `start()` | Starts the thread. A second `start()` does nothing. |
+| `stop(timeout=2.0)` | Ends the thread after the frame in hand. Safe to call twice. Called on the renderer thread it returns `False`. Later posts are ignored. |
+| `post(request, knob=False)` | Show this now. `knob=True` marks a change the user's hand made; it is never crossfaded. A post before `start()` is kept. |
+| `hold(text)` | Lay the hold bar over what is shown. It fills over 0.45 s. |
+| `release()` | Take the hold bar off. |
+| `sleep()` | Fade the light out over 0.6 s, then draw nothing. |
+| `wake(request=None)` | Draw the newest request, then fade the light in over 0.3 s. |
+| `stats()` | The tier and the numbers of each animation, as a dict. |
+
+There are three slots: the picture, the hold bar and the light. A new value replaces one that was not read yet. Of
+several posts before the next round, the last is drawn.
+
+`on_slow_scene(name, fps)` and `on_error(name, error)` run on the renderer thread. They must return quickly. They may
+call `post`.
+
+### The requests
+
+A request is a frozen, cheap object. Build it on any thread. The renderer makes the scene and draws on its own thread.
+
+| Request | Shows |
+| --- | --- |
+| `Static(name, draw)` | One picture from `draw()`: menus, notices, info, confirm, the tape list. The box sleeps afterwards. |
+| `Boot(title=("TIME","MACHINE"), status="Connecting to Wi-Fi", sub="This can take a minute", collection=None)` | The boot screen. With `collection` it is the switching screen and the other arguments are unused. A boot after a boot carries on. It runs on. |
+| `ShutDown()` | See below. |
+| `Collecting(collections, done, count=None)` | The collections being read, with a box that moves along as `done` grows. |
+| `ListMenu(title, rows, sel, acc, current=None)` | A list menu. While a row is `searching` its dots run at 2.5 frames a second. |
+| `Dial(show, show_days, year_counts, hot=None, direction=1, **dial_options)` | The date reels. A change of the hot part rolls over 3 frames. A detent less than 100 ms after the one before shows its end at once. A year range does not roll. |
+| `Travel(show, from_year)` | The time tunnel. It runs on. |
+| `RandomTrip(show, years)` | A trip through 20 given years, then 12 eased ones, then `Travel`. The chip says `RANDOM SHOW`. |
+| `Landing(show)` | The landing, 16 frames, then `Spin(show)`. It waits until a running `Travel` has run 24 frames. |
+| `Spin(show, state="play", seek=None)` | The spinning record. A still picture unless `state` is `play`. A playing `Spin` of the same show carries on the run, so the record never stops on a progress update. |
+| `Opening(show)` | The art opening, 22 frames, then `Ambient(show)`. |
+| `Ambient(show, step=0, caption=False)` | The moving art. A new `step` melts in over 20 frames. `caption=True` fades the caption in over 6 frames, holds 6 s and fades out over 6. |
+| `Closing(show)` | The art closing, 12 frames, then `Spin(show)`. |
+
+Each request names what follows it. A new post takes over on the next round. Four posts do not cut a transition short,
+so that ordinary updates do not spoil it:
+
+- a playing `Spin` of the same show, without `seek`, during `Landing` or `Closing`;
+- `Ambient` during `Opening`;
+- `Travel` during `RandomTrip` of the same show;
+- `Landing` itself, which waits for 24 frames of `Travel`.
+
+The first three replace what follows the transition. The last waits.
+
+A scene is made once and kept while it is shown. The first frame, which is slow for `trails`, is made before any
+animation frame is due.
+
+### The hold bar
+
+`hold(text)` fills the bar over 0.45 s and keeps it until `release()` or any new post. A progress update is a post,
+so it ends the bar. The app must not post progress while a button is held.
+
+Over a spinning record the bar and the spin box are both pushed. `hold()` while the box sleeps is dropped. `sleep()`
+ends a bar.
+
+### Sleep and wake
+
+`sleep()` fades the light out over 0.6 s, then draws nothing. A post while the box sleeps is kept and not drawn.
+`wake(request=None)` draws the newest request (the one given, else the one held, else the last), then fades the light
+in over 0.3 s. A `wake()` with nothing to draw only fades in.
+
+### Crossfade
+
+When the kind of request changes and `knob=False`, three blends at 1/4, 2/4 and 3/4 come first, then the request
+starts. A crossfade runs on posts only, never on a hand-over from one request to the next. It does not run for
+`Landing`, `Opening`, `Closing` and `ShutDown`, which have their own way in, nor after `wake()`, nor when there is no
+earlier picture. The blends are not counted in the numbers or the slow-scene guard.
+
+### Frame rate
+
+Frame number is `floor(elapsed x 20)`. A late frame is skipped and never queued. For a request that was posted, the
+clock starts after its `start()`, so a scene that takes 100 ms to warm costs the request none of its first frames.
+There are three tiers: 20, 15 and 10 frames a second.
+
+- Down to 15 when the average cost of a frame (draw plus push) is over 35 ms across 2 s. Down to 10 when it is over
+  55 ms, also straight from 20.
+- Up one tier after 5 s at or below 30 ms (15 to 20) or 50 ms (10 to 15).
+- The window starts again after a change, a pause of over 0.5 s, sleep or a still picture.
+
+Each change logs one INFO line: `Frame rate now N a second (frames took N ms on average)`.
+
+`on_slow_scene` fires once per scene shown when `Ambient` or `Travel` average under 12 pushed frames a second over 5 s.
+It is off when `fps_cap` is under 12.
+
+`stats()` returns the tier and, per animation name, `frames`, `fps`, `draw_avg_ms`, `draw_worst_ms`, `push_avg_ms`,
+`push_worst_ms` and `tier`. The same values are logged at DEBUG when an animation ends.
+
+### What is pushed
+
+The first push always covers the whole picture. On a psychedelic panel one black block goes first. After that only
+what changed is pushed.
+
+- Changed rows: runs less than 4 rows apart are joined, narrowed to the changed columns and sent top to bottom. The
+  first frame of every request is pushed this way. `ListMenu` and the list screens use it throughout.
+- The spin box only (84, 0, 76, 66): `Spin`, the boot record and `ShutDown`.
+- The whole screen: `Travel`, `Landing`, `RandomTrip`, crossfades, `Opening`, `Closing`, `Ambient` and live scenes.
+- The 22x22 box: `Collecting`.
+- `Dial`: the first frame pushes what changed. The other two push only the hot reel's box: (3, 17, 52, 36),
+  (60, 17, 31, 36) or (96, 17, 61, 36).
+- The hold bar: the bar, (0, 0, 160, 17).
+
+If a push fails, the whole picture is sent again, at most once a second. Only a whole picture that got through ends
+that: boxes pushed after the failure do not. Until a whole picture has reached the panel, every push is a whole
+picture and the light stays off, so a first picture that failed is never followed by boxes on a wrong panel.
+
+### The panel
+
+A `Display` has no lock. After `start()` only the renderer thread may call it.
+
+- Rotation 90 is the default; `upside_down=True` gives 270 (the demo's flag is `--flip`). The psychedelic offset is added by the driver, not by the renderer.
+- The picture is dithered once, anchored to the screen. A region outside 160x128, or data of the wrong length, raises
+  `ValueError` before anything is sent.
+- If the driver has no block push, or it raises, the whole picture goes through `disp.image()`. That is logged once.
+  `stock=True` starts there. `Display.path` is `block` or `image`.
+- The light is a `PWMLED` on GPIO19, made at 0. `brightness` is 0.1 to 1.0 (default 0.8). A fade is 12 equal steps
+  worked from the elapsed time; late steps are skipped and the last value is exact. The light fades in over 0.4 s after
+  the first frame, so the panel never shows garbage. Without PWM a plain `LED` is used, then no light.
+  `Display.light_kind` is `pwm`, `on/off` or `none`.
+- `screen_flags()` reads `~/.screen_desc`. `psychedelic_row` is true when a line holds that word and `true`, in any
+  case. `bgr` is true when a line starts with `bgr` and holds `true`. Anything else, an error included, is false. The
+  classic screen takes both values from it too.
+
+### Errors
+
+A drawing error logs a traceback once for that request and calls `on_error`. The request is dropped, with no retry, and
+what follows it is shown. The last good picture and the light stay. A picture that cannot be made when a post, a
+release or the hold bar needs it is handled the same way, and a `sleep()` or `wake()` of that round still happens.
+
+If nothing was ever drawn, the notice `Screen trouble` is pushed and the light comes on. If that fails too, a dark grey
+frame is pushed. An error anywhere else in a round is logged and the thread goes on after 1 s.
+
+### Shutting down
+
+`ShutDown()` shows 40 frames of the boot screen with the title `SEE YOU SOON`, the status `Shutting down` and the
+line `Unplug when it goes dark`. The record slows by 0.92 a frame. Then the light fades out over 0.6 s and the panel is
+dark.
+
+A post during it takes over like any other. Once the panel is dark, a post is kept for `wake()`. A `wake()` alone shows
+the shutdown again. A shutdown that cannot be drawn still ends dark.
+
+### Trying it on the box
+
+`tools/ui_demo.py` shows the whole tour on the panel through a real `Renderer`. It takes about 31 s. Stop the program
+first, because it holds the panel, and start it again afterwards:
+
+```
+cd ~/gizzstream
+sudo systemctl stop timemachine
+~/tm-env/bin/python tools/ui_demo.py
+sudo systemctl start timemachine
+```
+
+It needs the repo checkout, because it imports `test.ui_samples`. Flags:
+
+- `--flip`: turn the picture around (rotation 270).
+- `--rgb` or `--bgr`: set the colour order. Not both. Without either it reads `~/.screen_desc`.
+- `--stock`: use the stock driver path, `disp.image()`.
+- `--brightness B`: 0.1 to 1.0, default 0.8.
+- `--no-panel`: run without a panel or any hardware library, for the timings of the machine you are on. The program
+  need not be stopped for this.
+
+If the panel cannot be opened it prints `Could not open the panel: ...` and tells you to stop the program first, then
+exits 1. Ctrl-C exits 130 and still prints the block. At the end the light fades out over 0.3 s and the pins are
+released.
+
+Per animation it prints a line such as `Spin: 20.0 fps, draw 3.1 ms (worst 9.0), push 5.2 ms (worst 12.0), 20 fps
+tier, 80 frames`. A later run of the same animation is labelled `Spin (2)`. After the line `--- paste this back ---` come a
+header line (rotation, offset, colour order, push path, brightness and light) and the same lines again, with any
+problems named. Device logs hold Plex login details, so paste only this block and never a log.
+
+Frame rates the demo prints on a Mac are not the renderer's speed. A Mac wakes a sleeping timer late, so the demo
+shows 5 to 12 frames a second there. With a polling wait, on one Mac, the real thread ran 20.0 frames a second in
+`Spin`, `Opening`, `Ambient`, `Closing` and `Travel`, and 17.3 in `Landing`, which has one 65 ms draw. These are Mac
+numbers. The box's numbers come from the checks on the box.
+
+### Checks on the box
+
+The owner checks these on the Pi before the renderer is used:
+
+- The demo tour: right colours, smooth motion, even spacing, no garbage at the start, clean fades. Compare
+  `--brightness 0.6` with `0.8`. Paste the block back.
+- No tearing.
+- The classic screen still works after `git checkout` back to `stable`.
+- Over SSH, the sudo rule (see `Trixie Setup.md`, "The password-free rule"): install it once, then
+  `sudo -k; sudo -n -l` lists the five lines without asking for a password.
+- After a reboot with no SSH or sudo: Menu > Update code says `Up to date` or updates, never `Update failed`; Menu >
+  Restart restarts by itself; Menu > Shutdown turns the box off.
+
 ## Timing the engine with `tools/pi_bench.py`
 
 `tools/pi_bench.py` times the engine. It changes nothing on the device. Run it from the repo root, with no install.
@@ -367,8 +577,9 @@ sudo systemctl stop timemachine
 sudo systemctl start timemachine
 ```
 
-With `--screen` it also pushes frames to the panel and plays every scene at 20 frames a second. Never use `--screen` on
-the Mac.
+With `--screen` it also pushes frames to the panel and plays every scene at 20 frames a second. It opens the panel
+through `Display` at full brightness, keeps the psychedelic offset, reads the colour order with `screen_flags` and
+leaves the panel open at the end. Never use `--screen` on the Mac.
 
 Flags:
 

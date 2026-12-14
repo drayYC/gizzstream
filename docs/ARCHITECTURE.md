@@ -27,6 +27,8 @@ Changing artist or speaker saves the options and replaces the process with `os.e
 - `config` and `utils` import each other. Import `config` first; `utils` first fails.
 - `controls` imports `Archivary` and `config`. `sonos` imports `Archivary` and `GD`. `livemusic` imports them all.
 - `ui` modules import nothing from the rest of the package. `viz` imports `scenes` inside functions to avoid a circle.
+- Inside `ui`, `anim` imports `screens`, `viz`, `records`, `text`, `theme` and `display` (for `pack565`). `render` imports `anim`, `screens`, `viz` and `display`. `display` imports only the standard library at the top.
+- `controls` imports `screen_flags` from `ui.display`, which reads the `~/.screen_desc` flags.
 - `updater` imports the standard library only and nothing from the package. `livemusic` imports it.
 
 ## Threads and locks
@@ -40,6 +42,7 @@ Changing artist or speaker saves the options and replaces the process with `os.e
 | mpv | property observers |
 | `sonos-poller` | asks the room for its state (Sonos only) |
 | `Archivary_Updater` | hourly check for new shows, when enabled |
+| `ui-renderer` | the new UI's renderer: the only thread that draws and pushes to the panel. Not started by the app yet |
 
 - Classic button presses pass a 120 ms `PressGuard` (`ui/input.py`) before their handler. A second press of the same button inside 120 ms is dropped.
 - Never block in a gpiozero callback. It freezes every knob and button. Wrap new button handlers in `@button_handler`.
@@ -47,6 +50,7 @@ Changing artist or speaker saves the options and replaces the process with `os.e
 - Waiting and clearing are two steps, so two handlers can rarely both get through. It is not a real lock.
 - `lock` is shared by the event loop and `Archivary_Updater`.
 - The screen and `state.set` have semaphores with a 5 s wait. Their decorators drop return values.
+- The renderer's methods (`post`, `hold`, `release`, `sleep`, `wake`, `stats`) may be called from any thread. Each takes one short lock that guards only assignments. Nothing is drawn, pushed, logged or called back under it. A `Display` has no lock: only the renderer thread may call it after `start()`.
 - Handlers do not redraw everything. They set an Event (`stagedate_event`, `track_event`, `playstate_event`, `TMB.select_event`, `TMB.screen_event`) and the loop draws.
 
 ## State
@@ -89,6 +93,8 @@ Code: `timemachine/updater.py`, console command `gizzstream-update`. Not `Archiv
 - **Restore.** `git read-tree <new>`, then `git checkout -f --detach <old>`. The first step makes git treat the new version's added files as its own, so the second deletes them. Ignored and untracked files are never touched. `git clean` is never run.
 - **Journal.** `update-in-progress.json` is written just before the files change and removed only when the update is confirmed or undone. It means "half done". The kernel lock `update.lock` means "running now", and a dead process cannot leave it behind.
 - **Recovery.** With a journal and a free lock, `--recover` restores the files before the program starts, so a power cut mid-update does not leave a mixed tree. With no journal it does nothing and runs no command. After three failed tries it gives up and removes the journal.
+- **Password-free restart.** The updater runs `sudo` with no terminal, so each of its calls uses `sudo -n`; the Stop hold and Menu > Update code start the update through it. The menu's Shutdown and Restart (in `livemusic.py`) run `sudo poweroff` and `sudo reboot` without `-n`, and the rule is what lets them through. `/etc/sudoers.d/gizzstream` allows exactly five commands: start `gizzstream-update` with `--no-block`, restart `timemachine.service` (with and without `--no-block`), `poweroff` and `reboot` with no argument. `install_service.sh` writes it, and must be run once on each box. An update never touches `/etc`.
+- **Early rule check.** After `available` and before anything moves, `_require_restart_rule` runs `sudo -n -l systemctl restart timemachine.service`. If that fails the update ends `failed` with a message that names the installer. A pass does not prove the rule, because `sudo -l` also passes after a recent password or any other password-free entry. It does not run when the box is up to date, nor when an earlier cut update is put back.
 - **Keep recovery small.** `updater.py` is replaced by git while it runs, and recovery must work when the rest of the package does not import. Imports stay at the top of the file, standard library only, nothing from the package. A mistake in this one file can disable updates and recovery.
 
 ## Archives and tapes
@@ -113,18 +119,25 @@ Code: `timemachine/updater.py`, console command `gizzstream-update`. Not `Archiv
 
 - `controls.screen` draws with Pillow on one 160x128 image in fixed boxes, then sends the whole image to the ST7735R.
 - The kernel drives the chip-select pin (`cs=None`). Claiming it fails on Trixie.
+- `psychedelic_row` and `bgr` come from `ui.display.screen_flags()`, which reads `~/.screen_desc`. The classic screen and the new one read it the same way.
 - `_getfontsize` measures a line break as a space when Pillow refuses to measure it, as newer `raqm` versions do. Drawing is unchanged: Pillow splits text at `\n` itself.
 
 ## New UI engine (`timemachine/ui/`)
 
-Built and tested. The app uses only the press guard in `input.py`; the rest is not used. No `UI` option exists yet. Contributor guide: `docs/UI.md`.
+Built and tested. The app uses the press guard in `input.py` and `screen_flags` in `display.py`; the rest is not used. No `UI` option exists yet. Contributor guide: `docs/UI.md`.
 
-- Pillow and numpy only, except `input.py`, which is standard library only. No hardware imports.
+- Pillow and numpy only, except `input.py`, which is standard library only. Hardware libraries (`board`, `digitalio`, `adafruit_rgb_display`, `gpiozero`) are imported only inside `display.py`, on first use, so importing any module loads none of them.
 - It is a pixel-exact port of `plans/ui-engine/design/`. A changed pixel fails the golden test.
 - Scenes: no per-pixel Python loops, no float arrays made in `frame()`, random draws only in `setup()`, must work for any `Geom`.
 - Art is fixed by the show. Use the engine's seeded stream, never `random` or the clock.
 - Screens (`screens.py`) are pure functions of view dataclasses, checked against reference PNGs in `test/reference/ui/`. The app does not import them yet.
-- Planned rules for later builds: one renderer, push only changed rectangles, and never let drawing block input.
+- **One renderer.** `render.Renderer` is the only code that draws and pushes. It runs one daemon thread, `ui-renderer`. Callers post a request (`anim.py`) and return at once; drawing never blocks input. A newer post replaces an unread one.
+- **Push only what changed.** Changed rows, a fixed box or the whole screen, as each animation chooses. The first push of a run covers the whole picture. If a push fails, the whole picture is sent again, at most once a second.
+- **Frame rate.** 20 frames a second, falling to 15 or 10 when frames cost too much, and back up when they cost less. A late frame is skipped and never queued. A scene that stays under 12 frames a second calls `on_slow_scene`.
+- **Light.** `Display` owns the backlight (PWM on GPIO19, falling back to on/off, then none). Fades are timed from the clock, not counted in frames.
+- **One hold bar rule.** Any post ends the hold bar. The app must not post progress while a button is held.
+- **Errors.** A request that cannot be drawn is logged once, reported to `on_error` and dropped. The last good picture stays. A failed `ShutDown` still ends dark.
+- The renderer is tried on the box with `tools/ui_demo.py`. Its frame rates on a Mac show late timers and say nothing about the renderer.
 
 ## Testing
 
@@ -133,6 +146,7 @@ Built and tested. The app uses only the press guard in `input.py`; the rest is n
 - The fake mpv raises on any command but `loadfile`. Add the command to the fake when a test needs it.
 - `livemusic.py` cannot be imported in a test. Tests lift single functions out of its source with `ast`.
 - `sonos.py` takes `discover`, clocks and speakers as arguments. Tests must not reach the real network.
+- `render.py` tests call `Renderer.step()` with a fake clock and a fake display. They start no thread except where the thread itself is tested.
 - `test_archivary.py` runs `sudo`, uses the network and deletes cached tape data. It needs `GIZZ_ARCHIVE_TESTS=1`.
 - Fakes do not prove the hardware works. The owner checks that on a box.
 

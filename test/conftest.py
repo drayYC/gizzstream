@@ -40,6 +40,123 @@ class FakeST7735R:
         self.images.append(image.copy())
 
 
+class FakeClock:
+    """A clock a test moves by hand: `clock()` reads it, `clock.advance(s)` moves it.
+
+    FakeBlockST7735R moves it too, so that a slow push can be acted out without a sleep.
+    """
+
+    def __init__(self, now=1000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+        return self.now
+
+
+class FakeBlockST7735R(FakeST7735R):
+    """The display with the driver's `_block`, which FakeST7735R does not have.
+
+    Keeps the panel's memory like the driver does: `_block` adds x_offset and y_offset itself,
+    `image()` turns the picture by `rotation` and writes it at 0, 0. `picture` is the memory read back
+    as the landscape (128, 160) array of big-endian RGB565. `blocks` lists every `_block` call.
+
+    A test moves the fake clock by setting `block_seconds` and `image_seconds`, makes either call
+    fail with `block_error` and `image_error` (an exception), or runs `on_block(rect, data)` first
+    (held there by an event, for instance). `calls` lists "block" and "image" in order.
+    """
+
+    def __init__(self, spi, rotation=0, width=128, height=160, clock=None, block_seconds=0.0, image_seconds=0.0, **kwargs):
+        import numpy as np
+
+        super().__init__(spi, rotation=rotation, width=width, height=height, **kwargs)
+        self.clock = clock
+        self.block_seconds = block_seconds
+        self.image_seconds = image_seconds
+        self.block_error = None
+        self.image_error = None
+        self.on_block = None
+        self.blocks = []
+        self.calls = []
+        self.memory = np.zeros((height, width), ">u2")
+
+    def _advance(self, seconds):
+        if self.clock is not None and seconds:
+            self.clock.advance(seconds)
+
+    def _write(self, x0, y0, x1, y1, pixels):
+        dx, dy = self.options.get("x_offset", 0), self.options.get("y_offset", 0)
+        top, left, bottom, right = y0 + dy, x0 + dx, y1 + dy, x1 + dx
+        if top < 0 or left < 0 or bottom >= self.memory.shape[0] or right >= self.memory.shape[1]:
+            raise IndexError(f"block {(x0, y0, x1, y1)} is outside the panel memory")
+        self.memory[top:bottom + 1, left:right + 1] = pixels.reshape(y1 - y0 + 1, x1 - x0 + 1)
+
+    def _block(self, x0, y0, x1, y1, data):
+        import numpy as np
+
+        self.calls.append("block")
+        if self.on_block is not None:
+            self.on_block((x0, y0, x1, y1), data)
+        if self.block_error is not None:
+            raise self.block_error
+        pixels = np.frombuffer(data, ">u2")
+        if pixels.size != (x1 - x0 + 1) * (y1 - y0 + 1):
+            raise ValueError("data does not fit the block")
+        self._write(x0, y0, x1, y1, pixels)
+        self.blocks.append(((x0, y0, x1, y1), bytes(data)))
+        self._advance(self.block_seconds)
+
+    def image(self, image):
+        import numpy as np
+
+        self.calls.append("image")
+        if self.image_error is not None:
+            raise self.image_error
+        super().image(image)
+        turned = np.asarray(image.convert("RGB").rotate(self.rotation, expand=True)).astype(np.uint16)
+        packed = ((turned[..., 0] >> 3) << 11) | ((turned[..., 1] >> 2) << 5) | (turned[..., 2] >> 3)
+        height, width = packed.shape
+        self._write(0, 0, width - 1, height - 1, packed.astype(">u2").reshape(-1))
+        self._advance(self.image_seconds)
+
+    @property
+    def picture(self):
+        import numpy as np
+
+        dx, dy = self.options.get("x_offset", 0), self.options.get("y_offset", 0)
+        portrait = self.memory[dy:dy + 160, dx:dx + 128]
+        return np.rot90(portrait, -(1 if self.rotation == 90 else 3))
+
+
+class FakePWMLED:
+    """gpiozero.PWMLED: `values` lists every value the pin was given, the first being `initial_value`.
+
+    Like the real one it refuses a value outside 0 to 1.
+    """
+
+    def __init__(self, pin, initial_value=0, **kwargs):
+        self.pin = pin
+        self.kwargs = kwargs
+        self.values = [initial_value]
+        self.closed = False
+
+    @property
+    def value(self):
+        return self.values[-1]
+
+    @value.setter
+    def value(self, new):
+        if not 0 <= new <= 1:
+            raise ValueError("PWM value must be between 0 and 1")
+        self.values.append(new)
+
+    def close(self):
+        self.closed = True
+
+
 class FakePin:
     def __init__(self, *args, **kwargs):
         self.args = args
@@ -121,7 +238,7 @@ def install_fakes():
         "digitalio": _fake_module("digitalio", DigitalInOut=FakePin),
         "adafruit_rgb_display": adafruit,
         "adafruit_rgb_display.st7735": st7735,
-        "gpiozero": _fake_module("gpiozero", LED=FakeLED, Button=FakeButton, RotaryEncoder=FakeRotaryEncoder),
+        "gpiozero": _fake_module("gpiozero", LED=FakeLED, PWMLED=FakePWMLED, Button=FakeButton, RotaryEncoder=FakeRotaryEncoder),
         "mpv": _fake_module("mpv", MPV=FakeMPV),
     }
     sys.modules.update(fakes)  # unconditional: a real library on the Pi must not win
@@ -203,6 +320,24 @@ def shell_calls(request, monkeypatch):
 
     monkeypatch.setattr(os, "system", record)
     return calls
+
+
+@pytest.fixture
+def fake_clock():
+    return FakeClock()
+
+
+@pytest.fixture
+def make_panel(fake_clock):
+    """Builds a FakeBlockST7735R on `fake_clock`, sized like the driver for the offset (0 or 1)."""
+
+    def make(rotation=90, offset=0, **kwargs):
+        return FakeBlockST7735R(
+            "fake-spi", rotation=rotation, width=128 + offset, height=160 + offset,
+            x_offset=offset, y_offset=offset, clock=fake_clock, **kwargs,
+        )
+
+    return make
 
 
 @pytest.fixture

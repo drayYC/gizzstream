@@ -2013,3 +2013,97 @@ def test_tool_refuses_test_folder__a_folder_beside_test_is_allowed(small, monkey
     monkeypatch.setattr(ui_samples, "STRIPS", {})
     assert small.tool.main(["--out", str(small.tmp / "test-renders")], references=small.refs) == 0
     assert (small.tmp / "test-renders" / "contact-sheet.png").exists()
+
+
+# --- long_title_ambient and long_title_now_playing -----------------------------------------
+
+# One title as words and one as a single word, each 200 characters.
+TITLES = {"words": LONG, "one_word": LONG_WORD}
+
+
+def assert_inside(shots):
+    # Text drawn on a smaller layer (the record's label) is not in this check; the full picture is.
+    for s in shots:
+        if s.box is not None and s.size == FULL:
+            left, top, right, bottom = s.box
+            assert 0 <= left and 0 <= top and right <= 160 and bottom <= 128, s
+
+
+@pytest.mark.parametrize("kind, expected", [
+    ("words", ["Wolfmother Wonders", "Wandering Wolfmot…"]),
+    # A single long word leaves the first line empty and cuts the second.
+    ("one_word", ["", "WWWWWWWWW…"]),
+])
+def test_long_title_ambient(kind, expected, shoot):
+    need_raqm()
+    picture, shots = shoot(lambda: screens.ambient(replace(GD, track=TITLES[kind]), 1.0, title=1.0))
+    assert picture.size == FULL
+    caption = [s for s in shots if s.xy[0] == 5 and s.font.size == 14]
+    assert [s.text for s in caption] == expected
+    # Two lines: the block starts at 108 - 15 * 2 = 78 and each line sits 1 below it, 15 apart.
+    assert [s.xy for s in caption] == [(5, 79), (5, 94)]
+    assert caption[-1].text.endswith("…")
+    assert caption[-1].box[2] <= 155
+    assert_inside(shots)
+
+
+@pytest.mark.parametrize("kind, expected", [("words", "Wolfmothe…"), ("one_word", "WWWWW…")])
+def test_long_title_now_playing(kind, expected, shoot):
+    need_raqm()
+    now = replace(GD, track=TITLES[kind])
+    picture, shots = shoot(lambda: dial_of(GD, now_playing=now))
+    assert picture.size == FULL
+    line = [s for s in shots if s.xy[1] == 105 and s.xy[0] > 17]
+    assert [s.text for s in line] == [expected]
+    assert line[0].box[2] <= 155
+    assert_inside(shots)
+
+
+# --- empty_year_bars and empty_seek_bar ----------------------------------------------------
+
+
+def test_empty_year_bars():
+    # 1977 in the Grateful Dead's 1965 to 1995 range is the bar at x 63 to 65; every other year has no shows.
+    picture = fresh(screens.dial, GD, ui_samples.MAY77, {})
+    for y in (123, 124):
+        row = [picture.getpixel((x, y)) for x in range(160)]
+        assert row[63:66] == [(255, 190, 40)] * 3
+        for x in range(5, 155):
+            if x not in (63, 64, 65) and row[x] != (0, 0, 0):  # black is the gap between two bars
+                assert row[x] == (46, 46, 58), (x, y, row[x])
+        assert (46, 46, 58) in row and (255, 190, 40) in row
+    assert picture.getpixel((10, 122)) == (0, 0, 0)  # the bars are two rows high, no more
+
+
+def test_empty_seek_bar():
+    picture = fresh(screens.playing, KG, 0.3, seek=(30, 0, 0))
+    for y in range(123, 128):
+        assert [picture.getpixel((x, y)) for x in range(160)] == [(46, 46, 58)] * 160, y
+
+
+# --- imports_from_package_are_seen ---------------------------------------------------------
+
+
+def resolved_imports(path):
+    """Every module a source file imports, with `from a import b` read as `a.b` as well as `a`."""
+    names = set()
+    for node in ast.walk(ast.parse(Path(path).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            names.add(node.module)
+            names.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return names
+
+
+def test_imports_from_package_are_seen__a_planted_import_in_a_copy(tmp_path):
+    copy = tmp_path / "screens.py"
+    copy.write_text((ROOT / "timemachine" / "ui" / "screens.py").read_text(encoding="utf-8")
+                    + "\nfrom timemachine.ui import input\n", encoding="utf-8")
+    assert "timemachine.ui.input" in resolved_imports(copy)
+
+
+def test_imports_from_package_are_seen__screens_names_the_modules_it_takes_from_the_package():
+    names = resolved_imports(ROOT / "timemachine" / "ui" / "screens.py")
+    assert names >= {"timemachine.ui.viz", "timemachine.ui.records", "timemachine.ui.text", "timemachine.ui.theme"}
+    assert "timemachine.ui.input" not in names

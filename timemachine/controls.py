@@ -36,6 +36,7 @@ from tenacity import retry
 from tenacity.stop import stop_after_delay
 
 from timemachine import Archivary, config
+from timemachine.ui.display import screen_flags
 
 logging.basicConfig(
     format="%(asctime)s.%(msecs)03d %(levelname)s: %(name)s %(message)s",
@@ -851,15 +852,7 @@ class screen:
     def __set_psychedelic_row(self):
         if "psychedelic_row" in self.desc.keys():
             return
-        self.desc["psychedelic_row"] = False
-        try:
-            disp_desc_path = os.path.join(os.getenv("HOME"), ".screen_desc")
-            if os.path.exists(disp_desc_path):
-                for line in open(disp_desc_path, "r").readlines():
-                    if ("psychedelic_row" in line) & ("true" in line.lower()):
-                        self.desc["psychedelic_row"] = True
-        except Exception:
-            pass
+        self.desc["psychedelic_row"] = screen_flags()["psychedelic_row"]
         logger.info(f"psychedelic_row {self.desc['psychedelic_row']}")
         return
 
@@ -868,15 +861,7 @@ class screen:
         Enable with a line like `bgr: true` in ~/.screen_desc."""
         if "bgr" in self.desc.keys():
             return
-        self.desc["bgr"] = False
-        try:
-            disp_desc_path = os.path.join(os.getenv("HOME"), ".screen_desc")
-            if os.path.exists(disp_desc_path):
-                for line in open(disp_desc_path, "r").readlines():
-                    if line.lower().startswith("bgr") and ("true" in line.lower()):
-                        self.desc["bgr"] = True
-        except Exception:
-            pass
+        self.desc["bgr"] = screen_flags()["bgr"]
         logger.info(f"bgr {self.desc['bgr']}")
         return
 

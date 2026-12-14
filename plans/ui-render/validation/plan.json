@@ -1,0 +1,65 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "ui-render",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: each of the spec's 74 required keys has its least number of passing tests in its own file (test_ui_render.py 60 keys and 92 tests, test_ui_screens.py 5 and 7, test_updater.py 9 and 18), none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/ui-render/validation/v1-ui-render-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test from test/test_ui_render.py passed" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/ui-render/validation/v1-ui-render-tests-pass.py", "--xml", "plans/ui-render/validation/v1-planted-pass.xml"],
+        "from": "synthetic"
+      },
+      "timeout_s": 260
+    },
+    {
+      "id": "H1",
+      "title": "The demo tour on the panel: colours, smooth motion, text spacing, a clean start and the backlight fades",
+      "kind": "human",
+      "human": {
+        "look_at": "Do H1, H2 and H3 in this order, once the pull request for build/ui-render is open and before you merge it. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/ui-render && sudo systemctl stop timemachine && ~/tm-env/bin/python tools/ui_demo.py` and watch the screen from the first moment. If the command reports an error, stop and report what it says. If the picture is upside down, add ` --flip` to the end of each demo command. (3) Compare two brightness levels: run `~/tm-env/bin/python tools/ui_demo.py --brightness 0.6`, then `~/tm-env/bin/python tools/ui_demo.py --brightness 0.8`. (4) To compare the text, open the reference pictures in test/reference/ui on the Mac with `open ~/dev/gizzstream/test/reference/ui`. (5) Copy everything from the line `--- paste this back ---` to the end and paste it into the design thread, and say which brightness looks right.",
+        "pass_when": "The tour plays to its end and prints the block to paste back. The colours are right (red and blue are not swapped), the motion is smooth, and the text is spaced as in the reference pictures. There is no flash of garbage at the start: the screen stays dark until the first picture. The backlight fades in at the start, fades out for sleep and fades in again, without flicker in between. You have chosen a brightness."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "No visible tearing in the record spin and the ambient scenes",
+      "kind": "human",
+      "human": {
+        "look_at": "Right after H1, with the build still on the Pi and the service still stopped, run `cd ~/gizzstream && ~/tm-env/bin/python tools/ui_demo.py` once more. Watch the spinning record, then the full-screen moving art (the ambient scenes) and the change from one scene to the next.",
+        "pass_when": "The record and the scenes move as whole pictures. You see no line across the picture where the upper and lower parts do not fit together."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "Back on stable, the classic screen works as before",
+      "kind": "human",
+      "human": {
+        "look_at": "After H1 and H2, still logged in to the Pi, run `cd ~/gizzstream && git checkout --detach origin/stable && sudo systemctl start timemachine`. When the box is ready, pick a show with the knobs, press Select and play it. Then press the Month knob, turn the Year knob to Update code and press Select. Choose Update code within 10 minutes of the command: the version on stable does not have the password rule yet and relies on your recent sudo password, so later it would show `Update failed`.",
+        "pass_when": "The classic screen starts, shows the date and the show, and follows the music as it did before this build. Update code shows `Up to date`."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "After the release and one run of the installer, Update code works after a cold start without SSH",
+      "kind": "human",
+      "human": {
+        "look_at": "Do this after this build is released, so that `stable` holds it. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `sudo systemctl start gizzstream-update`. It can take a few minutes. Then run `~/tm-env/bin/gizzstream-update --check`: it must say `Up to date`. (3) Run the installer once: `source ~/tm-env/bin/activate && ~/gizzstream/timemachine/bin/trixie/install_service.sh`. If it reports an error, stop and report what it says. (4) Run this check, which changes nothing: `command -v systemctl; ls -l /usr/sbin/poweroff /usr/sbin/reboot; sudo --version | head -1; sudo visudo -c`. (5) Run `sudo -k; sudo -n -l`. (6) Run `sudo reboot`. From here on do not log in over SSH and do not use sudo. (7) When the box is ready, press the Month knob, turn the Year knob to Update code and press Select.",
+        "pass_when": "Step 4 prints `/usr/bin/systemctl`, lists both files without an error, shows sudo version 1.9, and says `parsed OK` with no error. Step 5 does not ask for a password and lists these five commands with NOPASSWD: `/usr/bin/systemctl start --no-block gizzstream-update`, `/usr/bin/systemctl restart timemachine.service`, `/usr/bin/systemctl restart --no-block timemachine.service`, `/usr/sbin/poweroff \"\"` and `/usr/sbin/reboot \"\"`. In step 7 the box says `Up to date`, or updates and restarts. It does not say `Update failed`."
+      }
+    },
+    {
+      "id": "H5",
+      "title": "Restart and Shutdown in the menu work after a cold start without SSH",
+      "kind": "human",
+      "human": {
+        "look_at": "Do this after H4 has passed. (1) Turn the box off and on: on the Mac run `ssh drayensor@timemachine1.local`, then on the Pi `sudo poweroff`. Wait 30 seconds, unplug the box and plug it in again. From here on do not log in over SSH. (2) When the box is ready, press the Month knob, turn the Year knob to Restart and press Select. (3) When the box is back and ready, still without SSH, press the Month knob, turn the Year knob to Shutdown and press Select. (4) Wait one minute, then on the Mac run `ping -c 3 timemachine1.local`. To use the box again, unplug it and plug it in.",
+        "pass_when": "In step 2 the screen says `Restarting...` and the box restarts by itself. In step 3 the screen says `Shutting down...` and the box turns off: it does not start again by itself, and the ping in step 4 gets no answer."
+      }
+    }
+  ]
+}

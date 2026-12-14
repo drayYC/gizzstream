@@ -5,7 +5,9 @@
     python tools/pi_bench.py --screen   also push to the Time Machine's screen and play every scene
                                         for a few seconds each (stop the timemachine service first)
 
-It changes nothing on the device. Add --flip if the picture is upside down, --rgb or --bgr if
+It changes nothing on the device. The screen runs go through the new display, so the offset of a psychedelic
+panel is honoured (it comes from ~/.screen_desc, as for the classic screen) and the light stays off until the
+first picture has reached the panel. Add --flip if the picture is upside down, --rgb or --bgr if
 red and blue look swapped. The last block it prints is the part to paste back.
 
 Run it from the repo root with no install: the root is put on sys.path below. Importing this file
@@ -27,8 +29,6 @@ FRAMES = 60
 SPIN_FRAMES = 30
 SPIN_STEP = 0.1745  # radians per spin frame
 FRAME_TIME = 0.05  # 20 fps target while playing on the screen
-PANEL_BOX = (0, 0, 127, 159)  # the whole panel, in its own portrait pixels
-SCREEN_DESC = "~/.screen_desc"
 
 
 def load_engine():
@@ -111,38 +111,26 @@ def screen_wants_bgr(args):
         return True
     if args.rgb:
         return False
-    try:
-        with open(os.path.expanduser(SCREEN_DESC)) as desc:
-            return any(line.lower().startswith("bgr") and "true" in line.lower() for line in desc)
-    except OSError:
-        return False
+    from timemachine.ui.display import screen_flags  # the one reader the classic screen uses too
+
+    return screen_flags()["bgr"]
 
 
-def open_display(rotation, bgr):
-    """Build the ST7735 display and switch the backlight on. The hardware libraries load here and nowhere else."""
-    import board
-    import digitalio
-    import adafruit_rgb_display.st7735 as st7735
+def open_display(flip, bgr):
+    """The panel and its backlight through timemachine.ui.display, as the new UI opens them, at full light.
 
-    disp = st7735.ST7735R(
-        board.SPI(),
-        rotation=rotation,
-        cs=None,
-        dc=digitalio.DigitalInOut(board.D24),
-        rst=digitalio.DigitalInOut(board.D25),
-        baudrate=40000000,
-        width=128,
-        height=160,
-        bgr=bgr,
-    )
-    try:
-        from gpiozero import LED
+    The hardware libraries load here and nowhere else. The offset of a psychedelic panel comes from ~/.screen_desc.
+    """
+    from timemachine.ui.display import Display
 
-        backlight = LED(19, initial_value=True)
-    except Exception as error:
-        print(f"backlight not set ({error})")
-        backlight = None
-    return disp, backlight
+    disp = Display(upside_down=flip, bgr=bgr, brightness=1.0)
+    disp.fade(1.0, 0)  # full light, which comes on with the first picture
+    return disp
+
+
+def push_frame(disp, data):
+    """One whole frame, already in the panel's own byte order, through the display."""
+    return disp.push_rotated(data, 0, 0, 160, 128)
 
 
 def play_scene(eng, disp, name, colors, rotation, seconds):
@@ -153,7 +141,7 @@ def play_scene(eng, disp, name, colors, rotation, seconds):
     worst = 0.0
     while frames == 0 or time.perf_counter() - start < seconds:
         began = time.perf_counter()
-        disp._block(*PANEL_BOX, eng.viz.to_panel_bytes(scene, scene.frame(began - start), rotation))
+        push_frame(disp, eng.viz.to_panel_bytes(scene, scene.frame(began - start), rotation))
         spent = time.perf_counter() - began
         worst = max(worst, spent)
         frames += 1
@@ -164,12 +152,12 @@ def play_scene(eng, disp, name, colors, rotation, seconds):
 def run_screen(eng, args, rotation, scene_seconds):
     """Time a full push both ways, play every scene, and return the paste-back lines."""
     colors = eng.theme.band(COLLECTION)[2]
-    disp, backlight = open_display(rotation, screen_wants_bgr(args))
+    disp = open_display(args.flip, screen_wants_bgr(args))
     swirl = eng.viz.make_scene("swirl", COLLECTION, DATE, colors)
     data = eng.viz.to_panel_bytes(swirl, swirl.frame(1.0), rotation)
     still = eng.Image.fromarray(eng.viz.to_rgb(swirl, swirl.frame(1.0)))
-    direct = ms(lambda i: disp._block(*PANEL_BOX, data), 40)
-    stock = ms(lambda i: disp.image(still), 20)
+    direct = ms(lambda i: push_frame(disp, data), 40)
+    stock = ms(lambda i: disp.panel.image(still), 20)
     print(f"\nPushing a full frame: direct {direct:.1f} ms, stock driver {stock:.1f} ms")
     lines = [f"push ms: direct={direct:.1f} stock={stock:.1f}"]
 
@@ -178,7 +166,7 @@ def run_screen(eng, args, rotation, scene_seconds):
         fps, worst = play_scene(eng, disp, name, colors, rotation, scene_seconds)
         print(f"  {name:9s} {fps:5.1f} fps, slowest frame {1000 * worst:5.1f} ms")
         lines.append(f"{name}: {fps:.1f} fps, worst {1000 * worst:.0f} ms")
-    disp.image(still)  # leave a frame of the swirl scene on the panel
+    disp.panel.image(still)  # leave a frame of the swirl scene on the panel
     return lines
 
 
