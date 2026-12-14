@@ -1,0 +1,20 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "ui-screens",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: test_ui_screens.py has a passing test for each of the spec's 26 required keys, with 46 screen, 6 strip and 29 title cases, none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/ui-screens/validation/v1-ui-screens-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test from test/test_ui_screens.py passed" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/ui-screens/validation/v1-ui-screens-tests-pass.py", "--xml", "plans/ui-screens/validation/v1-planted-pass.xml"],
+        "from": "synthetic"
+      },
+      "timeout_s": 225
+    }
+  ]
+}

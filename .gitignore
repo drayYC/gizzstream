@@ -41,6 +41,7 @@ vvvscode/*
 plans/*/.approved
 plans/*/coding-flow-state.md
 plans/*/validation/results/
+/ui-renders/
 
 # Mason
 agents/TEMP/

@@ -17,6 +17,7 @@
 import datetime
 import logging
 import os
+import re
 import string
 import subprocess
 from bisect import bisect, bisect_left
@@ -560,7 +561,12 @@ class Time_Machine_Board:
 
 
 def _getfontsize(fnt, message):
-    text_left, text_top, text_right, text_bottom = fnt.getbbox(message)
+    try:
+        text_left, text_top, text_right, text_bottom = fnt.getbbox(message)
+    except RuntimeError:
+        # Newer raqm layouts refuse to measure a line break, though draw.text splits at it
+        # and draws line by line. Measure the text as one line; if that fails too, it is real.
+        text_left, text_top, text_right, text_bottom = fnt.getbbox(re.sub(r"\n+", " ", message))
     text_width = abs(text_right - text_left)
     text_height = abs(text_bottom - text_top) + 2
     return text_width, text_height

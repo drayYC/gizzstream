@@ -47,6 +47,15 @@ Pi's 3.5mm jack, a USB DAC, or Sonos instead.
    sudo apt install -y git mpv libmpv-dev python3-venv python3-dev \
      python3-libgpiod python3-lgpio python3-gpiozero python3-pil python3-numpy
    ```
+   Note: the new screens need Pillow's `raqm` text layout. Check it:
+   ```
+   python3 -c "from PIL import features; print(features.check('raqm'))"
+   ```
+   On a box set up with these steps it prints `True`, and nothing more is needed.
+   Only if it prints `False`: update this program first, then run
+   `sudo apt install libfribidi0`. This line is **not** tested on a box. An older
+   version's classic screen can crash at startup once `raqm` is on, and classic
+   text is then spaced slightly differently.
 
 3. ✅ A virtual environment that can see those apt packages:
    ```

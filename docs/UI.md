@@ -8,8 +8,10 @@ a generated "record" picture. The picture can also fill the screen as moving art
 **The box uses one piece of it.** The classic screen uses the press guard from `input.py`, which ignores a second press
 of one button that comes too soon after the first. Nothing else is used yet. The package holds the parts that later
 builds draw with: colors, bands, fonts, nine art scenes, record art, the dithering that turns pictures into what the
-panel can show, and the input model. The classic screen is otherwise unchanged. The new UI lands as six builds
-(GZ-D-021); this page is kept up to date as each one arrives.
+panel can show, the input model, text helpers, and every screen as a function. The screens are not shown on the box
+yet. The box looks the same as before. One classic file changed: in `timemachine/controls.py`, `_getfontsize` can now
+measure text that has a line break, where a newer `raqm` text layout refused to. Fonts, sizes and drawing are the
+same. The new UI lands as six builds (GZ-D-021); this page is kept up to date as each one arrives.
 
 Everything is a pixel-exact port of the design package in `plans/ui-engine/design/` (`gizz_viz.py` and part of
 `gizz_ui.py`). Where code and the design differ on a pixel, the design wins (GZ-D-025).
@@ -18,7 +20,7 @@ numpy is required. On the Pi it comes from apt (`python3-numpy`).
 
 ## Layout
 
-The package is `timemachine/ui/` (GZ-D-022). Later builds add modules next to the first five.
+The package is `timemachine/ui/` (GZ-D-022). Later builds add modules next to the first seven.
 
 | Module | Holds | State |
 | --- | --- | --- |
@@ -28,8 +30,8 @@ The package is `timemachine/ui/` (GZ-D-022). Later builds add modules next to th
 | `scenes.py` | The nine art scenes and which scenes each band uses. | exists |
 | `records.py` | Record art, the round record and the cached art of a show. | exists |
 | `input.py` | Dial and button input. | exists |
-| `text.py` | Text drawing helpers. | not yet |
-| `screens.py` | The screens. | not yet |
+| `text.py` | Text drawing helpers, title cleaning and tape rows. | exists |
+| `screens.py` | The screens, as functions. | exists |
 | `display.py` | Pushing pictures to the panel. | not yet |
 | `render.py` | The renderer. | not yet |
 | `app.py` | The app that ties it together. | not yet |
@@ -39,7 +41,7 @@ The package is `timemachine/ui/` (GZ-D-022). Later builds add modules next to th
 
 The option `UI` (`"classic"` or `"gizz"`) will choose the screen (GZ-D-023). It does not exist yet.
 
-Each of the five modules that exist can be imported on its own. Importing draws nothing, reads no font and touches no
+Each of the seven modules that exist can be imported on its own. Importing draws nothing, reads no font and touches no
 hardware. The one link back from `viz` to `scenes` is made inside `show_scenes` and `make_scene`, so there is no import
 circle.
 
@@ -219,6 +221,113 @@ first, or `GpioInput` raises an error and changes nothing. It sets `when_pressed
 the classic ones. The classic `when_held` lines must not be connected beside it, or a hold would act twice. Events wait
 in a queue, which the app's main loop reads. Callbacks never wait and never call the player.
 
+## Screens
+
+`timemachine/ui/screens.py` holds every screen as a pure function. The same arguments give the same 160x128 RGB
+picture. A screen never reads the archive, the player or the clock. Time and turn of the record are arguments. The
+caller runs `viz.to_panel` on the finished picture. Nothing in the app imports `screens.py` or `text.py` yet.
+
+Every state of the design has a reference picture in `test/reference/ui/`. Each docstring in `screens.py` names its
+states and its reference pictures.
+
+| State | Function | Reference pictures |
+| --- | --- | --- |
+| Starting up, Loading, Shutting down, Restarting | `boot` | `S01-boot-wifi`, `S01b-boot-wifi-slow`, `S02-loading`, `S13c-shutting-down`, `S13d-restarting` |
+| Collecting shows | `collecting` | `S03-collecting` |
+| Dial, with the year range | `dial` | `S04a-dial-first-run`, `S04b-dial`, `S04b2-dial-rolling`, `S04c-dial-noshow`, `S04d-dial-noyear`, `S04e-dial-while-playing`, `S04f-dial-today`, `S15-dial-year-range` |
+| Fetching a show, Random show | `travel`, `travel_years` | `S05-travel`, `S09-travel-random` |
+| Select to Playing | `landing` | strip `A3-landing` |
+| Playing, Paused, Stopped, End of show | `playing`, `playing_ui` | `S06a-playing`, `S06b-playing-sonos`, `S06c-playing-generic`, `S06d-playing-noband`, `S06e-seek`, `S06f-offline`, `S07a-paused`, `S07b-stopped`, `S07c-ended` |
+| Holding Play/Pause | `hold_bar` | `S06g-hold` |
+| Ambient art, and the way in and out | `ambient`, `opening`, `closing`, `scene_for`, `scene_frame` | `S20a-ambient`, `S20b-ambient-title`, `S20c-ambient-gizz`, strips `A13-opening`, `A14-closing` |
+| Tapes of a date | `tape_list` | `S08-tape-list` |
+| Menu | `main_menu` | `S10a-menu`, `S10b-menu-scrolled`, `S10c-menu-end` |
+| Artist and Speaker lists | `list_menu` | `S11a-artist`, `S11b-artist-scrolled`, `S16a-speaker-searching`, `S16b-speaker`, `S16c-speaker-none` |
+| Switching band | `switching` | `S11c-switching` |
+| Info | `info` | `S12-info` |
+| Shut down? and Restart? | `confirm` | `S13a-confirm-shutdown`, `S13b-confirm-restart` |
+| Short messages | `notice` | `S16d-speaker-set`, `S17-sonos-missing`, `S18-fetch-failed`, `S19-no-wifi` |
+
+Two more strips are drawn by functions above: `A1-record-spin` by `playing`, and `A12-reel-roll` by `dial`. That is 46
+pictures and 6 strips.
+
+### The two views
+
+A screen is given a view, never the archive. Both are frozen dataclasses in `screens.py`.
+
+- `ShowView` is one show and its playing state: `collection`, `date` as `(month, day, year)`, `venue`, `track` (the raw
+  title; the screens clean it), `n` and `N` (position of the track, and tracks in the show), `frac` (progress through
+  the track, 0 to 1), `sbd`, `flac`, `room` (a Sonos room, or empty for the box's own jack), `offline`, `tapes` (over 1
+  is shown on the Dial) and `year_text` (a range such as `1977–79`, in place of the year).
+- `RowView` is one row of a menu: `text`, `value` (the second line of `main_menu`), `kind` (`item`, `back`, `muted` or
+  `searching`), and for `list_menu` a mini record made from `collection`, `palette` and `scene`.
+
+Missing or odd values do not raise. A `frac` that is `None` counts as 0. A `venue` that is `None` or empty shows
+`Venue unknown`. An empty list of rows draws the frame and the title.
+
+### Scenes: make one, keep it, pass it in
+
+`scene_for` makes a new scene on every call. It keeps no cache. Eight of the nine scenes give the same picture for the
+same time either way. `trails` builds on its earlier frames, so a new scene at every frame would look wrong.
+
+So the caller makes a scene once when a screen starts, keeps it while that screen is shown, and passes it as `sc` to
+`travel`, `opening` and `ambient`. The app that draws the frames does this.
+
+### Text in screens
+
+- Every text a caller gives is made one line first (`text.one_line`). A line break or control character becomes one
+  space, because `raqm` raises an error on a line break and archive titles can hold one.
+- Long text is cut with `…` so that nothing leaves the picture. Where the design had no rule, a limit was chosen. The
+  venue on Playing is one line. On the Dial it is two lines.
+- Track titles are cleaned by `text.clean_track(title, n)`: it removes web addresses, a file ending such as `.flac`, a
+  file-name prefix such as `gd1977-05-08d1t02`, and a leading track number such as `03` or one equal to the position. An empty title
+  or `Untitled` becomes `Track n`. A title that looks fine is left alone.
+
+### Look at the screens
+
+Render every screen and strip, compare each with its reference, and write the pictures. Run it from anywhere:
+
+```text
+~/.venvs/gizzstream/bin/python tools/render_screens.py
+```
+
+By default it writes to `./ui-renders/` (git ignores it). `--out DIR` chooses another folder.
+
+- `DIR/screens/<name>.png` and `DIR/anim/<name>-strip.png`, converted for the panel as the references are.
+- `DIR/contact-sheet.png`: all screens at 3 times size, with their names.
+- `DIR/diff/<name>.png` for each picture that differs at all: reference, new and the difference made 8 times brighter,
+  side by side.
+- One line for each screen and strip: the largest channel mean and the number of clearly different pixels (for a strip,
+  its worst frame). A line that fails the comparison is marked.
+
+It deletes nothing, and it exits 0 even when it finds differences: it is a viewer, and the tests judge. It refuses to
+write `--out` inside `test/`.
+
+### Update a reference
+
+References change only by command, after you have looked at the difference picture.
+
+```text
+~/.venvs/gizzstream/bin/python tools/render_screens.py --update-references
+~/.venvs/gizzstream/bin/python tools/render_screens.py --update-references S06a-playing A3-landing
+```
+
+- Without names, it rewrites only the references that fail the comparison. A missing file or a wrong size fails.
+- With names, it rewrites those of the named ones that differ at all. A name that is unknown stops it before anything is
+  written.
+- A reference that is identical is never rewritten. With `raqm` off, `--update-references` refuses to run.
+
+### The `raqm` text layout is needed
+
+The references were drawn with Pillow's `raqm` text layout. Without it the text spacing differs, so the tests cannot
+compare. They then **fail** with one message that says what to install. They never skip. Check it:
+
+```text
+~/.venvs/gizzstream/bin/python -c "from PIL import features; print(features.check('raqm'))"
+```
+
+It must print `True`. On a Mac: `brew install fribidi`. See `DEVELOP.md`.
+
 ## Fonts and licences
 
 The fonts are in `timemachine/fonts/` and load through `theme.DISPLAY(size)`, `theme.TEXT(size, weight)` and
@@ -273,9 +382,10 @@ the frame rates and scene lists of the later builds.
 
 ## The parity fixture
 
-The tests compare the package with data made from the design package, kept in
-`test/fixtures/ui_engine_golden.npz.xz`. The tests read only that file, never `plans/`. To make it again, from the repo
-root:
+The tests compare the package with data made from the design package. For the screens, the reference is a set of PNG
+files in `test/reference/ui/` (46 screens and 6 strips). For the engine, it is a stored file,
+`test/fixtures/ui_engine_golden.npz.xz`. The tests read only these, never `plans/`. To make the engine file again, from
+the repo root:
 
 ```
 ~/.venvs/gizzstream/bin/python test/fixtures/make_ui_engine_golden.py

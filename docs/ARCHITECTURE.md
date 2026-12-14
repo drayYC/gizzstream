@@ -113,6 +113,7 @@ Code: `timemachine/updater.py`, console command `gizzstream-update`. Not `Archiv
 
 - `controls.screen` draws with Pillow on one 160x128 image in fixed boxes, then sends the whole image to the ST7735R.
 - The kernel drives the chip-select pin (`cs=None`). Claiming it fails on Trixie.
+- `_getfontsize` measures a line break as a space when Pillow refuses to measure it, as newer `raqm` versions do. Drawing is unchanged: Pillow splits text at `\n` itself.
 
 ## New UI engine (`timemachine/ui/`)
 
@@ -122,6 +123,7 @@ Built and tested. The app uses only the press guard in `input.py`; the rest is n
 - It is a pixel-exact port of `plans/ui-engine/design/`. A changed pixel fails the golden test.
 - Scenes: no per-pixel Python loops, no float arrays made in `frame()`, random draws only in `setup()`, must work for any `Geom`.
 - Art is fixed by the show. Use the engine's seeded stream, never `random` or the clock.
+- Screens (`screens.py`) are pure functions of view dataclasses, checked against reference PNGs in `test/reference/ui/`. The app does not import them yet.
 - Planned rules for later builds: one renderer, push only changed rectangles, and never let drawing block input.
 
 ## Testing

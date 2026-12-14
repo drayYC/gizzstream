@@ -51,7 +51,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 ## Not live
 
 - The Wi-Fi setup, calibration and options-page services are not adapted.
-- The new screen. Only its art engine and input model exist. The classic UI uses the input model's press guard and nothing else of it. Planned builds after `ui-input`: `ui-screens`, `ui-render`, `ui-app`, `ui-menus`.
+- The new screen. Its art engine, input model and screens exist, but the box does not show them. The classic UI uses the input model's press guard and nothing else of it. Planned builds: `ui-render`, `ui-app`, `ui-menus`. The renderer, the app and the menus are next.
 
 ## New screen: design intent
 

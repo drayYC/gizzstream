@@ -11,9 +11,14 @@ Fork of `eichblatt/deadstream`, changed directly in commits with no build plan:
 - Artist menu, opened by pressing the Month knob; dates with no show are skipped.
 - Button handlers run in their own threads, so a busy handler no longer freezes the knobs.
 
-Next planned build: `ui-screens` (order in `docs/CONTEXT.md`). Open questions: `docs/ASSUMPTIONS.md`.
+Next planned build: `ui-render` (order in `docs/CONTEXT.md`). Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
+
+### 2026-12-14 ui-screens
+
+Added every screen of the new design as pure drawing functions (`timemachine/ui/screens.py`, `text.py`), their reference pictures in `test/reference/ui/`, and `tools/render_screens.py`. Nothing calls them yet, so the box looks the same. One classic file changed: `controls.py` measures text with line breaks without crashing when Pillow's `raqm` layout is on. For `ui-app`: three small test gaps are listed in `plans/ui-screens/review-findings-tests.md`.
+Report: `plans/ui-screens/REPORT.md`
 
 ### 2026-12-13 updater
 

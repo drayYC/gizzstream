@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="111" time="1.000" timestamp="2026-12-13T22:00:00.000000-05:00" hostname="localhost">
+<testcase classname="test.test_harness" name="test_fakes_replace_real_modules" time="0.000" />
+<testcase classname="test.test_harness" name="test_modules_import_under_fakes[controls]" time="0.000" />
+<testcase classname="test.test_ui_engine" name="test_rand_known_values" time="0.000" />
+<testcase classname="test.test_ui_input" name="test_model_is_pure" time="0.000" />
+<testcase classname="test.test_updater" name="test_status_text_fits[Update failed]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S01-boot-wifi]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S01b-boot-wifi-slow]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S02-loading]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S03-collecting]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S04a-dial-first-run]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S04b-dial]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S04b2-dial-rolling]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S04c-dial-noshow]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S04d-dial-noyear]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S04e-dial-while-playing]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S04f-dial-today]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S05-travel]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S06a-playing]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S06b-playing-sonos]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S06c-playing-generic]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S06d-playing-noband]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S06e-seek]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S06f-offline]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S06g-hold]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S07a-paused]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S07b-stopped]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S07c-ended]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S08-tape-list]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S09-travel-random]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S10a-menu]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S10b-menu-scrolled]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S10c-menu-end]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S11a-artist]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S11b-artist-scrolled]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S11c-switching]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S12-info]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S13a-confirm-shutdown]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S13b-confirm-restart]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S13c-shutting-down]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S13d-restarting]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S15-dial-year-range]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S16a-speaker-searching]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S16b-speaker]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S16c-speaker-none]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S16d-speaker-set]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S17-sonos-missing]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S18-fetch-failed]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S19-no-wifi]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S20a-ambient]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S20b-ambient-title]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_screen_parity[S20c-ambient-gizz]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_strip_parity[A1-record-spin]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_strip_parity[A2-travel]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_strip_parity[A3-landing]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_strip_parity[A12-reel-roll]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_strip_parity[A13-opening]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_strip_parity[A14-closing]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_references_complete" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_parity_can_fail__one_bad_frame" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_raqm_message" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_pure_functions" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_import_light[screens]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_not_wired" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[03 Chilly Water]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[25 or 6 to 4]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[d1t03 Sugaree]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[7 Foo]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[8 Foo]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[empty]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[None]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[Audio Track]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[Track]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[Untitled]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[Set Break]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[Scarlet Begonias -&gt;]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[Dark Star (encore)]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[KingGizzard2022-10-05t00 - pre show.mp3]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[pre show.mp3]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[Audio Track.mp3]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[gd77-05-08d1t02 Sugaree.flac]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[gd1977-05-08s2t02 - 02 dark star.shn]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[ph951231d1t01 punch you in the eye.flac]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[gd1977-05-08d1t02.flac]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[gd1977-05-08.mp3]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[Live 1977-05-08]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[Sugaree (http://archive.org/x.mp3)]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[Sugaree - www.archive.org]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[http://a.org/b]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[Awww.yeah]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[Blues in 3.5]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[03.mp3]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track[line break]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_clean_track__time_bound" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_tape_row" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_tape_list_back" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_one_line_text" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_overflow_venue" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_overflow_room" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_text_stays_in_picture" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_edge_inputs__empty_rows[list_menu]" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_seek_chip" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_stopped_has_no_progress" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_year_footer_range" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_travel_years" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_scene_is_given" time="0.000" />
+<testcase classname="test.test_ui_screens.TestTool" name="test_tool_renders" time="0.000" />
+<testcase classname="test.test_ui_screens.TestTool" name="test_tool_refuses_test_folder" time="0.000" />
+<testcase classname="test.test_ui_screens.TestTool" name="test_tool_updates_references" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_classic_multiline_text" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_classic_text_unchanged" time="0.000" />
+<testcase classname="test.test_ui_screens" name="test_a_test_with_a_free_name" time="0.000" />
+</testsuite></testsuites>
