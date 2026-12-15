@@ -2969,7 +2969,7 @@ class MenuApp:
         return [e[1] for e in self.events if isinstance(e, tuple) and e[0] == "show_text"]
 
 
-MENU_RESULTS = {  # final state -> (what is drawn, does the music resume)
+MENU_RESULTS = {  # final state -> (what is drawn, unused: the menu no longer resumes)
     "up_to_date": (["Checking...", "Up to date"], True),
     "offline": (["Checking...", "No network"], True),
     "failed": (["Checking...", "Update\nfailed"], True),
@@ -2982,12 +2982,12 @@ MENU_RESULTS = {  # final state -> (what is drawn, does the music resume)
 @pytest.mark.parametrize("final", list(MENU_RESULTS), ids=str)
 def test_menu_update(tmp_path, final):
     app = MenuApp(tmp_path, final).run()
-    texts, resumes = MENU_RESULTS[final]
+    texts, _ = MENU_RESULTS[final]
     assert app.flow.commands == [(CLICK, 10)]
     assert app.texts() == texts
     assert app.events[-2:] == [("frombytes", b"before"), ("refresh", {"force": True})]  # the previous screen, always
-    assert (("play", False) in app.events) == resumes
-    assert (app.current["PLAY_STATE"] == 4) == resumes
+    assert ("play", False) not in app.events and "pause" not in app.events  # the menu never touches the music
+    assert app.current["PLAY_STATE"] == 4
     assert app.space["MENU_ACTIVE"] is False and app.free_event.is_set()
     assert app.os_calls == []
 
@@ -2996,13 +2996,13 @@ def test_menu_update__an_error_in_the_status_screen_still_closes_the_menu(tmp_pa
     app = MenuApp(tmp_path, follow_error=RuntimeError("boom")).run()
     assert app.flow.commands == []
     assert app.events[-2:] == [("frombytes", b"before"), ("refresh", {"force": True})]
-    assert ("play", False) in app.events  # the same as failed
+    assert ("play", False) not in app.events  # the menu never touches the music
     assert app.space["MENU_ACTIVE"] is False and app.free_event.is_set()
 
 
-def test_menu_update__cancel_needs_no_new_name_and_resumes_the_music(tmp_path):
+def test_menu_update__cancel_needs_no_new_name_and_does_not_resume_the_music(tmp_path):
     app = MenuApp(tmp_path, selection="Cancel", update_names=False).run()
-    assert ("play", False) in app.events
+    assert ("play", False) not in app.events and "pause" not in app.events
     assert app.events[-2:] == [("frombytes", b"before"), ("refresh", {"force": True})]
     assert app.flow.commands == [] and app.os_calls == []
 

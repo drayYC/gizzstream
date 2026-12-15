@@ -1,0 +1,23 @@
+{
+  "schema": "mason-validation-waivers/1",
+  "feature": "ui-menus",
+  "waivers": [
+    {
+      "checkId": "H6",
+      "validationSha256": "7de456f4dad37b4e85721eafbf4ac327ee23dd9c09f49dfcb245c266be2e6fd2",
+      "ruling": "OP-1",
+      "reason": "fps is a goal, not a merge blocker per brief ruling 13; Landing 20 fps in-order; pre-built Opening shows 4-5 of 22 frames, fixed in a follow-up",
+      "recordedAt": "2026-12-15T12:56:29.612Z",
+      "recordCode": {
+        "head": "e194a902ed09cb051d86b983f384dd6e285867a6",
+        "clean": true,
+        "statusSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "human": true,
+      "entrySha256": "0b8cc9d89de29f19bcde4b9a193640577cd35347527b1998b00604e6d3e7c59f",
+      "route": "phrase",
+      "session": "bf398f29-4282-42b4-8fe2-5489696723e6",
+      "prompt": "waive ui-menus H6 fps is a goal, not a merge blocker per brief ruling 13; Landing 20 fps in-order; pre-built Opening shows 4-5 of 22 frames, fixed in a follow-up"
+    }
+  ]
+}

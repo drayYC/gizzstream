@@ -6,7 +6,10 @@ never imports `livemusic`, which builds the classic screen at import.
 Who does what (all daemons):
   ui-app       reads the input queue, runs `Controller.handle` and `step`, posts to the renderer. It reads only the
                Dial snapshot, so it never waits for the network, the player, a file or `archive_lock`.
-  ui-player    makes every player call, in order, and every archive read (under `archive_lock`).
+  ui-player    makes every player call, in order, and every archive read (under `archive_lock`). It also runs the
+               sudo step of Restart and Shut down, queued behind the state save.
+  ui-menu      the slow work of the menus (Info reads, discovery, the update, the Visuals save), in its own queue so a
+               ten-second search never holds up a skip.
   ui-loader    waits for an address, loads the archive, wires the knobs and the input, starts the updater, ends.
   ui-renderer  and ui-prebuild belong to `Renderer` and `Builder`; `on_slow_scene` only queues a message here.
 """
@@ -17,12 +20,14 @@ import logging
 import os
 import queue
 import socket
+import subprocess
+import sys
 import threading
 import time
 
 from timemachine import config  # noqa: F401  (config before utils, as everywhere)
 from timemachine import updater as release
-from timemachine.ui import adapters
+from timemachine.ui import adapters, menus
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Opening
 from timemachine.ui.input import GpioInput
@@ -38,6 +43,12 @@ HEALTH_SCENES = ("Dial", "Spin")  # a frame of one of these is a screen the box 
 FACTS_KEPT = 2000  # dates whose venue and tape names are kept
 INBOX_ROUND = 200  # messages one round of ui-app takes at most
 OFFLINE_REQUESTS = ("ConnectionError", "Timeout", "ConnectTimeout", "ReadTimeout")
+MENU_COMMANDS = ("visuals", "discover", "info", "update")  # the controller's commands that run on ui-menu
+UNKNOWN = "unknown"  # an Info value that could not be read
+INFO_LIMIT = 5.0  # seconds one Info reader has before its value reads "unknown"
+IP_WAIT, IP_POLL = 10.0, 1.0  # Update waits this long for an address, trying this often
+FINAL_TEXTS = frozenset(release.STATUS_TEXTS[s] for s in release.FINAL_STATES if release.STATUS_TEXTS[s])
+POWER_ARGV = {"reboot": ("sudo", "-n", "reboot"), "poweroff": ("sudo", "-n", "poweroff")}  # exactly the sudo rules
 
 
 class _Poster:
@@ -62,6 +73,18 @@ class _Poster:
         return getattr(self._renderer, name)
 
 
+def exec_self():
+    """Start the program again in this process, as the classic screen does after an options change."""
+    sys.stdout.flush()
+    os.execv(sys.executable, [sys.executable] + sys.argv)
+
+
+def run_argv(argv):
+    """Run `argv` with no shell and no input, and return the finished process."""
+    return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          check=False)
+
+
 def _code(error):
     """The HTTP status of a network error when it has one, else its errno, else None."""
     status = getattr(getattr(error, "response", None), "status_code", None)
@@ -75,18 +98,86 @@ def _offline(error):
     return type(error).__module__.split(".")[0] == "requests" and type(error).__name__ in OFFLINE_REQUESTS
 
 
+class _PlayerPost:
+    """What `make_player` gets as `post`: the app's `_post`, plus `is_current(player)`, which the observers a player
+    is wired with use to drop what a player says when it is not the one in use (the old room, or any player while
+    a switch is in the middle of swapping)."""
+
+    def __init__(self, app):
+        self._app = app
+
+    def __call__(self, message):
+        self._app._post(message)
+
+    def is_current(self, player):
+        app = self._app
+        return not app._swapping and (app._adapter is None or app._adapter.player is player)
+
+
+def wire_player(player, post, is_room):
+    """The setup of a player that starts being used, for the program's first player and for each one a switch
+    makes: a room reports a pause from outside; the jack gets the `pulse` device when the options ask for it. Both
+    report their track. `post` may offer `is_current`; a report from a player that is not current is dropped."""
+    current = getattr(post, "is_current", None)
+
+    def send(message):
+        if current is None or current(player):
+            post(message)
+
+    if is_room:
+        player.play_state_observer(lambda playing: send(("external_pause", not playing)))
+    elif config.optd.get("PULSEAUDIO_ENABLE"):
+        player.set_audio_device("pulse")
+    player.property_observer("playlist-pos")(lambda _name, value: send(("track", value)))
+
+
+def installed_collections():
+    """The collections that have a downloaded show list, plus those configured, by screen name (as the Artist
+    list shows them)."""
+    try:
+        names = [d[: -len("_ids")] for d in os.listdir(config.DB_PATH) if d.endswith("_ids")]
+    except OSError:
+        names = []
+    names += [c for c in config.optd.get("COLLECTIONS", []) if c not in names]
+    return menus.installed_names(names)
+
+
+def titles_of(player):
+    """The track titles the player has loaded, or () when it has none or cannot say."""
+    try:
+        return tuple(t.title for t in player.tape.tracks())
+    except Exception:
+        return ()
+
+
+def map_track(old, new, track):
+    """The index in the `new` title list of the track at `track` of the `old` one: by title when the lists differ
+    (a room drops tracks it cannot play), else the same index; always inside the list."""
+    last = max(len(new) - 1, 0)
+    if old != new and 0 <= track < len(old) and old[track] in new:
+        return new.index(old[track])
+    return min(max(track, 0), last)
+
+
 class App:
     """Everything the program is made of, with every outside thing passed in so a test can use fakes.
 
     `load_archive(progress)` returns the archive; `make_player(post)` returns `(player, missing_room)` and may use
     `post(message)` for the player's own callbacks; `make_updater(state, lock)` returns an updater or None;
-    `make_input(board, hold_label, current_screen)` returns what has an `events` queue and `close()`.
+    `make_input(board, hold_label, current_screen)` returns what has an `events` queue and `close()`; `restart()`
+    starts the program again (Artist); `run(argv)` runs the sudo command of Restart and Shut down and returns an
+    object with `returncode`; `info_readers` has `wifi()`, `ip()`, `version()` and `mac()` (each limited to
+    `info_limit` seconds); `follow(show, clock=, sleep=)` is `updater.follow_update` and `sleep` waits for an address;
+    `find_rooms(on_found=)` is `sonos.find_rooms`, `make_room(speaker)` builds the player of a found room and
+    `make_jack()` the one jack player (made at most once, and only when the program did not start on it).
     """
 
     def __init__(self, renderer, clock, settings, *, board, builder, get_ip, load_archive, make_player,
                  make_updater=None, make_input=GpioInput, collections=(), settings_path=None, state_path=None,
                  update_now=False, record_health=release.record_health,
-                 rollback_notice=release.take_rollback_notice):
+                 rollback_notice=release.take_rollback_notice, restart=exec_self, run=run_argv,
+                 info_readers=None, info_limit=INFO_LIMIT, follow=release.follow_update, sleep=time.sleep,
+                 find_rooms=None, make_room=None, make_jack=None):
         self.renderer, self.clock, self.settings = renderer, clock, settings
         self.board, self.builder = board, builder
         self._get_ip, self._load_archive, self._make_player = get_ip, load_archive, make_player
@@ -94,9 +185,16 @@ class App:
         self.collections = list(collections)
         self._settings_path, self._state_path, self._update_now = settings_path, state_path, update_now
         self._record_health, self._rollback_notice = record_health, rollback_notice
+        self._restart, self._run = restart, run
+        self._info_readers = info_readers or adapters.InfoReaders(get_ip)
+        self._info_limit, self._follow, self._sleep = info_limit, follow, sleep
+        self._find_rooms, self._make_room, self._make_jack = (find_rooms or default_find_rooms,
+                                                              make_room or default_room, make_jack or default_jack)
+        self.installed = ()  # the installed collections; read by ui-loader before the archive is shown
         self.archive_lock = threading.Lock()  # for the archive's readers and the updater; ui-app never takes it
         self.inbox = queue.Queue()  # what the workers report to ui-app
         self.work = queue.Queue()  # what ui-player must do, oldest first; None ends it
+        self.menu_work = queue.Queue()  # what ui-menu must do (MENU_COMMANDS), oldest first; None ends it
         self.input = None  # wired once the archive is loaded, so the controls are dead on S01 to S03
         self.ready = threading.Event()  # set when ui-app has opened the Dial
         self._ctl = threading.Lock()  # the controller belongs to one caller at a time
@@ -104,6 +202,7 @@ class App:
         self._threads = []
         self._snap = adapters.Snapshot()  # replaced whole, never changed
         self._facts = {}  # date -> (venue, tape names), filled by ui-player
+        self._artists = {}  # date -> the artist of each tape, in the order of the names; filled with `_facts`
         self._asked = set()
         self._holders = {}  # (kind, collection, date) -> Prebuilt
         self._cancelled = 0  # play commands made before this count are not run
@@ -116,9 +215,15 @@ class App:
         self._playing = None  # what is loaded in the player: (tape id, venue, date), or None
         self._volume_set = False
         self._adapter = None
+        self._tape = None  # the tape object that is loaded, which a switch loads again in the new player
+        self._jack = None  # the one jack player of the process; never closed
+        self._speaker_name = ""  # the output in use: a room's name, or "" for the jack
+        self._rooms = {}  # name -> speaker of the latest search, for a switch to a room
+        self._swapping = False  # true while a switch moves the show: no report of a player is taken
+        self._players_post = _PlayerPost(self)
         self._poster = _Poster(renderer)
         self.controller = Controller(self._poster, clock, self.lookup, settings, tapes_of=self.tapes_of,
-                                     pre_for=self.pre_for)
+                                     pre_for=self.pre_for, artists_of=self.artists_of, pre_ahead=self.pre_ahead)
 
     # ------------------------------------------------------------------ what the controller reads (any thread, no lock)
 
@@ -141,27 +246,52 @@ class App:
             return facts[1]
         return tuple(f"tape{i + 1}" for i in range(self._snap.tapes.get(iso, 0)))
 
+    def artists_of(self, iso):
+        """The artist of each tape of a date, in tape-list order; empty until ui-player has read the date."""
+        artists = self._artists.get(iso)
+        if artists is None:
+            self._ask(iso)
+        return artists or ()
+
     def _ask(self, iso):
         if iso not in self._asked:
             self._asked.add(iso)
             self.work.put(("facts", iso))
 
     def pre_for(self, kind, view):
-        """The pre-built frames of a transition of this show, built on `ui-prebuild` from here on."""
-        return self._holder(kind.capitalize(), view.collection, tuple(view.date))
+        """The pre-built frames of a transition of this show, built on `ui-prebuild` from here on, the text frames
+        for this view too."""
+        return self._holder(kind.capitalize(), view.collection, tuple(view.date), view)
 
-    def _holder(self, kind, collection, date):
+    def pre_ahead(self, kind, view):
+        """Start a transition's frames that need no text (the record, the scene): its track is not known yet."""
+        self._holder(kind.capitalize(), view.collection, tuple(view.date))
+
+    def _holder(self, kind, collection, date, view=None):
+        """The holder of a transition of a show. One holder per kind: a holder of another show of the same kind is
+        dropped (a new settled date drops its Landing). A `view` also asks for the text frames of that view; asked
+        again with a view the text of which changed, only those frames are built again."""
         key = (kind, collection, date)
         held = self._holders.get(key)
         if held is None or held.cancelled:
+            for old in [k for k in self._holders if k[0] == kind and k != key]:
+                self._holders.pop(old).cancel()
             held = self._holders[key] = Prebuilt(kind, collection, date, self.builder.rotation)
-            self.builder.queue(held)
+            self.builder.queue(held, view)
+        elif view is not None:
+            held.want_text(view)
+            if held.missing():
+                self.builder.queue(held)
         return held
 
-    def _warm(self, iso, shownum):
+    def _warm(self, iso, shownum, row=None):
         """A show is about to play: its Landing is built now, and the holders of any other show are dropped. The
-        Opening and the Closing are asked for by the controller when their time comes (`pre_for`)."""
+        Opening and the Closing are asked for by the controller when their time comes (`pre_for`). A tape picked
+        from the list may be another band's: `row` names it."""
         collection, _ = self.lookup(iso, shownum)
+        bands = self._artists.get(iso, ())
+        if row is not None and 0 <= row < len(bands):
+            collection = bands[row]
         day = datetime.date.fromisoformat(iso)
         date = (day.month, day.day, day.year)
         for key in [k for k in self._holders if k[1:] != (collection, date)]:
@@ -199,6 +329,7 @@ class App:
         elif kind == "loaded":
             model, date, snap, source = a
             self._snap = snap
+            c.installed, c.chosen = tuple(self.installed), tuple(self.collections)
             c.on_loaded(model, date)
             self.input = source
             self.ready.set()
@@ -206,6 +337,7 @@ class App:
             (snap,) = a
             self._snap = snap
             self._facts.clear()
+            self._artists.clear()
             self._asked.clear()
             # The years and counts follow the snapshot. The knobs keep the bounds set at boot: setup_knobs makes
             # new GPIO devices, which cannot be done from here while the old ones hold the pins; the model clamps.
@@ -228,22 +360,35 @@ class App:
                 c.on_external_pause(*a)
         elif kind == "sonos_missing":
             c.on_sonos_missing(*a)
+        elif kind == "power":
+            c.on_power(*a)
+        elif kind == "info":
+            c.on_info(*a)
+        elif kind == "update":
+            c.on_update(*a)
+        elif kind == "rooms":
+            c.on_rooms(*a)
+        elif kind == "switched":
+            c.on_switched(*a)
+        elif kind == "output":
+            c.on_output(*a)
         elif kind == "rolled_back":
             c.on_rolled_back()
         elif kind == "slow":
             c.on_slow_scene(*a)
 
     def _dispatch(self):
-        """The controller's commands go to ui-player. A play also starts building the show's transitions."""
+        """The controller's commands go to ui-player, or to ui-menu for the slow work of the menus. A play also
+        starts building the show's transitions."""
         for command in self.controller.take_commands():
             name, *args = command
             if name == "cancel_play":
                 self._cancelled += 1  # plays still waiting in the queue are skipped
                 continue
             if name == "play":
-                self._warm(*args[:2])
+                self._warm(*args[:3])
                 args = [args[0], args[1], self._cancelled, *args[2:]]
-            self.work.put((name, *args))
+            (self.menu_work if name in MENU_COMMANDS else self.work).put((name, *args))
 
     def on_slow_scene(self, name, fps):
         """Called on the renderer's thread: only queues."""
@@ -320,6 +465,7 @@ class App:
             with self.archive_lock:
                 snap = adapters.Snapshot.of(archive)
                 self.collections = list(archive.collection_list)
+            self.installed = installed_collections()
             self._saved = adapters.load_saved_state(self._state_path)
             model = adapters.DateModel(snap)
             date = self._first_date(model)
@@ -365,8 +511,13 @@ class App:
 
     def _player_loop(self):
         try:
-            player, missing = self._make_player(self._post)
+            player, missing = self._make_player(self._players_post)
             self._adapter = adapters.PlayerAdapter(player)
+            if self._adapter.is_sonos:
+                self._speaker_name = player.room_name
+            else:
+                self._jack = player  # the one jack player of the process, kept for a later switch back
+            self._post(("output", self._speaker_name))
             if missing:
                 self._post(("sonos_missing", missing))
             next_read = time.monotonic() + IDLE_READ
@@ -413,6 +564,7 @@ class App:
         self._set_saved_volume()
         adapter.play()
         self._playing = (tape.identifier, venue, iso)
+        self._tape = tape
         room = adapter.player.room_name if adapter.is_sonos else ""
         shown = Tape(tape.artist, datetime.date.fromisoformat(iso), artists.index(tape.artist), venue, titles, sbd,
                      flac, room, max(1, len(tapes)), tapes.index(tape))
@@ -464,6 +616,140 @@ class App:
         self.settings.seen_dial_hint = True
         ui_settings.save(self.settings, self._settings_path)
 
+    def _do_halt(self):
+        """Stop the player at Restart and Shut down, so a Sonos room does not play on while this box goes down. A
+        `stop()` that raises is logged by `execute`, and the next item (the sudo step) still runs."""
+        self._adapter.stop()
+
+    def _do_power(self, what):
+        """The sudo step: the literal argv of `what` (a key of POWER_ARGV), no shell, and the result to ui-app. A
+        non-zero exit or an error is a refusal; only the type or the exit code is logged."""
+        ok = False
+        try:
+            code = self._run(list(POWER_ARGV[what])).returncode
+            ok = code == 0
+            if not ok:
+                logger.warning("%s refused (code %s)", what, code)
+        except Exception as e:
+            logger.warning("%s not run: %s (code %s)", what, type(e).__name__, _code(e))
+        self._post(("power", ok, what))
+
+    def _do_artist(self, collections):
+        """Another band (or all of them): the state was saved by the item before this one. Save the bands, stop the
+        player so that a Sonos room does not play on, then start the program again. A save or a stop that fails is
+        logged by type and the restart still goes, so the box never stays on the switching screen."""
+        try:
+            config.update_options(config.OPTIONS_PATH, {"COLLECTIONS": ",".join(collections)})
+            config.optd["COLLECTIONS"] = list(collections)
+        except Exception as e:
+            logger.warning("collections not saved: %s (code %s)", type(e).__name__, _code(e))
+        try:
+            self._adapter.stop()
+        except Exception as e:
+            logger.warning("stop before the restart failed: %s (code %s)", type(e).__name__, _code(e))
+        self._restart()
+
+    def _do_switch(self, target, track, pos, play_state):
+        """Move the show to `target` ("" is the jack, else a room found by the latest search). The old player is
+        stopped first (a stop that raises is logged and the switch goes on) and it loses its place, so the place
+        comes with the command. The same tape is loaded in the new player at the same track (found by title when the
+        two lists differ) and the old position and play state are restored. If the new player cannot be made or
+        loaded, the old one is restored the same way, nothing is saved and the screen is told. With nothing
+        loaded the output changes and is saved."""
+        old, previous = self._adapter, self._speaker_name
+        tape, old_titles = self._tape, titles_of(self._adapter.player)
+        self._swapping = True
+        player, ok = None, False
+        try:
+            try:
+                old.stop()
+            except Exception as e:
+                logger.warning("stop of the old player failed: %s (code %s)", type(e).__name__, _code(e))
+            try:
+                player = self._output(target)
+                new = adapters.PlayerAdapter(player)
+                if tape is not None:
+                    new.insert_tape(getattr(tape, "source", tape))
+                    self._adapter = new
+                    self._set_saved_volume()
+                    self._restore(new, map_track(old_titles, titles_of(player), track), pos, play_state)
+                self._adapter = new
+            except Exception as e:
+                logger.warning("switch failed: %s (code %s)", type(e).__name__, _code(e))
+                self._adapter = old
+                # Nothing below may keep `switched` from being posted: the screen would stay on the switching
+                # state with every control dead
+                try:
+                    if player is not None and player is not self._jack:
+                        player.close()
+                except Exception as e2:
+                    logger.warning("close of the new player failed: %s (code %s)", type(e2).__name__, _code(e2))
+                try:
+                    if tape is not None:
+                        self._restore(old, track, pos, play_state)
+                except Exception as e2:
+                    logger.warning("old player not restored: %s (code %s)", type(e2).__name__, _code(e2))
+                return
+            try:
+                if old.is_sonos:
+                    old.player.close()  # a late report of the room must post nothing
+            except Exception as e:
+                logger.warning("close of the old player failed: %s (code %s)", type(e).__name__, _code(e))
+            self._speaker_name = target
+            ok = True
+            self._save_speaker(target)
+        finally:
+            self._post(("switched", ok, target if ok else previous, previous))
+            self._swapping = False
+
+    def _output(self, target):
+        """The player of `target`: the jack (made once, when the program did not start on it) or a new room player."""
+        if not target:
+            if self._jack is None:
+                self._jack = self._make_jack()
+                wire_player(self._jack, self._players_post, False)
+            return self._jack
+        player = self._make_room(self._rooms[target])
+        wire_player(player, self._players_post, True)
+        return player
+
+    def _restore(self, adapter, track, pos, play_state):
+        """Where the show was. A room: the track, play, then a seek by the position it has after playing starts, and a
+        pause when it was paused. The jack: a seek to the position on the track, then play. The seek is best effort."""
+        playing = play_state in ("play", "pause")
+        if adapter.is_sonos:
+            adapter.jump_to(track)
+            if playing:
+                adapter.play()
+                self._try_seek(lambda: adapter.player.fseek(pos, 0))
+                if play_state == "pause":
+                    adapter.pause()
+        else:
+            self._try_seek(lambda: adapter.player.seek_to(track, pos))
+            if play_state == "play":
+                adapter.play()
+
+    @staticmethod
+    def _try_seek(seek):
+        try:
+            seek()
+        except Exception as e:
+            logger.warning("position not restored: %s (code %s)", type(e).__name__, _code(e))
+
+    def _save_speaker(self, target):
+        """`SONOS_SPEAKER` goes to the options file with every other key kept. A save that fails is logged; the output
+        has changed all the same."""
+        try:
+            config.update_options(config.OPTIONS_PATH, {"SONOS_SPEAKER": target})
+            config.optd["SONOS_SPEAKER"] = target
+        except Exception as e:
+            logger.warning("speaker not saved: %s (code %s)", type(e).__name__, _code(e))
+
+    def _do_visuals(self, on):
+        """Keep the full-screen art toggle across restarts; a save that fails is logged by `ui_settings.save`."""
+        self.settings.visuals = bool(on)
+        ui_settings.save(self.settings, self._settings_path)
+
     def _do_save(self):
         if self._playing is None:
             return
@@ -480,9 +766,12 @@ class App:
             archive = adapters.ArchiveAdapter(self._archive)
             tapes, venue = archive.tapes(iso), archive.venue(iso)
             names = tuple(t.identifier for t in tapes)
+            artists = tuple(t.artist for t in tapes)
         if len(self._facts) >= FACTS_KEPT:
             self._facts.clear()
+            self._artists.clear()
         self._facts[iso] = (venue, names)
+        self._artists[iso] = artists
 
     def _do_health(self):
         self._record_health()
@@ -503,11 +792,111 @@ class App:
         except Exception as e:
             logger.warning("idle read failed: %s", type(e).__name__)
 
+    # ------------------------------------------------------------------ ui-menu
+
+    def _menu_loop(self):
+        """The slow work of the menus, one item at a time. `execute` logs a failure and goes on."""
+        try:
+            while True:
+                item = self.menu_work.get()
+                if item is None:
+                    return
+                self.execute(item)
+        except Exception as e:
+            self._die("ui-menu", e)
+
+    def _do_discover(self, search):
+        """Look for Sonos rooms for search number `search`: each room is posted as its name is read (the whole list
+        so far, in the order read), then the end. The controller drops the numbers it has left behind. A search
+        that fails is logged by type and ends with the rooms it had."""
+        order = []
+
+        def on_found(pairs):
+            self._rooms.update(pairs)
+            order[:] = [name for name, _ in pairs]
+            self._post(("rooms", search, tuple(order), False))
+
+        try:
+            found = self._find_rooms(on_found=on_found)
+        except Exception as e:
+            logger.warning("room search failed: %s (code %s)", type(e).__name__, _code(e))
+            found = []
+        self._rooms.update(found)
+        names = order + [name for name, _ in found if name not in order]
+        self._post(("rooms", search, tuple(names), True))
+
+    def _do_info(self):
+        """Read the four Info values, each on a thread of its own so that one slow reader holds up no other. A value is
+        posted as it arrives; one that raises, is empty or is still missing after `info_limit` reads "unknown". Only
+        the type of an error is logged, never a value."""
+        answers = queue.Queue()
+
+        def read(field):
+            try:
+                value = getattr(self._info_readers, field)()
+            except Exception as e:
+                logger.info("info %s not read: %s (code %s)", field, type(e).__name__, _code(e))
+                value = None
+            answers.put((field, value))
+
+        for field in menus.INFO_FIELDS:
+            threading.Thread(target=read, args=(field,), name="ui-info", daemon=True).start()
+        waiting, end = set(menus.INFO_FIELDS), time.monotonic() + self._info_limit
+        while waiting:
+            try:
+                field, value = answers.get(timeout=max(0.0, end - time.monotonic()))
+            except queue.Empty:
+                break
+            waiting.discard(field)
+            self._post(("info", field, value or UNKNOWN))
+        for field in menus.INFO_FIELDS:  # a reader that is still blocked: its thread is left to end by itself
+            if field in waiting:
+                self._post(("info", field, UNKNOWN))
+
+    def _do_update(self):
+        """The Update row: wait up to 10 s for an address (the box may just have started), then follow the update unit.
+        Every text goes to ui-app as it is shown; a final one (and the end of a follow that had none) tells it that
+        any control may now go back. `follow_update` returning None means the 200 s ran out: "Update failed"."""
+        if not self._wait_ip():
+            self._post(("update", release.STATUS_TEXTS["offline"], True))
+            return
+        last = []
+
+        def show(text):
+            last.append(text)
+            self._post(("update", text, text in FINAL_TEXTS))
+
+        try:
+            result = self._follow(show, clock=self.clock, sleep=self._sleep)
+        except Exception as e:
+            logger.warning("update follow failed: %s (code %s)", type(e).__name__, _code(e))
+            result = None
+        if result is None or not (last and last[-1] in FINAL_TEXTS):
+            text = release.STATUS_TEXTS["failed"] if result is None else (last[-1] if last else "")
+            self._post(("update", text or release.STATUS_TEXTS["failed"], True))
+
+    def _wait_ip(self):
+        """The box's address, polled each second on the injected clock for up to 10 s; an error counts as none."""
+        end = self.clock() + IP_WAIT
+        for _ in range(int(IP_WAIT / IP_POLL) + 1):  # the count bounds the loop whatever the clock does
+            try:
+                found = (self._get_ip() or "").strip()
+            except Exception as e:
+                logger.info("no address yet: %s", type(e).__name__)
+                found = ""
+            if found:
+                return found
+            if self.clock() >= end:
+                break
+            self._sleep(IP_POLL)
+        return ""
+
     # ------------------------------------------------------------------ running
 
     def start(self):
-        """Start ui-app, ui-player and ui-loader."""
-        for name, target in (("ui-app", self._app_loop), ("ui-player", self._player_loop), ("ui-loader", self._load)):
+        """Start ui-app, ui-player, ui-loader and ui-menu."""
+        for name, target in (("ui-app", self._app_loop), ("ui-player", self._player_loop), ("ui-loader", self._load),
+                             ("ui-menu", self._menu_loop)):
             thread = threading.Thread(target=target, name=name, daemon=True)
             self._threads.append(thread)
             thread.start()
@@ -521,6 +910,7 @@ class App:
         self._stop.set()
         self._wake.set()
         self.work.put(None)
+        self.menu_work.put(None)
         for thread in self._threads:
             thread.join(timeout)
         if self.input is not None:
@@ -536,12 +926,26 @@ def default_player(post):
     from timemachine import GD, sonos  # inside: they load mpv
 
     player, missing = sonos.choose_player(sonos.saved_speaker(config.optd), GD.GDPlayer, discover=sonos.soco_discover)
-    if isinstance(player, sonos.SonosPlayer):
-        player.play_state_observer(lambda playing: post(("external_pause", not playing)))
-    elif config.optd["PULSEAUDIO_ENABLE"]:
-        player.set_audio_device("pulse")
-    player.property_observer("playlist-pos")(lambda _name, value: post(("track", value)))
+    wire_player(player, post, isinstance(player, sonos.SonosPlayer))
     return player, missing
+
+
+def default_find_rooms(**kwargs):
+    from timemachine import sonos  # inside: it loads mpv
+
+    return sonos.find_rooms(**kwargs)
+
+
+def default_room(speaker):
+    from timemachine import sonos
+
+    return sonos.SonosPlayer(speaker)
+
+
+def default_jack():
+    from timemachine import GD
+
+    return GD.GDPlayer()
 
 
 def default_archive(progress):

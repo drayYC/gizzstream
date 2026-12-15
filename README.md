@@ -2,6 +2,8 @@
 
 A raspberry pi controller with year, month, date knobs to stream shows from audio collections on archive.org.
 
+This fork runs a new screen with menus by default; the classic screen is one command away. See `docs/Trixie Setup.md`.
+
 It also contains a simple, command-line-interface to the collections on archive.org, which can be used to see what's available and play a given tape.
 
 

@@ -1035,9 +1035,7 @@ def restart_with_speaker(speaker):
 
 def run_month_menu(current_state):
     global MENU_ACTIVE, MENU_SUPPRESS_UNTIL
-    resume_playback_on_exit = False
     shutdown_or_restart = False
-    restart_expected = False
     original_date = current_state.date_reader.date
     original_steps = TMB.y.steps
     saved_screen = TMB.scr.image.tobytes()
@@ -1045,17 +1043,9 @@ def run_month_menu(current_state):
     free_event.wait()
     free_event.clear()
     try:
-        current = current_state.get_current()
-        if current["PLAY_STATE"] == config.PLAYING:
-            current_state.player.pause()
-            current["PAUSED_AT"] = datetime.datetime.now()
-            current["PLAY_STATE"] = config.PAUSED
-            current_state.set(current)
-            playstate_event.set()
-            resume_playback_on_exit = True
-
         while True:
             selection = _select_with_year_knob("Menu", ["Cancel", "Artist", "Speaker", "Update code", "Shutdown", "Restart", "Info"])
+            logger.info(f"Menu choice: {selection}")
             if selection in [None, "Cancel"]:
                 break
 
@@ -1064,7 +1054,12 @@ def run_month_menu(current_state):
                 if new_collections is None or sorted(new_collections) == sorted(config.optd["COLLECTIONS"]):
                     continue
                 shutdown_or_restart = True
-                current_state.player.stop()
+                logger.info("Stopping the player for an artist switch")
+                # A player that cannot stop must not keep the new artist from being saved and started.
+                try:
+                    current_state.player.stop()
+                except Exception as e:
+                    logger.error(f"player.stop() failed before the artist switch: {type(e).__name__}")
                 restart_with_collections(new_collections)
                 return
 
@@ -1074,26 +1069,40 @@ def run_month_menu(current_state):
                 new_speaker = sonos.choose_speaker(_select_with_year_knob, show_searching, sonos.saved_speaker(config.optd), running)
                 if new_speaker is None:
                     continue
+                logger.info(f"Speaker choice: {'this box' if new_speaker == '' else 'a room'}")
                 shutdown_or_restart = True
-                player.stop()
+                logger.info("Stopping the player for a speaker switch")
+                # A room that is off can fail to stop; the switch to this box must still go on.
+                try:
+                    player.stop()
+                except Exception as e:
+                    logger.error(f"player.stop() failed before the speaker switch: {type(e).__name__}")
                 restart_with_speaker(new_speaker)
                 return
 
             if selection == "Update code":
-                result = run_update_screen()
-                # A restart is coming unless the update ended without one, so the music stays paused.
-                restart_expected = result not in ("up_to_date", "offline", "failed")
+                run_update_screen()
                 return
             elif selection == "Shutdown":
                 shutdown_or_restart = True
                 TMB.scr.show_text("Shutting down...", force=True)
                 sleep(0.5)
+                # The menu no longer pauses, so a room would play on after the box is off. Stopping after the
+                # sleep, right before the command, leaves no gap in which the event loop could save the show.
+                try:
+                    current_state.player.stop()
+                except Exception as e:
+                    logger.error(f"player.stop() failed before shutdown: {type(e).__name__}")
                 os.system("sudo poweroff")
                 return
             elif selection == "Restart":
                 shutdown_or_restart = True
                 TMB.scr.show_text("Restarting...", force=True)
                 sleep(0.5)
+                try:
+                    current_state.player.stop()
+                except Exception as e:
+                    logger.error(f"player.stop() failed before restart: {type(e).__name__}")
                 os.system("sudo reboot")
                 return
             elif selection == "Info":
@@ -1109,14 +1118,7 @@ def run_month_menu(current_state):
     finally:
         TMB.y.steps = original_steps
         current_state.date_reader.set_date(original_date)
-        if resume_playback_on_exit and not shutdown_or_restart and not restart_expected:
-            current = current_state.get_current()
-            if current["PLAY_STATE"] == config.PAUSED:
-                current["PLAY_STATE"] = config.PLAYING
-                current_state.set(current)
-                current_state.player.play(wait=False)
-                playstate_event.set()
-
+        logger.info("Menu closed")
         MENU_ACTIVE = False
         MENU_SUPPRESS_UNTIL = datetime.datetime.now() + datetime.timedelta(seconds=0.5)
         # Restore the screen exactly as it was before the menu

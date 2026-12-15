@@ -5,15 +5,15 @@
 The new UI is a redesign of the Time Machine's screen. It is black, each band gets its own colors, and every show gets
 a generated "record" picture. The picture can also fill the screen as moving art.
 
-**The box runs it when the option `UI` is `gizz`.** The default is still `classic`. The classic screen uses only the
-press guard from `input.py`, which ignores a second press of one button that comes too soon after the first, and the
-screen flags from `display.py`. The package holds colors, bands, fonts, nine art scenes, record art, the dithering that
-turns pictures into what the panel can show, the input model, text helpers, every screen as a function, the renderer
-that shows them with their motion, and the app that joins them to the board, the archive and the players. The menus
-are not built yet. Two classic files changed without changing what the box shows. In `timemachine/controls.py`,
-`_getfontsize` can now measure text that has a line break, where a newer `raqm` text layout refused to, and the panel
-flags come from `screen_flags` in `display.py`. Fonts, sizes and drawing are the same. The new UI lands as six builds
-(GZ-D-021); this page is kept up to date as each one arrives.
+**The box runs it by default: when the option `UI` is `gizz` or the key is missing.** A file that says `classic` keeps
+the classic screen. The classic screen uses only the press guard from `input.py`, which ignores a second press of one
+button that comes too soon after the first, and the screen flags from `display.py`. The package holds colors, bands,
+fonts, nine art scenes, record art, the dithering that turns pictures into what the panel can show, the input model,
+text helpers, every screen as a function, the renderer that shows them with their motion, the app that joins them to
+the board, the archive and the players, and the menus. Two classic files changed without changing what the box shows.
+In `timemachine/controls.py`, `_getfontsize` can now measure text that has a line break, where a newer `raqm` text
+layout refused to, and the panel flags come from `screen_flags` in `display.py`. Fonts, sizes and drawing are the same.
+The new UI landed as six builds (GZ-D-021); the sixth added the menus and made `gizz` the default.
 
 Everything is a pixel-exact port of the design package in `plans/ui-engine/design/` (`gizz_viz.py` and part of
 `gizz_ui.py`). Where code and the design differ on a pixel, the design wins (GZ-D-025).
@@ -22,7 +22,7 @@ numpy is required. On the Pi it comes from apt (`python3-numpy`).
 
 ## Layout
 
-The package is `timemachine/ui/` (GZ-D-022). Later builds add modules next to the first seven.
+The package is `timemachine/ui/` (GZ-D-022).
 
 | Module | Holds | State |
 | --- | --- | --- |
@@ -42,7 +42,8 @@ The package is `timemachine/ui/` (GZ-D-022). Later builds add modules next to th
 | `adapters.py` | Links to the rest of the program: archive, players, network, date logic. | exists |
 | `settings.py` | Reading and saving `~/.gizzstream/ui.json` (GZ-D-024). | exists |
 | `prebuild.py` | The transitions built ahead as panel bytes, on a thread of their own. | exists |
-| `menus.py` | The menus. | not yet |
+| `menus.py` | The menus, pure: rows, moving between rows, and what each row emits. | exists |
+| `optionsfile.py` | Changing keys in the options file and keeping the rest. Standard library only. | exists |
 
 The option `UI` (`"classic"` or `"gizz"`) chooses the screen (GZ-D-023). See "The app" below.
 
@@ -538,14 +539,19 @@ It needs the repo checkout, because it imports `test.ui_samples`. Flags:
 - `--no-panel`: run without a panel or any hardware library, for the timings of the machine you are on. The program
   need not be stopped for this.
 - `--live`: draw `Landing`, `Opening` and `Closing` frame by frame, as without pre-built bytes. By default the tour
-  builds them first, as the app does. The pasted block says which of the two ran.
+  builds them all before the tour starts. The pasted block says which of the two ran.
+- `--in-order`: build the frames during the tour, at the moments the app queues them (Landing at the settled Dial,
+  Opening at the playing spin, Closing at the ambient scene). This shows what the builder costs the animations. Not
+  with `--live`.
 
 If the panel cannot be opened it prints `Could not open the panel: ...` and tells you to stop the program first, then
 exits 1. Ctrl-C exits 130 and still prints the block. At the end the light fades out over 0.3 s and the pins are
 released.
 
-Per animation it prints a line such as `Spin: 20.0 fps, draw 3.1 ms (worst 9.0), push 5.2 ms (worst 12.0), 20 fps
-tier, 80 frames`. A later run of the same animation is labelled `Spin (2)`. After the line `--- paste this back ---` come a
+Per animation it prints a line such as `Landing: 19.0 fps, draw 8.4 ms (worst 20.7), push 0.9 ms (worst 1.4), wait
+30.1 ms (worst 41.0), skipped 0, built 8/16, 20 fps tier, 16 frames`. `wait` is the idle from one push to the next
+frame's start, `skipped` counts frames the tier dropped, and `built N/M` counts the frames pushed from bytes made ahead
+out of those drawn. A later run of the same animation is labelled `Spin (2)`. After the line `--- paste this back ---` come a
 header line (rotation, offset, colour order, push path, brightness and light) and the same lines again, with any
 problems named. Device logs hold Plex login details, so paste only this block and never a log.
 
@@ -571,13 +577,13 @@ The owner checks these on the Pi before the renderer is used:
 
 `app.py` is the program for `UI: gizz`. `states.py` holds its screens as one pure `Controller`: no thread, no sleep, no
 clock of its own, and nothing imported from outside `timemachine.ui`. A test drives it with a fake clock and a fake
-renderer. The menus (Menu, Restart, Shutdown, Visuals and the Update row) are the next build.
+renderer. The menus are in "The menus" below.
 
 ### Choosing the screen
 
-- `"UI": "gizz"` in `~/.timemachine_options.txt` starts `timemachine.ui.app`. `"classic"` or no key runs `livemusic`
-  as before. Anything else, a capital letter included, logs a warning and runs classic. `UI` is read only when `MODULE`
-  is `livemusic`.
+- `"UI": "gizz"` in `~/.timemachine_options.txt`, or no `UI` key, starts `timemachine.ui.app`. `"classic"` runs
+  `livemusic` as before and stays classic, as a choice. Anything else, a capital letter included, logs a warning and
+  runs classic. `UI` is read only when `MODULE` is `livemusic`.
 - `tools/ui_switch.py gizz` and `tools/ui_switch.py classic` set the key and restart the service. `--no-restart` only
   writes the key. The tool keeps every other key and prints only the old and new value of `UI`, because the file can
   hold Plex logins. The restart is `sudo -n systemctl restart --no-block timemachine.service`, the one command the
@@ -602,6 +608,7 @@ token is old is dropped.
 | Playing | `Spin`, with `seek` while FFwd or Rewind is held | Paused or Stopped, the Dial, Ambient, Sleep |
 | Paused, Stopped, Ended | `Spin` with that state | Playing, the Dial, Sleep after 60 min |
 | Tapes | `Static` tape list | Travel (choose), or back where it came from |
+| Menu | The menu screens | see "The menus" |
 | Random | `RandomTrip`, then as Travel | as Travel |
 | Sleep | `renderer.sleep()` | the screen it left, on any control, which does nothing else |
 | Ambient | `Opening`, then `Ambient`; `Closing` to leave | Playing, the Dial on a date knob |
@@ -613,8 +620,10 @@ token is old is dropped.
   not play it. After 30 s idle with a show playing the Dial goes back to Playing and resets to the playing date. Stop
   stops the player and stays on the Dial.
 - Play/Pause flips the screen at once. FFwd and Rewind taps move the shown track at once and add up. The player gets
-  one `jump_to(track)` 250 ms after the last tap, or when its worker is free. A burst that only ends on the last track
-  sends nothing. If the player's track still differs 3 s after the jump, the screen shows the player's. Held, FFwd seeks
+  one `jump_to(track)` 0.6 s after the last tap, or when its worker is free. A burst that only ends on the last track
+  sends nothing. While a jump runs, a burst is open, or less than 4 s has passed since the newest jump returned, the
+  shown track comes only from the taps. After that, if the player's track differs from the newest target, the screen
+  shows the player's. Held, FFwd seeks
   30 s ahead and Rewind 15 s back, on the hold and on each repeat.
 - `OFFLINE` shows when a show is playing and its position has not moved for over 3 s. It is not judged while a
   player call is running, nor when the player gives no position.
@@ -636,7 +645,6 @@ token is old is dropped.
 | Couldn't play | `COULDN'T PLAY` / the date / Press SELECT to try again | Select retries; a date knob goes to the Dial |
 | No Wi-Fi | `NO WI-FI` / Can't reach the archive / Music resumes on its own | when a retry (every 10 s) works; any control closes it |
 | Rolled back | `UPDATE` / Rolled back / The last update was undone. | 5 s, or any control |
-| Month press | `MENU` / Menus arrive in the next update / Classic screen: tools/ui_switch.py classic | 4 s, or any control |
 
 Any other control closes a notice and does nothing else.
 
@@ -654,7 +662,8 @@ handler returns in a few milliseconds even when the player is stuck.
 | Thread | Does |
 | --- | --- |
 | `ui-app` | Reads the input queue (50 ms timeout) and the inbox of the workers, runs `Controller.handle` and `step`, posts to the renderer. An error logs one line and calls `os._exit(1)`, so systemd restarts the program. The main thread waits on it |
-| `ui-player` | Runs every player call in order, reads the position every 1 s when idle, and does the archive reads under `archive_lock` |
+| `ui-player` | Runs every player call in order, reads the position every 1 s when idle, and does the archive reads under `archive_lock`. The menus add `switch`, `artist`, `halt` and `power` |
+| `ui-menu` | The menus' slow work, in its own queue: speaker discovery, the Info reads, the update check, the Visuals save |
 | `ui-loader` | Waits for an address, loads the archive with a progress callback, builds the Dial snapshot and the date model, wires the knobs and input, starts the updater, then ends |
 | `ui-renderer` | The renderer. `on_slow_scene` only puts a message in the inbox |
 | `ui-prebuild` | Builds the pre-built frames, one at a time |
@@ -666,19 +675,27 @@ skips wait for it.
 
 ### Pre-built transitions
 
-Only the frames that draw the record and nothing else are built ahead, as panel bytes: `Landing` frames 4 to 11,
-`Opening` 4 to 13 and `Closing` 3 to 8. They hold no text and no progress, so the key is the show (and, for `Opening`,
-the angle) and a track change never misses. The text frames and the blends are drawn live.
+These frames are built ahead, as panel bytes: `Landing` 4 to 15, `Opening` 0 to 21 and `Closing` 3 to 11. `Landing`
+0 to 3 and `Closing` 0 to 2 blend the panel's last picture, so they are drawn live. Every pushed frame equals the live
+frame byte for byte.
 
-- `Landing` is queued when Select sends the play command, `Opening` when Playing has been idle for `ambient_delay_s`
-  less 3 s (once for each idle spell), `Closing` when Ambient opens. Only the controller knows those moments: it asks
-  the app for the frames of the transition (`pre_for`) when each is due, and the first ask starts the build. A new
-  show cancels the builds of the show before it.
+- A record or scene frame holds no text, so its key is the show (and, for `Opening`, the angle). A text frame also
+  carries a key of the facts it draws (venue, cleaned title, track, count, tags, room, offline). If that key differs
+  when the frame is used, or no view is given, the frame is drawn live. The progress-bar rows are patched at use from
+  the current progress. `Opening` 14 to 21 use a scene the builder makes and warms for itself.
+- `Landing` record frames are queued when the Dial settles on a date with a show (a new settled date drops the old
+  ones), and at Select at the latest; its text frames when the tape is picked. `Opening` is queued when Playing starts
+  (not when Visuals are off), its text frames `OPEN_AHEAD` (3 s) before Ambient. `Closing` is queued when Ambient opens
+  and again on a track change. Only the controller knows those moments: it asks the app for the frames of the
+  transition (`pre_for`, `pre_ahead`). One holder per kind, about 2 MB in all. A new show cancels the builds of the
+  show before it.
 - `Builder` makes one frame per step on `ui-prebuild`, yields 5 ms between frames and lowers its own priority where the
-  system allows it. Bytes are the same as `Display.pack_panel(frame)` of the live frame.
+  system allows it. Bytes are the same as `Display.pack_panel(frame)` of the live frame. A step that fails is logged by
+  type and its frames are drawn live.
 - `Opening` waits, at most 35 frames, until the spin is at the angle it was built for. A missing frame, a frame the
   tier skipped or an angle that does not match is drawn live.
-- `tools/ui_demo.py` builds first, as the app does. `--live` draws every frame.
+- `tools/ui_demo.py` builds first, as the app does. `--live` draws every frame; `--in-order` builds at the app's
+  moments.
 
 ### Settings
 
@@ -698,7 +715,7 @@ Each `bands` entry is checked before it reaches drawing code: a known collection
 whole numbers from 0 to 255, four palette colors, scene names that exist, and `years` as two whole numbers. A bad field
 is dropped with one log line and the rest of the entry stays. The app saves with a temp file and `os.replace`, and the
 file keeps what was written in it: unknown keys, a bad band entry and a wrong-typed value stay as they were, and only
-a key the app changed (`seen_dial_hint`) is rewritten. A broken file (not JSON, or not an object) is renamed to
+a key the app changed (`seen_dial_hint`, `visuals`) is rewritten. A broken file (not JSON, or not an object) is renamed to
 `ui.json.broken` by the first save, which replaces an older `.broken`, and then the defaults are written. A file that
 exists but cannot be read (for example, no permission) is left as it is: the save is skipped and logged, and the
 defaults run until it can be read.
@@ -707,10 +724,67 @@ The app reads the file once at start, so restart after an edit.
 
 ### Updating a gizz box over SSH
 
-The new screen has no Update row yet, and the Stop hold does nothing. Over SSH, use the same two commands as for classic
-(`docs/Trixie Setup.md`, "Updates"): `~/tm-env/bin/gizzstream-update --check`, then
+Menu > Update on the box does the same thing; the Stop hold does nothing. Over SSH, use the same two commands as for
+classic (`docs/Trixie Setup.md`, "Updates"): `~/tm-env/bin/gizzstream-update --check`, then
 `sudo systemctl start gizzstream-update`. After a good update the program restarts and the screen stays `gizz`. If the
 new version fails to start, the box rolls back and shows `Rolled back` once.
+
+## The menus
+
+`menus.py` holds the menu rows and the moves between them; `states.Controller` builds it and delegates. Like the
+controller it is pure: no player, network, file or subprocess call. A row that needs one emits a command, and a worker
+thread runs it (`ui-menu` for slow reads, `ui-player` for anything that touches the player). The result comes back as an
+inbox message. Month on the Dial, Playing, Paused, Ambient or the tape list opens the main menu on its first row; from
+Ambient it is a cut. On the boot screens, Travel, notices and confirms Month does what it did before, and Sleep only
+wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one row.
+
+| State | Screen | Opened by | Goes on to |
+| --- | --- | --- | --- |
+| `menu` | S10 main menu: ARTIST, SPEAKER, RANDOM SHOW, TAPES, VISUALS, INFO, UPDATE, RESTART, SHUT DOWN, BACK | Month | the rows below; Month or Stop closes |
+| `artist` | S11 band list: ALL BANDS, the installed bands, BACK | ARTIST | the current band closes the menu; another switches |
+| `switching` | S11c, the new band's record spinning | a band | the program restarts |
+| `speaker` | S16: THIS BOX, the rooms, SEARCH AGAIN, BACK | SPEAKER | the current output closes the menu; another switches in place |
+| `info` | S12: Wi-Fi, IP, Version, MAC | INFO | S10, on any control or after 60 s |
+| `confirm` | S13 with CANCEL selected | RESTART, SHUT DOWN | S10 (cancel) or `power` |
+| `update` | the boot layout, record spinning | UPDATE | S10, on any control once a final status shows |
+| `power` | Restart or Shut down screen | a confirm | the box goes down; on a refusal a notice, then S10 |
+
+- **Moving.** Any knob moves one row per detent, whatever the step count. The list stops at both ends. Muted and
+  searching rows are skipped; the highlight stays when none is left that way. Select, or a Day or Year press, chooses
+  on press-down. Month goes back one level and closes from S10. Stop closes from any level. 30 s with no input closes
+  `menu`, `artist`, `speaker` and `confirm`, not Info, Update, a switch or a power screen. Closing redraws the screen the
+  menu came from, as it is now. BACK is always last. Holds do nothing.
+- **Music keeps playing.** Opening, moving in, going back and closing send no player command. Play/Pause, FFwd and Rew
+  act as on Playing and leave the menu open. On Info they only close it. A track that ends while a menu is open shows
+  when the menu closes.
+- **Rows.** RANDOM SHOW closes the menu and starts the random trip. TAPES opens the tape list with the Dial's date when
+  opened from the Dial, else the playing show's date, and is muted with one tape or none; a tape from another band's row
+  shows that band on Travel. VISUALS flips at once and saves `visuals` in `ui.json`, keeping its other keys: off means no
+  Opening after the delay.
+- **Artist.** The menu opens on the current row. ALL BANDS is current when the chosen bands are all the installed
+  ones. Choosing another band saves state, saves `COLLECTIONS`, stops the player and restarts the program. A `stop()`
+  that raises still restarts.
+- **Speaker.** Rooms appear as their names are read, with LOOKING dots (and SEARCH AGAIN hidden) while the search runs,
+  or a muted NO SONOS FOUND. The highlight stays on its item as rows arrive. Switching runs on `ui-player`: stop the old
+  player (an error is logged and never stops the switch, so a room that is off cannot block the move), get the new one,
+  load the same tape at the same track and position, keep the play state, save `SONOS_SPEAKER`, then `SPEAKER CHANGED`
+  shows for 2 s. The box's own jack player is made once per process and reused. If the new output fails, the screen
+  says `Couldn't switch` and `Still playing on` the old output, the old player carries on and nothing is saved.
+- **Info.** Each value reads on `ui-menu` and shows `...` until known: Wi-Fi name (or `Not connected`), IP, version
+  as `gizzstream <tag> (<short commit>)`, and the MAC. A read that fails or takes over 5 s shows `unknown`.
+- **Update.** The worker waits up to 10 s for an IP. With none, the screen says `No network` and the update unit is not
+  started. Otherwise it follows `updater.follow_update` and shows each text. `offline` also reads `No network`;
+  `Update failed` is for real failures and for a follow that ends with no answer. Music plays on. Controls do nothing
+  during the check; the final status stays until any control, then S10. The updater's own restart ends the program as
+  before.
+- **Restart and Shut down.** CANCEL is selected first. Confirming saves state and stops the player, then Restart runs
+  `sudo -n reboot` and Shut down plays `ShutDown` (the record slows and the light fades) and then runs
+  `sudo -n poweroff`, both as argument lists with no shell. A refusal shows `Couldn't restart` or `Couldn't shut down`
+  with the hint `Run install_service.sh once`, then S10; the player is left stopped at the first track.
+- **Saving.** `optionsfile.update_options` changes only the keys it is given, keeps every other key and its type, and
+  writes a temp file, `fsync`, then `os.replace`. `adapters.save_state` writes the same way.
+
+The speaker switch, the skip rule and the pre-built frames are also described in `docs/ARCHITECTURE.md`.
 
 ## Timing the engine with `tools/pi_bench.py`
 

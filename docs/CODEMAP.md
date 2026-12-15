@@ -15,7 +15,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (68) the device program
+## timemachine/ (70) the device program
 
 - `main.py`: command entry; loads options, picks the app module and, for `livemusic`, the screen (`config.pick_ui`)
 - `livemusic.py`: the main app; buttons, menus, event loop
@@ -35,7 +35,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `.latest_tag`: version number
 - `__init__.py`: empty
 
-### timemachine/ui/ (16) the new UI: engine, input model, screens, renderer and the app; classic uses only the press guard in `input.py` and `screen_flags` in `display.py`
+### timemachine/ui/ (18) the new UI: engine, input model, screens, renderer, the app and the menus; classic uses only the press guard in `input.py` and `screen_flags` in `display.py`
 
 - `viz.py`: engine core; random stream, palettes, geometry, panel conversion
 - `input.py`: input model, GPIO adapter and press guard; standard library only
@@ -49,6 +49,8 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `anim.py`: the requests the renderer takes (`Boot`, `Spin`, `Travel`, `Ambient` and the rest) and their animations
 - `app.py`: the program for `UI: gizz`; the threads and the wiring to the board, archive, players and updater
 - `states.py`: the screen state machine (`Controller`); pure
+- `menus.py`: the menu rows and moves (`Menus`), built by `Controller`; pure, no `states` import
+- `optionsfile.py`: `update_options`, which changes keys in the options file and keeps the rest; standard library only
 - `adapters.py`: date logic, archive and player adapters, saved state, the updater's lock
 - `settings.py`: `~/.gizzstream/ui.json` and the band overrides
 - `prebuild.py`: the transitions built ahead as panel bytes, on their own thread
@@ -83,7 +85,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (71)
+## test/ (72)
 
 - `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -97,7 +99,8 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix, long titles and empty bars
 - `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share
 - `test_ui_app.py`: the app, the switch, the Sonos skip window, settings, pre-built frames and the import bound
-- `ui_fakes.py`: shared fakes (board and `Gpio`, recording renderer, blocking player, app clock); not a test file
+- `test_ui_menus.py`: the menus (navigation, speaker switch, artist, info, update, power), saving, the default, skips, pre-built transitions and the classic menu
+- `ui_fakes.py`: shared fakes (board and `Gpio`, recording renderer, blocking player, app clock, the menu rig); not a test file
 - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
 - `fixtures/`: stored UI frames and the script that makes them
 - `reference/ui/` (52): reference pictures of the new screens, `screens/` (46 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
@@ -106,8 +109,8 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 
 - `pi_bench.py`: times the UI engine on Mac or Pi
 - `render_screens.py`: renders every new screen, compares it with its reference, writes a contact sheet and difference pictures
-- `ui_demo.py`: plays a tour of the new screen on the panel through the renderer and prints the timings of each animation
-- `ui_switch.py`: sets `UI` to `gizz` or `classic` in the options file and restarts the service
+- `ui_demo.py`: plays a tour of the new screen on the panel through the renderer and prints the timings of each animation, the frames skipped and how many were built ahead
+- `ui_switch.py`: sets `UI` to `gizz` or `classic` in the options file, keeping every other key through `optionsfile.py`, and restarts the service
 
 ## docs/ (12) documentation
 

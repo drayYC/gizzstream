@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -297,6 +298,58 @@ def get_ip(run=subprocess.check_output):
     return out.decode().split(" ")[0]
 
 
+NO_WIFI = "Not connected"
+READ_LIMIT = 5  # seconds a child process of an Info reader may run
+
+
+class InfoReaders:
+    """The four values of the Info screen. Each method blocks, returns text and may raise: the app runs them on
+    `ui-menu`, each with a time limit, and shows "unknown" for one that raises or never answers. The values are
+    returned and never logged (they are the room's Wi-Fi name, its address and its MAC).
+
+    `package` is the folder with `.latest_tag`; `mac_path` is the card's address file."""
+
+    def __init__(self, get_ip, run=subprocess.run, package=None, mac_path="/sys/class/net/wlan0/address"):
+        self._get_ip, self._run, self._mac_path = get_ip, run, mac_path
+        self._package = package or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def wifi(self):
+        """The name of the network from `iwgetid -r`; "Not connected" when it prints nothing, fails or is missing."""
+        try:
+            done = self._run(["iwgetid", "-r"], capture_output=True, text=True, timeout=READ_LIMIT, check=False)
+        except OSError:
+            return NO_WIFI
+        return (done.stdout or "").strip() or NO_WIFI if done.returncode == 0 else NO_WIFI
+
+    def ip(self):
+        found = (self._get_ip() or "").strip()
+        if not found:
+            raise ValueError("no address")
+        return found
+
+    def version(self):
+        """`gizzstream <.latest_tag> (<short SHA>)`. The tag file is read as it is; a SHA that cannot be read is
+        "unknown" inside the brackets, a tag that cannot be read fails the whole read."""
+        with open(os.path.join(self._package, ".latest_tag"), encoding="utf-8") as f:
+            tag = f.readline().strip()
+        if not tag:
+            raise ValueError("no tag")
+        try:
+            done = self._run(["git", "rev-parse", "--short", "HEAD"], cwd=self._package, capture_output=True,
+                             text=True, timeout=READ_LIMIT, check=False)
+            sha = (done.stdout or "").strip() if done.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            sha = ""
+        return f"gizzstream {tag} ({sha or 'unknown'})"
+
+    def mac(self):
+        with open(self._mac_path, encoding="utf-8") as f:
+            found = f.read().strip()
+        if not found:
+            raise ValueError("no address")
+        return found
+
+
 def _state_path():
     return os.path.join(config.DB_PATH, "etree_state.json")
 
@@ -343,7 +396,20 @@ def load_saved_state(path=None):
 
 
 def save_state(current, player, jack_volume, path=None):
-    """Writes `current` in the classic format; on Sonos VOLUME is the jack's, not the room's."""
+    """Writes `current` in the classic format; on Sonos VOLUME is the jack's, not the room's.
+
+    Through a temp file in the same folder, flushed to disk before the rename, so a power cut keeps the last
+    show instead of an empty file. A missing folder still raises."""
     path = path or _state_path()
-    with open(path, "w") as f:
-        json.dump(sonos.state_to_save(current, player, jack_volume), f, indent=1, default=str)
+    text = json.dumps(sonos.state_to_save(current, player, jack_volume), indent=1, default=str)
+    fd, temp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".state-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        if os.path.exists(temp):
+            os.unlink(temp)
+        raise

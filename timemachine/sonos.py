@@ -44,8 +44,12 @@ def soco_discover(timeout):
     return soco.discover(timeout=timeout) or set()
 
 
-def _named_rooms(speakers):
-    """One (name, speaker) per room name, sorted without regard to case."""
+def _named_rooms(speakers, on_read=None):
+    """One (name, speaker) per room name, sorted without regard to case.
+
+    `on_read(name, speaker)` is called as each new name is read, so a caller can show rooms
+    before a slow speaker has answered.
+    """
     rooms = {}
     for speaker in speakers or ():
         try:
@@ -55,6 +59,8 @@ def _named_rooms(speakers):
             continue
         if isinstance(name, str) and name not in rooms:
             rooms[name] = speaker
+            if on_read is not None:
+                on_read(name, speaker)
     return sorted(rooms.items(), key=lambda room: (room[0].lower(), room[0]))
 
 
@@ -70,16 +76,33 @@ def _match_room(rooms, want):
     return None
 
 
-def find_rooms(discover=soco_discover, want=None, deadline=10.0, pause=1.0):
+def find_rooms(discover=soco_discover, want=None, deadline=10.0, pause=1.0, on_found=None):
     """Sorted [(name, speaker)], found within `deadline` seconds whatever `discover` does.
 
     The search runs in a daemon thread because a speaker can hang while its name is read.
     It repeats until a room (the `want` room, when given) is found, since the network may
     not be up yet at power-on.
+
+    `on_found(rooms)` is called on the search thread each time a new name is read, with every
+    room read so far as [(name, speaker)] in the order read. Nothing is called once the search
+    is over, and a callback that raises is logged by type and does not end the search. The
+    result is the same with or without it.
     """
     end = time.monotonic() + deadline
     over = threading.Event()
     seen = []
+    known = []
+
+    def read(name, speaker):
+        if on_found is None or over.is_set():
+            return
+        if any(name == old for old, _ in known):  # a retry reads the same rooms again
+            return
+        known.append((name, speaker))
+        try:
+            on_found(list(known))
+        except Exception as e:
+            logger.warning(f"A Sonos search callback failed: {_describe(e)}")
 
     def search():
         while not over.is_set():
@@ -87,7 +110,7 @@ def find_rooms(discover=soco_discover, want=None, deadline=10.0, pause=1.0):
             if left <= 0:
                 return
             try:
-                rooms = _named_rooms(discover(min(SEARCH_TRY_SECONDS, left)))
+                rooms = _named_rooms(discover(min(SEARCH_TRY_SECONDS, left)), read)
             except ImportError:
                 logger.info("soco is not installed, so no Sonos rooms are offered")
                 return
@@ -483,7 +506,11 @@ class SonosPlayer:
         return f
 
     def close(self):
+        """Stop the poller and make this player silent: a report still in flight must not reach
+        whatever replaced it."""
         self._closed.set()
+        self._pos_observers.clear()
+        self._play_observers.clear()
 
     # Bookkeeping and lookups shared by every command.
 
@@ -591,7 +618,8 @@ class SonosPlayer:
         while True:
             with self._book:
                 batch, self._outbox = self._outbox, []
-                if not batch:
+                if not batch or self._closed.is_set():
+                    self._outbox = []
                     self._delivering = False
                     return
             self._publish(batch)

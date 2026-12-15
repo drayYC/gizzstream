@@ -1,0 +1,83 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "ui-menus",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: each of the spec's 19 required keys has its least number of passing tests in test/test_ui_menus.py (109 tests in all), none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/ui-menus/validation/v1-ui-menus-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test from test/test_ui_menus.py passed" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/ui-menus/validation/v1-ui-menus-tests-pass.py", "--xml", "plans/ui-menus/validation/v1-planted-pass.xml"],
+        "from": "synthetic"
+      },
+      "timeout_s": 360
+    },
+    {
+      "id": "H1",
+      "title": "The menu: Month opens it while a show plays, every knob scrolls one row per click with hard stops, the music never pauses, Play/Pause and FFwd work inside, and Month, Stop and 30 s close it",
+      "kind": "human",
+      "human": {
+        "look_at": "Do H1 to H7 in this order on unit 1 (Sonos room \"Office\"), once the pull request for build/ui-menus is open and before you merge it. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/ui-menus && ~/tm-env/bin/python tools/ui_switch.py gizz`. If the command reports an error, stop and report what it says. (3) Play a show. While it plays, press the Month knob. (4) Turn each of the three knobs one click at a time, down to the last row and up to the first, and a few clicks past each end. (5) Press Play/Pause twice, then FFwd once. (6) Open ARTIST, press Month, then press Month again. (7) Open the menu, press Stop. (8) Open the menu and touch nothing for 30 seconds.",
+        "pass_when": "Step 3 opens the menu over the playing show. Each knob click moves the highlight exactly one row, and it stops at the first and last rows. The music never pauses on opening, moving or closing. In step 5 Play/Pause pauses and resumes and FFwd moves one track, and the menu stays open on the same row. In step 6 the first Month goes back to the menu and the second closes it. Stop closes it in step 7, and step 8 closes it after about 30 seconds. Each close shows the playing screen as it is now."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "Speaker: Office to This box to Office in process, each with SPEAKER CHANGED, the music on at the same track, LOOKING dots while searching; then with Office off, This box still works",
+      "kind": "human",
+      "human": {
+        "look_at": "Right after H1, with a show playing on Office. (1) Open the menu and choose SPEAKER, and watch the list while it searches. (2) Choose This box. (3) When the music plays on the box, open SPEAKER again and choose Office. (4) Turn the Office speaker off at the wall. Open SPEAKER and choose This box.",
+        "pass_when": "In step 1 LOOKING dots show while the rooms are found, and the highlight stays on its row as rooms appear. Steps 2 and 3 each show `SPEAKER CHANGED`, then the screen you came from, and the music carries on at the same track. In step 4 the switch to This box works and the music plays on the box. Turn Office back on after this check."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "Artist, Tapes, Random show and Visuals from the menu: switch to another band and back; Tapes and Random show work; Visuals Off gives no art after 45 s, On brings it back",
+      "kind": "human",
+      "human": {
+        "look_at": "Right after H2, with Office on again and chosen. (1) Open the menu, choose ARTIST and pick another band. Wait for the box to come back, then choose ARTIST again and pick the first band. (2) Open the menu and choose TAPES; pick a tape. (3) Open the menu and choose RANDOM SHOW. (4) Open the menu, set VISUALS to Off, close the menu and touch nothing for 45 seconds while a show plays. (5) Set VISUALS back to On, close the menu and touch nothing for 45 seconds.",
+        "pass_when": "Step 1 shows the chosen band's record spinning, the box restarts on that band, and the switch back works the same way. In step 2 the tape list shows the menu's date and the chosen tape travels and plays. In step 3 a random show travels and plays. In step 4 no art opens after 45 seconds. In step 5 the art opens again after about 45 seconds."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "Info, Update and Restart: Info shows Wi-Fi, IP, version with SHA and MAC; Update says Up to date; Restart has CANCEL first and restarts; once back, Update says No network or Up to date, never Update failed",
+      "kind": "human",
+      "human": {
+        "look_at": "Right after H3. (1) Open the menu and choose INFO. Then press any control. (2) Choose UPDATE and wait for the final status. Press any control. (3) Choose RESTART. Look at which row is highlighted, then choose the confirm row. (4) As soon as the box is back, open the menu and choose UPDATE.",
+        "pass_when": "In step 1 Info shows the Wi-Fi name, the IP address, the version with a short SHA, and the MAC address, and any control closes it to the menu. Step 2 ends on `Up to date`, and a control returns to the menu, with the music playing throughout. In step 3 CANCEL is highlighted first, and confirming shows the restart screen and restarts the box. Step 4 shows `No network` or `Up to date`, never `Update failed`."
+      }
+    },
+    {
+      "id": "H5",
+      "title": "Quick skips on Office: ten FFwd presses about two a second only move the counter forward and end ten on; five Rew presses go back five",
+      "kind": "human",
+      "human": {
+        "look_at": "Right after H4, with a full two-set show playing on Office. (1) Press FFwd ten times, about two presses a second, and watch the track counter. Wait for the music to settle. (2) Press Rew five times the same way.",
+        "pass_when": "In step 1 the counter only goes forward, never back, and the music ends exactly ten tracks on, on the track the screen shows. In step 2 it goes back exactly five."
+      }
+    },
+    {
+      "id": "H6",
+      "title": "The numbers (goal only): ui_demo on the panel, then --live and --in-order once each, for REPORT item 4",
+      "kind": "human",
+      "human": {
+        "look_at": "Right after H5. (1) On the Pi run `cd ~/gizzstream && sudo systemctl stop timemachine && ~/tm-env/bin/python tools/ui_demo.py`. (2) Then run `~/tm-env/bin/python tools/ui_demo.py --live`. (3) Then run `~/tm-env/bin/python tools/ui_demo.py --in-order`. (4) Run `sudo systemctl start timemachine`. (5) From each of the three runs copy everything from the line `--- paste this back ---` to the end, and paste the three blocks into the design thread, saying which command each came from.",
+        "pass_when": "All three runs end with the block to paste back, and each block's lines show wait, skipped and built counts. The numbers are a goal, not a pass mark: this check passes once the three blocks are pasted. The service is running again after step 4."
+      }
+    },
+    {
+      "id": "H7",
+      "title": "Classic, then shut down: the classic menu does not pause the music, Speaker > This box with Office off moves to the jack; then back to gizz, and Menu > Shut down turns the box off",
+      "kind": "human",
+      "human": {
+        "look_at": "Last, right after H6, with a show playing on Office. (1) On the Pi run `cd ~/gizzstream && ~/tm-env/bin/python tools/ui_switch.py classic`. (2) When the classic screen is ready, play a show on Office and press the Month knob, then close the menu. (3) Turn the Office speaker off at the wall. In the classic menu choose Speaker, then This box. (4) Turn Office on again and set Speaker back to Office in the classic menu. (5) Run `~/tm-env/bin/python tools/ui_switch.py gizz`. (6) On the new screen open the menu and choose SHUT DOWN, then the confirm row. (7) When the box is off, plug it back in.",
+        "pass_when": "In step 2 the music does not pause when the classic menu opens or closes. In step 3 the box moves to its own output and plays there. Step 5 says it restarted the service and the new screen comes back. In step 6 the record slows, the screen fades, and the box turns off. After step 7 the box starts again."
+      }
+    }
+  ]
+}

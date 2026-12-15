@@ -15,6 +15,8 @@ states.py  the screen state machine, pure: events and a clock in, requests out.
 adapters.py the archive, the players, the network and the date logic behind small interfaces.
 settings.py the `ui.json` file: checked settings and band overrides.
 prebuild.py the transitions built ahead as panel bytes, on a thread of their own.
+menus.py   the menu levels a Month press opens, pure like states.py, which delegates to it.
+optionsfile.py the keep-every-key write of the options file, standard library only.
 
 `UI: gizz` runs app.py. The classic UI uses only the press guard in input.py and the screen flags in
 display.py. See docs/UI.md.

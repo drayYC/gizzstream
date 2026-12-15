@@ -102,9 +102,9 @@ class Frame:
     panel: object = None
 
 
-def _built(pre, i):
-    """The pre-built bytes of frame `i`, or None: the frame is drawn live."""
-    return None if pre is None else pre.frame(i)
+def _built(pre, i, show):
+    """The pre-built bytes of frame `i` for `show` (its progress bar patched in), or None: the frame is drawn live."""
+    return None if pre is None else pre.frame(i, show)
 
 
 def _frame(make, panel):
@@ -203,11 +203,12 @@ class _TurningRun:
         self._start = shared[BASE] if self.continues else _held(shared) + ahead
         shared[BASE] = self._start
 
-    def _angle(self, i):
+    def angle_at(self, i):
+        """The angle of frame i, drawn or not: the renderer plans a hand-over by the clock, which skips frames."""
         return (self._start + i * STEP) % (2 * math.pi)
 
     def frame(self, i):
-        angle = self._angle(i)
+        angle = self.angle_at(i)
         self._shared[ANGLE] = angle
         turning = self._turning
         return Frame(lambda: turning.image(angle), (SPIN_BOX,), (turning.ready(angle),))
@@ -481,7 +482,7 @@ class _LandingRun:
     def frame(self, i):
         rot = (i + 1) * STEP  # whole steps, so the spin that follows goes on from where the record is
         self._shared[ANGLE] = rot % (2 * math.pi)
-        return _frame(lambda: screens.landing(self._show, i, rot, self._last), _built(self._pre, i))
+        return _frame(lambda: screens.landing(self._show, i, rot, self._last), _built(self._pre, i, self._show))
 
     def finish(self):
         """The planned end: the record is where the last frame puts it, drawn or skipped (a slow tier skips it)."""
@@ -538,6 +539,16 @@ class _Live:
         return self.t
 
 
+def warmed_scene(show, step):
+    """A new scene of this show and step with its first frame made, so that `trails` has built its history.
+
+    Opening's live run and the pre-build make their scene here, so the scene at t=0 is the same in both.
+    """
+    scene = screens.scene_for(show, step=step)
+    scene.frame(0.0)
+    return scene
+
+
 def _live(shared, show, step):
     """(the live scene of this show and step, the one it replaces or None); made and warmed once, kept in `shared`.
 
@@ -549,8 +560,7 @@ def _live(shared, show, step):
     if kept is not None and kept[0] == key:
         kept[1].show = show
         return kept[1], None
-    live = _Live(show, screens.scene_for(show, step=step))
-    live.scene.frame(0.0)
+    live = _Live(show, warmed_scene(show, step))
     shared[HOME] = (key, live)
     return live, kept[1] if kept is not None else None
 
@@ -578,7 +588,8 @@ class _OpeningRun:
     def frame(self, i):
         angle = self._start + self._turns[i]
         self._shared[ANGLE] = angle % (2 * math.pi)
-        return _frame(lambda: screens.opening(self._show, i, angle, 0.0, self._live.scene), _built(self._pre, i))
+        return _frame(lambda: screens.opening(self._show, i, angle, 0.0, self._live.scene),
+                      _built(self._pre, i, self._show))
 
 
 @dataclass(frozen=True)
@@ -688,7 +699,7 @@ class _ClosingRun:
     def frame(self, i):
         rot = i * STEP  # whole steps, so the spin that follows goes on from where the record is
         self._shared[ANGLE] = rot % (2 * math.pi)
-        return _frame(lambda: screens.closing(self._show, i, rot, self._last), _built(self._pre, i))
+        return _frame(lambda: screens.closing(self._show, i, rot, self._last), _built(self._pre, i, self._show))
 
     def finish(self):
         """The planned end: the record is where the last frame puts it, drawn or skipped."""
@@ -725,7 +736,7 @@ class _SlowingRun(_TurningRun):
     def __init__(self, turning, shared):
         super().__init__(turning, shared, SHUTDOWN_FRAMES)
 
-    def _angle(self, i):
+    def angle_at(self, i):
         return STEP * (1 - SLOWING ** (i + 1)) / (1 - SLOWING)  # the sum of the steps so far, in closed form
 
 

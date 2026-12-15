@@ -5,6 +5,7 @@ import logging
 import subprocess
 import time
 from timemachine import utils
+from timemachine.ui.optionsfile import update_options  # noqa: F401  (the new UI's keep-every-key write)
 
 
 logger = logging.getLogger(__name__)
@@ -82,16 +83,17 @@ def default_options():
     d["PLEX_SERVERS"] = []
     d["SONOS_SPEAKER"] = ""
     d["UPDATE_BRANCH"] = "stable"
-    d["UI"] = "classic"
+    d["UI"] = "gizz"
     return d
 
 
 def pick_ui(optd):
     """(module, warning) for the app to start. Only the livemusic app has a choice of screen: `UI` is read
-    for it alone, and any value but "classic" or "gizz" (case counts) runs classic with a warning."""
+    for it alone. A missing key runs gizz; any value but "classic" or "gizz" (case counts) runs classic with a
+    warning."""
     if optd["MODULE"] != "livemusic":
         return optd["MODULE"], None
-    ui = optd.get("UI", "classic")
+    ui = optd.get("UI", "gizz")
     if ui == "classic":
         return "livemusic", None
     if ui == "gizz":
