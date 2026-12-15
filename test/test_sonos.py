@@ -952,7 +952,7 @@ from timemachine import controls
 
 ADDRESS = "http://192.168.1.50:1400"
 GROUP_CACHE_SECONDS = 5.0
-COORDINATOR_ONLY = {"play", "pause", "stop", "seek", "clear_queue", "add_uri_to_queue", "play_from_queue"}
+COORDINATOR_ONLY = {"play", "pause", "stop", "seek", "clear_queue", "add_to_queue", "play_from_queue"}
 
 
 def upnp_error(code="701"):
@@ -1091,6 +1091,12 @@ class Speaker:
         self.queue.append({"uri": uri, "title": title})
         return len(self.queue)
 
+    def add_to_queue(self, queueable_item, **kwargs):
+        assert set(kwargs) <= {"timeout"}, f"add_to_queue is not faked for {sorted(kwargs)}"  # position, as_next
+        self._request("add_to_queue", queueable_item, **kwargs)
+        self.queue.append({"uri": queueable_item.resources[0].uri, "title": queueable_item.title, "item": queueable_item})
+        return len(self.queue)
+
     def play_from_queue(self, index, start=True):
         self._request("play_from_queue", index, cost=3, start=start)
         if not 0 <= index < len(self.queue):
@@ -1227,10 +1233,10 @@ def test_load_clears_queue(world):
 
 def test_load_queues_one_url_per_track(world):
     world.load()
-    sent = [call for call in world.speaker.calls if call[0] in ("add_uri_to_queue", "play_from_queue")]
-    assert [name for name, _, _ in sent] == ["add_uri_to_queue"] * 3 + ["play_from_queue"]
-    assert [args[0] for name, args, _ in sent[:3]] == world.urls()
-    assert [kw["title"] for _, _, kw in sent[:3]] == [t.title for t in world.tape.tracks()]
+    sent = [call for call in world.speaker.calls if call[0] in ("add_to_queue", "play_from_queue")]
+    assert [name for name, _, _ in sent] == ["add_to_queue"] * 3 + ["play_from_queue"]
+    assert [args[0].resources[0].uri for name, args, _ in sent[:3]] == world.urls()
+    assert [args[0].title for _, args, _ in sent[:3]] == [t.title for t in world.tape.tracks()]
     assert all(kw["timeout"] == 10 for _, _, kw in sent[:3])
     assert sent[3][1:] == ((0,), {"start": False})
     assert world.speaker.play_mode_writes == ["NORMAL"]
@@ -1328,7 +1334,7 @@ def second_show(make_tape):
 def test_load__failed_send_keeps_the_old_show_armed_at_0(playing, make_tape):
     playing.player.next()
     playing.positions.clear()
-    playing.speaker.fail["add_uri_to_queue"] = requests.ReadTimeout(f"read timed out {ADDRESS}")
+    playing.speaker.fail["add_to_queue"] = requests.ReadTimeout(f"read timed out {ADDRESS}")
     with pytest.raises(RuntimeError) as caught:
         playing.player.insert_tape(second_show(make_tape))
     assert "192.168" not in str(caught.value)
@@ -1347,10 +1353,10 @@ def test_load__failed_first_load_leaves_no_show(world, make_tape):
 
 
 def test_load__failure_midway_then_play_loads_the_old_show_again(playing, make_tape):
-    playing.speaker.fail["add_uri_to_queue"] = upnp_error("800")
+    playing.speaker.fail["add_to_queue"] = upnp_error("800")
     with pytest.raises(RuntimeError):
         playing.player.insert_tape(second_show(make_tape))
-    del playing.speaker.fail["add_uri_to_queue"]
+    del playing.speaker.fail["add_to_queue"]
     playing.speaker.forget()
     playing.press(playing.player.play)
     assert [item["uri"] for item in playing.speaker.queue] == playing.urls()
@@ -1838,7 +1844,7 @@ def test_timeout__loading_gives_up_after_two_requests(world):
     with pytest.raises(RuntimeError) as caught:
         world.load()
     assert world.speaker.requests == 2
-    assert "add_uri_to_queue" not in world.speaker.sent()
+    assert "add_to_queue" not in world.speaker.sent()
     assert "192.168" not in str(caught.value)
 
 
@@ -1902,10 +1908,10 @@ def test_takeover__play_without_waiting_sends_nothing(playing):
 
 
 def test_takeover__play_without_waiting_does_not_reload_a_failed_show(playing, make_tape):
-    playing.speaker.fail["add_uri_to_queue"] = upnp_error("800")
+    playing.speaker.fail["add_to_queue"] = upnp_error("800")
     with pytest.raises(RuntimeError):
         playing.player.insert_tape(second_show(make_tape))
-    del playing.speaker.fail["add_uri_to_queue"]
+    del playing.speaker.fail["add_to_queue"]
     playing.speaker.forget()
     playing.press(playing.player.play, wait=False)
     assert playing.speaker.sent() == []
@@ -2052,7 +2058,7 @@ def test_coordinator__a_failed_lookup_uses_the_last_known_one(world):
 
 @pytest.mark.parametrize("command", ["play", "pause", "stop", "next", "prev", "fseek"])
 def test_commands__never_raise_whatever_the_speaker_does(playing, command):
-    for name in ("stop", "pause", "play", "seek", "clear_queue", "add_uri_to_queue", "play_from_queue", "get_current_track_info"):
+    for name in ("stop", "pause", "play", "seek", "clear_queue", "add_to_queue", "play_from_queue", "get_current_track_info"):
         playing.speaker.fail[name] = upnp_error("800")
     getattr(playing.player, command)()
     playing.speaker.unreachable = True
