@@ -2202,8 +2202,11 @@ def test_power__month_stop_and_30_s_cancel_without_a_command(how):
 def test_power__restart_saves_stops_the_player_and_asks_for_the_reboot_in_that_order():
     rig = pw_playing()
     pw_go(rig, "RESTART")
-    assert rig.commands() == PW_SAVE_HALT + [("power", "reboot")]
+    assert rig.commands() == PW_SAVE_HALT  # the reboot waits until the screen is on the panel
     assert isinstance(rig.last, rt_anim.Boot)
+    rig.ctl.on_shown(rig.last)
+    rig.after(1.0)
+    assert rig.commands() == [("power", "reboot")]
 
 
 def test_power__shut_down_plays_the_animation_first_and_powers_off_only_when_it_is_over():
@@ -2291,9 +2294,18 @@ def pw_drain(app):
             app.execute(item)
 
 
+def pw_reboot_due(app):
+    """The renderer reports the Restart screen on the panel and its 1 s passes."""
+    app.controller.on_shown(app.renderer.requests()[-1])
+    app.clock.advance(1.0)
+    app.tick()
+
+
 def test_power__restart_runs_the_exact_argv_after_the_save_and_the_stop():
     app, sudo, log = pw_app()
     pw_app_go(app, "RESTART")
+    assert [item for item in app.work.queue if item[0] != "facts"] == PW_SAVE_HALT
+    pw_reboot_due(app)
     assert [item for item in app.work.queue if item[0] != "facts"] == PW_SAVE_HALT + [("power", "reboot")]
     pw_drain(app)
     assert log == [("save",), ("stop",), ("run", ["sudo", "-n", "reboot"])]
@@ -2319,6 +2331,7 @@ def test_power__shut_down_runs_its_argv_only_after_the_animation_has_ended():
 def test_power__a_stop_that_raises_is_logged_and_the_argv_still_runs(caplog):
     app, sudo, log = pw_app(stop_error=RuntimeError("sonos at 10.9.8.7 would not stop"))
     pw_app_go(app, "RESTART")
+    pw_reboot_due(app)
     with caplog.at_level(vi_logging.WARNING):
         pw_drain(app)
     assert sudo.argvs == [["sudo", "-n", "reboot"]]
@@ -2329,6 +2342,7 @@ def test_power__a_stop_that_raises_is_logged_and_the_argv_still_runs(caplog):
 def test_power__a_refusal_from_sudo_or_a_missing_sudo_reaches_the_screen_as_a_notice(failure, caplog):
     app, sudo, log = pw_app(**failure)
     pw_app_go(app, "RESTART")
+    pw_reboot_due(app)
     with caplog.at_level(vi_logging.WARNING):
         pw_drain(app)
         app.tick()

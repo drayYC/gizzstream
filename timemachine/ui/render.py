@@ -224,11 +224,12 @@ class _Numbers:
 
 
 class Renderer:
-    def __init__(self, display, clock=time.monotonic, fps_cap=20, on_slow_scene=None, on_error=None):
+    def __init__(self, display, clock=time.monotonic, fps_cap=20, on_slow_scene=None, on_error=None, on_shown=None):
         self._display = display
         self._clock = clock
         self._fps_cap = min(20, max(1, fps_cap))
         self._on_slow_scene = on_slow_scene
+        self._on_shown = on_shown
         self._on_error = on_error
         # Shared with other threads, under the lock
         self._lock = threading.Lock()
@@ -264,6 +265,7 @@ class Renderer:
         self._follow = None  # the request that takes the place of `after` of the one running
         self._fade = None  # the crossfade in progress: the request's own run waits for its end
         self._first = None  # (run, frame 0, as made for the crossfade): drawn once, not again when the run starts
+        self._told = False  # `on_shown` has been called for the request being shown
         self._guard = _Guard()
         self._current = None  # (name, _Numbers) of the animation on show
         self._values = {}  # name -> the numbers of its last run
@@ -524,6 +526,7 @@ class Renderer:
         shown = self._request if self._run is not None else None
         last, clock = self._request, self._t0
         self._request, self._t0, self._last, self._due_at = request, t0, -1, t0
+        self._told = False
         self._tiers.enter(_name(request), getattr(request, "moves_tier", True))
         self._run = None
         if self._resend_at is not None and self._image is not None:
@@ -680,6 +683,9 @@ class Renderer:
         self._due_at = self._grid_after(run, ended)
         self._after_push(ok, whole)
         self._measure(run, ok, started, drawn, ended, n)
+        if ok and not self._asleep and not self._told:
+            self._told = True  # once per request: the first of its own frames that reached the panel
+            self._call(self._on_shown, self._request)
 
     def _after_push(self, ok, whole):
         """Only a whole picture that got through settles a failed push; boxes after it leave the resend due."""

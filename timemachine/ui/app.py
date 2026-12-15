@@ -29,7 +29,7 @@ from timemachine import config  # noqa: F401  (config before utils, as everywher
 from timemachine import updater as release
 from timemachine.ui import adapters, menus
 from timemachine.ui import settings as ui_settings
-from timemachine.ui.anim import Ambient, Opening
+from timemachine.ui.anim import Ambient, Boot, Opening
 from timemachine.ui.input import GpioInput
 from timemachine.ui.prebuild import Builder, Prebuilt
 from timemachine.ui.states import COUNTED, Controller, Tape
@@ -376,6 +376,8 @@ class App:
             c.on_rolled_back()
         elif kind == "slow":
             c.on_slow_scene(*a)
+        elif kind == "shown":
+            c.on_shown(*a)
 
     def _dispatch(self):
         """The controller's commands go to ui-player, or to ui-menu for the slow work of the menus. A play also
@@ -393,6 +395,11 @@ class App:
     def on_slow_scene(self, name, fps):
         """Called on the renderer's thread: only queues."""
         self._post(("slow", name, fps))
+
+    def on_shown(self, request):
+        """Called on the renderer's thread: only queues. Only a Boot is waited on; a Dial turn posts many a second."""
+        if isinstance(request, Boot):
+            self._post(("shown", request))
 
     def _post(self, message):
         self.inbox.put(message)
@@ -995,7 +1002,8 @@ def main(parms):
     made = []
     renderer = Renderer(display, time.monotonic, settings.fps_cap,
                         on_slow_scene=lambda name, fps: made[0].on_slow_scene(name, fps) if made else None,
-                        on_error=_renderer_error)
+                        on_error=_renderer_error,
+                        on_shown=lambda request: made[0].on_shown(request) if made else None)
     app = App(renderer, time.monotonic, settings, board=board, builder=Builder(display.rotation),
               get_ip=adapters.get_ip, load_archive=default_archive, make_player=default_player,
               make_updater=default_updater, collections=collections, update_now=bool(config.UPDATE_COLLECTIONS))

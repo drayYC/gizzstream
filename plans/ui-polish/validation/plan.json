@@ -1,0 +1,47 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "ui-polish",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: test/test_ui_polish.py ran with each of the spec's 4 required keys at its least number of passing tests (12 in all), none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/ui-polish/validation/v1-ui-polish-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test from test/test_ui_polish.py passed" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/ui-polish/validation/v1-ui-polish-tests-pass.py", "--xml", "plans/ui-polish/validation/v1-planted-pass.xml"],
+        "from": "base-output"
+      },
+      "timeout_s": 360
+    },
+    {
+      "id": "H1",
+      "title": "Restart: Menu > Restart > confirm shows BE RIGHT BACK cleanly with no menu mixed in, then the box reboots",
+      "kind": "human",
+      "human": {
+        "look_at": "Do H1 to H3 in this order on unit 1 (Sonos room \"Office\"), once the pull request for build/ui-polish is open and before you merge it. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/ui-polish && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/ui-polish\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. If a command reports an error, stop and report what it says. (3) Open the menu, choose RESTART, then the confirm row, and watch the screen until the box goes dark.",
+        "pass_when": "After the confirm the screen shows \"BE RIGHT BACK\" cleanly, with no part of the menu mixed in, for about a second or more, and then the box reboots and comes back."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "Opening: ui_demo's Opening line shows about 20 or more frames, and a show left playing 45 s opens smoothly into the art",
+      "kind": "human",
+      "human": {
+        "look_at": "Right after H1, once the box is back. (1) On the Pi run `cd ~/gizzstream && sudo systemctl stop timemachine && ~/tm-env/bin/python tools/ui_demo.py`. (2) Run `sudo systemctl start timemachine`. (3) From the run, copy everything from the line `--- paste this back ---` to the end and paste it into the design thread. (4) Play a show and touch nothing for 45 seconds.",
+        "pass_when": "The Opening line of the pasted block shows about 20 or more frames. The service is running again after step 2. In step 4 the record opens smoothly into the art."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "Sonos: the Sonos app shows the song title (and band and show if sent), not No content; FFwd twice still lands two tracks on; then back to stable",
+      "kind": "human",
+      "human": {
+        "look_at": "Right after H2. (1) Play a show on Sonos (\"Office\"). (2) Open the Sonos app on your phone and look at what it shows for the room and its queue. (3) Press FFwd twice. (4) Afterwards, on the Pi run `cd ~/gizzstream && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"stable\";json.dump(d,open(p,\"w\"),indent=1)' && git fetch origin && git checkout --detach origin/stable && sync && sudo systemctl restart timemachine`.",
+        "pass_when": "In step 2 the Sonos app shows the song title (and the band and the show's date and venue, if sent), not \"No content\". In step 3 the music lands exactly two tracks on. After step 4 the box runs stable again."
+      }
+    }
+  ]
+}

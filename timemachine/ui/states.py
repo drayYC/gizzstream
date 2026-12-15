@@ -12,6 +12,7 @@ Every state has a row in the tables of `Controller` (`PRESS`, `HOLD`, `TURN`): a
 adds a row, and the hold labels of `_labels_for` follow the same states.
 """
 import datetime
+import logging
 import random
 from collections import namedtuple
 from dataclasses import dataclass, replace
@@ -20,6 +21,8 @@ from . import menus, screens, theme
 from .anim import (Ambient, Boot, Closing, Collecting, Dial, Landing, ListMenu, Opening, RandomTrip, ShutDown, Spin,
                    Static, Travel)
 from .screens import ShowView
+
+logger = logging.getLogger(__name__)
 
 # Seconds.
 WIFI_SLOW = 60.0  # S01: the Wi-Fi text changes
@@ -44,6 +47,8 @@ TAPES_IDLE = 30.0  # the tape list closes after this long without input
 MENU_IDLE = 30.0  # so do the menu levels that wait for a choice
 INFO_SHOWN = 60.0  # Info closes after this long, to the menu
 SHUTDOWN_SECONDS = 2.6  # ShutDown's 40 frames at 20 a second, then the light's 0.6 s fade; the power-off waits for it
+RESTART_SECONDS = 1.0  # the reboot waits this long after Restart is confirmed, so "BE RIGHT BACK" can be read
+RESTART_LATEST = 5.0  # the reboot goes this long after the confirm even if the panel never reported the screen
 REFUSED_SECONDS = 4.0  # "Couldn't restart" stays this long, then the menu
 SWITCHED_SECONDS = 2.0  # "Speaker changed" stays this long, then the screen the menu came from
 SWITCH_FAILED_SECONDS = 4.0  # "Couldn't switch" stays this long, then the speaker list
@@ -118,7 +123,9 @@ class Controller:
         self.renderer, self.clock, self.lookup, self.today = renderer, clock, lookup, today
         self.pre_for, self.pre_ahead = pre_for, pre_ahead
         self.artists_of = artists_of  # iso -> the artist of each tape row, so a tape of another band shows its band
-        self._power_at = None  # when ShutDown has run its course and the power-off may go
+        self._power_at = None  # when ShutDown has run its course and the power-off may go; Restart: the earliest reboot
+        self._restart = None  # (Restart screen posted at the confirm, when to reboot without it) until the reboot goes
+        self._restart_shown = False  # the renderer reported that screen on the panel
         self.hint = bool(settings is not None and not settings.seen_dial_hint)
         self.visuals = getattr(settings, "visuals", True)
         self.ambient_delay = getattr(settings, "ambient_delay_s", 45.0)
@@ -190,6 +197,11 @@ class Controller:
         """The renderer found a scene too slow. Only the ambient scene turns itself off, until the next start."""
         if name == "Ambient":
             self._ambient_off = True
+
+    def on_shown(self, request):
+        """The renderer put the first frame of `request` on the panel. Only the Restart screen is waited on."""
+        if self._restart is not None and request is self._restart[0]:
+            self._restart_shown = True
 
     def on_sonos_missing(self, room):
         """The saved Sonos room was not found: S17, shown on the first screen that can take it."""
@@ -1187,9 +1199,13 @@ class Controller:
         self._emit("halt", counted=False)
         self._enter("power")
         if what == "restart":
-            self._emit("power", "reboot", counted=False)
-            self._post(Boot(("BE RIGHT", "BACK"), "Restarting", "Back in about a minute"))
+            # Not crossfaded from the menu, and the reboot waits until the screen is on the panel (see _step_screens)
+            screen = Boot(("BE RIGHT", "BACK"), "Restarting", "Back in about a minute")
+            self._restart, self._restart_shown = (screen, now + RESTART_LATEST), False
+            self._power_at = now + RESTART_SECONDS
+            self._post(screen, knob=True)
         else:
+            self._restart = None  # a Restart that was refused must not turn this power-off into a reboot
             self._power_at = now + SHUTDOWN_SECONDS  # the power-off is a step of its own, when the animation is over
             self._post(ShutDown())
 
@@ -1236,8 +1252,14 @@ class Controller:
         elif self.state == "info" and now - max(self._touched, self._entered) >= INFO_SHOWN:
             self._info_close(None, now)
         elif self.state == "power" and self._power_at is not None and now >= self._power_at:
-            self._power_at = None
-            self._emit("power", "poweroff", counted=False)
+            if self._restart is None:
+                self._power_at = None
+                self._emit("power", "poweroff", counted=False)
+            elif self._restart_shown or now >= self._restart[1]:
+                if not self._restart_shown:
+                    logger.warning("The Restart screen was not reported on the panel; rebooting anyway")
+                self._power_at = self._restart = None
+                self._emit("power", "reboot", counted=False)
         elif (self.state in ("dial", "paused") and self.play_state != "play"
               and now - max(self._touched, self._entered) >= SLEEP_AFTER):
             self._sleep()

@@ -370,7 +370,7 @@ pushed, logged or called back while the lock is held.
 
 | Method | Does |
 | --- | --- |
-| `Renderer(display, clock=time.monotonic, fps_cap=20, on_slow_scene=None, on_error=None)` | Makes it. `fps_cap` is limited to 1..20. |
+| `Renderer(display, clock=time.monotonic, fps_cap=20, on_slow_scene=None, on_error=None, on_shown=None)` | Makes it. `fps_cap` is limited to 1..20. |
 | `start()` | Starts the thread. A second `start()` does nothing. |
 | `stop(timeout=2.0)` | Ends the thread after the frame in hand. Safe to call twice. Called on the renderer thread it returns `False`. Later posts are ignored. |
 | `post(request, knob=False)` | Show this now. `knob=True` marks a change the user's hand made; it is never crossfaded. A post before `start()` is kept. |
@@ -383,8 +383,10 @@ pushed, logged or called back while the lock is held.
 There are three slots: the picture, the hold bar and the light. A new value replaces one that was not read yet. Of
 several posts before the next round, the last is drawn.
 
-`on_slow_scene(name, fps)` and `on_error(name, error)` run on the renderer thread. They must return quickly. They may
-call `post`.
+`on_slow_scene(name, fps)`, `on_error(name, error)` and `on_shown(request)` run on the renderer thread. They must return
+quickly. They may call `post`. `on_shown` is called once per request that began, after the first push of its own frame
+got through (not a crossfade frame, and not while the light is out). The app uses it to learn that the Restart screen
+is on the panel before it reboots.
 
 ### The requests
 
@@ -554,6 +556,11 @@ frame's start, `skipped` counts frames the tier dropped, and `built N/M` counts 
 out of those drawn. A later run of the same animation is labelled `Spin (2)`. After the line `--- paste this back ---` come a
 header line (rotation, offset, colour order, push path, brightness and light) and the same lines again, with any
 problems named. Device logs hold Plex login details, so paste only this block and never a log.
+
+The `Opening` line is printed after the run, not at the beat that posts it. A pre-built `Opening` waits for the
+spin to be at its angle (up to 36 frames) and then runs its 22 frames. The demo is read at the melt into the next
+scene, 6.4 s after its post, which is later than the slowest run, at 10 frames a second (up to 5.9 s). Read at its own
+beat (1.2 s) it would show only a few frames.
 
 Frame rates the demo prints on a Mac are not the renderer's speed. A Mac wakes a sleeping timer late, so the demo
 shows 5 to 12 frames a second there. With a polling wait, on one Mac, the real thread ran 20.0 frames a second in
@@ -777,10 +784,12 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
   `Update failed` is for real failures and for a follow that ends with no answer. Music plays on. Controls do nothing
   during the check; the final status stays until any control, then S10. The updater's own restart ends the program as
   before.
-- **Restart and Shut down.** CANCEL is selected first. Confirming saves state and stops the player, then Restart runs
-  `sudo -n reboot` and Shut down plays `ShutDown` (the record slows and the light fades) and then runs
-  `sudo -n poweroff`, both as argument lists with no shell. A refusal shows `Couldn't restart` or `Couldn't shut down`
-  with the hint `Run install_service.sh once`, then S10; the player is left stopped at the first track.
+- **Restart and Shut down.** CANCEL is selected first. Confirming saves state and stops the player, then Restart shows
+  `Restarting` with no crossfade and runs `sudo -n reboot` 1 s later, once the renderer has reported that screen on
+  the panel (5 s after the confirm at the latest, with a warning in the log), and Shut down plays `ShutDown` (the record
+  slows and the light fades) and then runs `sudo -n poweroff`, both as argument lists with no shell. A refusal shows
+  `Couldn't restart` or `Couldn't shut down` with the hint `Run install_service.sh once`, then S10; the player is left
+  stopped at the first track.
 - **Saving.** `optionsfile.update_options` changes only the keys it is given, keeps every other key and its type, and
   writes a temp file, `fsync`, then `os.replace`. `adapters.save_state` writes the same way.
 

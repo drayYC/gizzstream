@@ -182,11 +182,13 @@ def build_tour(eng):
             *(("Menu",) if i == 4 else ()))
     add("back to the music", lambda r: r.post(a.Spin(show)), 0.5, "Spin")
     add("opening into the ambient scene",
-        lambda r: r.post(a.Opening(show, opening, 0 if opening is not None else None)), 1.2, "Opening")
+        lambda r: r.post(a.Opening(show, opening, 0 if opening is not None else None)), 1.2)
     add("ambient scene", lambda r: queue("Closing"), 2.0)
+    # The Opening waits up to 36 frames for its angle, then runs 22: it is read here, 6.4 s after its post, because
+    # at its own beat (1.2 s) the run is not over and the numbers would be partial
     add("the scene melts into the next, with a caption",
         lambda r: r.post(a.Ambient(replace(show, n=13, track="Morning Dew", frac=0.0), step=1, caption=True)),
-        3.2, "Ambient")
+        3.2, "Opening", "Ambient")
     add("closing back to the record", lambda r: r.post(a.Closing(show, closing)), 0.8, "Closing")
     add("playing spin again", lambda r: None, 1.0)
     add("pause", lambda r: r.post(a.Spin(show, "pause")), 1.0, "Spin")

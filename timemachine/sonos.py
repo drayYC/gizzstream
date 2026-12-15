@@ -319,6 +319,28 @@ def _queued_name(uri):
     return urllib.parse.unquote(str(uri).split("?", 1)[0].rsplit("/", 1)[-1])
 
 
+# The file types show_urls can choose (FLAC, MP3, Ogg Vorbis), by the extension of the queued address.
+MIME_TYPES = {".flac": "audio/flac", ".mp3": "audio/mpeg", ".ogg": "audio/ogg"}
+
+
+def _mime_type(url):
+    """The MIME type of a queued address from its file name, or None for any other extension."""
+    name = _queued_name(url).lower()
+    return MIME_TYPES.get(name[name.rfind("."):]) if "." in name else None
+
+
+def _album_of(tape):
+    """"<date> <venue>" for the Sonos app, the date alone when the venue is unknown. Empty when neither is known."""
+    date = str(getattr(tape, "date", None) or "")[:10]
+    try:
+        venue = str(tape.venue() or "").strip()
+    except Exception:
+        venue = ""
+    if venue == getattr(tape, "identifier", None):
+        venue = ""  # a tape without a venue name reports its archive.org identifier instead
+    return f"{date} {venue}".strip()
+
+
 def _seconds(text):
     """Seconds in a "0:01:23" time, or None when it is not one."""
     try:
@@ -683,8 +705,20 @@ class SonosPlayer:
         except Exception as e:
             logger.debug(f"Stop before loading failed, going on: {_describe(e)}")
         coordinator.clear_queue()
+        # Sonos shows "No content" for a track whose item is not a music track with a MIME type
+        from soco.data_structures import DidlMusicTrack, DidlResource
+
+        band = str(getattr(show.source, "artist", None) or "")
+        album = _album_of(show.source)
+        extra = {key: value for key, value in (("creator", band), ("artist", band), ("album", album)) if value}
         for track, url in zip(show.tracks, show.urls):
-            coordinator.add_uri_to_queue(url, title=track.title, timeout=ADD_TIMEOUT)
+            mime = _mime_type(url)
+            if mime is None:
+                coordinator.add_uri_to_queue(url, title=track.title, timeout=ADD_TIMEOUT)
+                continue
+            item = DidlMusicTrack(title=track.title, parent_id="0", item_id="1",
+                                  resources=[DidlResource(uri=url, protocol_info=f"http-get:*:{mime}:*")], **extra)
+            coordinator.add_to_queue(item, timeout=ADD_TIMEOUT)
         coordinator.play_from_queue(0, start=False)
         try:
             coordinator.play_mode = "NORMAL"
