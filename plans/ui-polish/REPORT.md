@@ -21,7 +21,8 @@
 - None. Review: PASS, 0 major. All 6 minor/nit findings were fixed (REVIEW.md); item 5 is answered by the test list above.
 - B2 is still owed: `docs/ARCHITECTURE.md:185` still says Restart reboots "at once". It is outside this build's releases, so it is to be corrected at Close or in a follow-up.
 - Process: the engineer made some edits with python heredocs rather than the Edit tool. All were within the released paths, and none was denied.
-- H1-H3 (owner, unit 1) are pending.
+- H1 and H2 passed (owner, unit 1). H3 is waived by the owner (OP-1): Sonos titles work, but the progress bar is lost because the DIDL resource has no duration. The fix goes in a follow-up build, sonos-length, before stable.
+- Amendment 1 (D-252: `length` kept in `GDTrack.add_file`, DIDL `duration` in `_send_load`) was approved but not built here. The approval was for a closed activation from the earlier session, so this session couldn't write under it. Carry D-252 into sonos-length as its starting point.
 
 ## Brief's list
 1. Restart: no crossfade, then reboot once the screen is shown and ≥ 1.0 s has passed (`RESTART_SECONDS`), with a 5.0 s fallback (`RESTART_LATEST`) and a WARNING.

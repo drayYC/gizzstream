@@ -12,6 +12,19 @@ Memo: none (no behaviour-level choice left open by the brief). Rulings 1-5 settl
 - D-250. `test/test_sonos.py` fake speaker gains `add_to_queue`; its `add_uri_to_queue` request names (failure injection, coordinator-only set, counts: lines 955, 1230-1231, 1331, 1350-1353, 1841, 1905-1908, 2055) become `add_to_queue`. Reason: the queue call changed; same assertions.
 - D-251. V1's planted pass is the base JUnit XML (63df2f0, 2636 passed) with only the 12 `test_ui_polish` cases added, hostname scrubbed (`from: base-output`). Timed 189 s and 190 s at the base; `PYTEST_LIMIT_S` 330, `timeout_s` 360. Reason: agent rules prefer base output; the same shape as ui-menus' V1.
 
+## Amendment 1 (owner, after H3 failed on unit 1, 2026-12-15)
+release: timemachine/Archivary.py
+
+- D-252. H3 failed: titles show, but the progress bar is gone on the box and in the Sonos app. Cause (owner): the `DidlResource` has no duration, so Sonos reports 0:00:00 and `SonosPlayer.progress()` has no length. Fix:
+  - `timemachine/Archivary.py` `GDTrack.add_file` (:2209) also keeps archive.org's `length` in the file dict when present. This is the only change to that file; the other `add_file` variants are untouched.
+  - `timemachine/sonos.py` `_send_load`: for each queued track, take the `length` of the file whose `url` is the one being queued. When it parses, set `DidlResource(..., duration="H:MM:SS")`. Seconds as a number or numeric string, `M:SS`, `MM:SS` and `H:MM:SS` parse; fractions are dropped. When it is missing or does not parse, leave `duration` out and queue the track exactly as today.
+  - Tests, under the `sonos` key in `test/test_ui_polish.py`:
+    - a known length reaches the DIDL item as `duration="H:MM:SS"` (asserted on `to_didl_string`);
+    - a track with no length still queues, with no `duration` attribute;
+    - `GDTrack.add_file` keeps `length`.
+  - Reason: Sonos reads the track length from the resource's duration. Without it, both the box's bar and the app's bar have nothing to show.
+  - Unchanged: V1, H1-H3 text and the pin. H3 is re-done by the owner after the fix.
+
 ## Route-backs (spec "Decisions beyond the brief")
 - B1 reboot fallback at 5 s when the panel never reports the screen (default: yes).
 - B2 `docs/ARCHITECTURE.md:185` ("Restart runs ... at once") is outside the release list (default: corrected at Close).

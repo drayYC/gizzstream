@@ -1,0 +1,23 @@
+{
+  "schema": "mason-validation-waivers/1",
+  "feature": "ui-polish",
+  "waivers": [
+    {
+      "checkId": "H3",
+      "validationSha256": "00120be058e1d09b982548a8f1ae8decb8af531a2fe507cb663509bfcd9b0f4b",
+      "ruling": "OP-1",
+      "reason": "Sonos titles work; progress bar lost (no duration), fixed in follow-up build sonos-length before stable",
+      "recordedAt": "2026-12-15T22:48:26.335Z",
+      "recordCode": {
+        "head": "014fd191101bd1562c3818263f05ddf78685ca5c",
+        "clean": true,
+        "statusSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "human": true,
+      "entrySha256": "8177cc217f135c2ebb3427ac9935999ff457e4bbc2980afd50e0c8f2d3522fde",
+      "route": "phrase",
+      "session": "1299c553-8ebb-49e6-bd88-38895e53d5ed",
+      "prompt": "waive ui-polish H3 Sonos titles work; progress bar lost (no duration), fixed in follow-up build sonos-length before stable"
+    }
+  ]
+}
