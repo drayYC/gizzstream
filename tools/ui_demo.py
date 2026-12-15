@@ -5,7 +5,12 @@
     python tools/ui_demo.py --no-panel        the same without any hardware: the timings of this machine
 
 Flags: --flip if the picture is upside down, --rgb or --bgr if red and blue look swapped, --stock to send
-whole pictures with the stock driver's image() only, --brightness B (0.1 to 1.0, default 0.65) for the backlight.
+whole pictures with the stock driver's image() only, --brightness B (0.1 to 1.0, default 0.65) for the backlight,
+--live to draw every frame as it is shown, --in-order to build the frames ahead at the moments the app does
+(the default finishes them before the tour starts, which hides what the builder costs the animations).
+
+Per animation it prints fps and the mean and worst ms of draw, push and wait (the idle from one push to the next
+frame's start), the frames skipped, and `built N/M`: M frames drawn, N of them pushed from bytes made ahead.
 
 The tour runs through the real renderer thread with the sample data of test/ui_samples.py and takes about
 half a minute. The last block it prints, after `--- paste this back ---`, is the part to paste back.
@@ -83,28 +88,43 @@ def parse_args(argv):
     parser.add_argument("--stock", action="store_true", help="send whole pictures with the stock driver's image()")
     parser.add_argument("--brightness", type=float, default=0.65, help="backlight, 0.1 to 1.0 (default 0.65)")
     parser.add_argument("--no-panel", action="store_true", help="run without a panel or any hardware library")
-    parser.add_argument("--live", action="store_true",
-                        help="draw landing, opening and closing frame by frame, as without the pre-built bytes")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--live", action="store_true",
+                       help="draw landing, opening and closing frame by frame, as without the pre-built bytes")
+    modes.add_argument("--in-order", action="store_true", dest="in_order",
+                       help="build the frames during the tour, at the moments the app queues them")
     return parser.parse_args(argv)
 
 
 class Ahead:
-    """The landing, opening and closing frames built before the tour starts, as the app builds them in its idle time."""
+    """The landing, opening and closing frames built as the app builds them in its idle time.
+
+    By default every holder is queued before the tour starts and the tour waits for the builder. With `in_order`
+    a holder is queued by `start(kind)` at the beat where the app would queue it, so the builder runs while the
+    animations before it are drawn.
+    """
 
     WAIT = 60.0  # seconds to wait for the builder at most
 
-    def __init__(self, eng, rotation):
-        self.eng, self.rotation = eng, rotation
+    def __init__(self, eng, rotation, in_order=False):
+        self.eng, self.rotation, self.in_order = eng, rotation, in_order
         self.builder = eng.prebuild.Builder(rotation)
         self.made = {}  # kind -> holder
+        self.views = {}  # kind -> the view its text frames are built for
         self.seconds = 0.0
 
     def hold(self, kind, show, align=None):
-        """Queue the frames of `kind` for `show` and return the holder the request carries."""
+        """Make the holder of `kind` for `show`, which the request carries, and queue it unless the tour does."""
         holder = self.eng.prebuild.Prebuilt(kind, show.collection, show.date, self.rotation, align)
-        self.made[kind] = holder
-        self.builder.queue(holder)
+        self.made[kind], self.views[kind] = holder, show
+        if not self.in_order:
+            self.builder.queue(holder, show)
         return holder
+
+    def start(self, kind):
+        """Queue the holder of `kind` now, at the app's moment. Does nothing unless the tour is in order."""
+        if self.in_order and kind in self.made:
+            self.builder.queue(self.made[kind], self.views[kind])
 
     def wait(self):
         """Wait until every queued holder is done; the time it took is kept."""
@@ -117,7 +137,9 @@ class Ahead:
         """What was built: frames and bytes held per transition, and how long it took."""
         out = [f"pre-built {kind}, {len(h.frames)} frames, {sum(len(b) for b in h.frames.values())} bytes held"
                for kind, h in self.made.items()]
-        return out + [f"pre-built in {self.seconds * 1000:.0f} ms"] if out else out
+        if out and not self.in_order:
+            out.append(f"pre-built in {self.seconds * 1000:.0f} ms")
+        return out
 
 
 def build_tour(eng):
@@ -141,13 +163,15 @@ def build_tour(eng):
     add("dial: two quick detents", lambda r: r.post(dial(day(12), hot=1), knob=True), 0.05)
     add("dial: the second one", lambda r: r.post(dial(day(13), hot=1), knob=True), 0.5)
     add("dial: back to the show", lambda r: r.post(dial(day(8), hot=1), knob=True), 0.5)
-    add("dial: settled", lambda r: r.post(dial(day(8))), 0.5, "Dial")
-    add("travel through the years", lambda r: r.post(a.Travel(show, 2026)), 1.5, "Travel")
     ahead = eng.ahead  # None with --live: every frame drawn as it is shown
     pre = (lambda kind, **kw: ahead.hold(kind, show, **kw)) if ahead is not None else (lambda kind, **kw: None)
+    # With --in-order the app's moments: Landing when the date settles, Opening at Playing start, Closing when Ambient opens
+    queue = (lambda kind: ahead.start(kind)) if ahead is not None else (lambda kind: None)
     landing, opening, closing = pre("Landing"), pre("Opening", align=0), pre("Closing")
+    add("dial: settled", lambda r: (queue("Landing"), r.post(dial(day(8))))[1], 0.5, "Dial")
+    add("travel through the years", lambda r: r.post(a.Travel(show, 2026)), 1.5, "Travel")
     add("landing, then the playing spin", lambda r: r.post(a.Landing(show, landing)), 0.9, "Landing")
-    add("playing spin", lambda r: None, 2.0)
+    add("playing spin", lambda r: queue("Opening"), 2.0)
     add("hold bar fills", lambda r: r.hold(HOLD_TEXT), 1.0)
     add("hold bar released", lambda r: r.release(), 0.3, "Spin")
     add("speaker menu, the dots search",
@@ -159,7 +183,7 @@ def build_tour(eng):
     add("back to the music", lambda r: r.post(a.Spin(show)), 0.5, "Spin")
     add("opening into the ambient scene",
         lambda r: r.post(a.Opening(show, opening, 0 if opening is not None else None)), 1.2, "Opening")
-    add("ambient scene", lambda r: None, 2.0)
+    add("ambient scene", lambda r: queue("Closing"), 2.0)
     add("the scene melts into the next, with a caption",
         lambda r: r.post(a.Ambient(replace(show, n=13, track="Morning Dew", frac=0.0), step=1, caption=True)),
         3.2, "Ambient")
@@ -172,10 +196,12 @@ def build_tour(eng):
 
 
 def stat_line(label, v):
-    """One line of the output: fps, average and worst draw and push ms, the tier."""
+    """One line of the output: fps, average and worst draw, push and wait ms, frames skipped, frames built, the tier."""
     return (
         f"{label}: {v['fps']:.1f} fps, draw {v['draw_avg_ms']:.1f} ms (worst {v['draw_worst_ms']:.1f}), "
-        f"push {v['push_avg_ms']:.1f} ms (worst {v['push_worst_ms']:.1f}), {v['tier']} fps tier, {v['frames']} frames"
+        f"push {v['push_avg_ms']:.1f} ms (worst {v['push_worst_ms']:.1f}), "
+        f"wait {v['wait_avg_ms']:.1f} ms (worst {v['wait_worst_ms']:.1f}), skipped {v['skipped']}, "
+        f"built {v['built']}/{v['frames']}, {v['tier']} fps tier, {v['frames']} frames"
     )
 
 
@@ -260,14 +286,14 @@ def main(argv=None, pace=1.0, sleep=time.sleep, tour=None):
     try:
         # Whatever goes wrong from here on, the light goes off and the pins are released: the display closes last
         if not args.live:
-            ahead = eng.ahead = Ahead(eng, display.rotation)
+            ahead = eng.ahead = Ahead(eng, display.rotation, args.in_order)
         renderer = eng.render.Renderer(
             display,
             on_slow_scene=lambda name, fps: problems.append(f"{name} was slow: {fps:.1f} fps"),
             on_error=lambda name, error: problems.append(f"{name} could not be drawn: {error}"),
         )
         beats = build_tour(eng) if tour is None else tour
-        if ahead is not None:
+        if ahead is not None and not args.in_order:
             print("Building the landing, opening and closing frames ahead.")
             ahead.wait()
         print(f"Playing the tour on {'no panel' if args.no_panel else 'the panel'}. Watch the screen.")

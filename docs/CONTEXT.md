@@ -13,7 +13,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 ## Relation to upstream
 
 - It is a fork of `eichblatt/deadstream`, the Grateful Dead Time Machine, under GPL-3.0.
-- The fork runs on current Raspberry Pi OS (Trixie), lets you choose other bands from the box, and adds Sonos. It is building a new screen design.
+- The fork runs on current Raspberry Pi OS (Trixie), lets you choose other bands from the box, and adds Sonos. It has a new screen design, now the default.
 - Only a Raspberry Pi 4B on Trixie is supported. The upstream SD card image is not.
 - Inherited and not maintained: 78 rpm mode, the cloud server and the SD card image. 78 rpm mode can no longer start from a button.
 - `README.md` and `docs/Building Pi Image.md` describe upstream. Use `docs/Trixie Setup.md` for this fork.
@@ -41,11 +41,11 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 
 - Choosing a date, playing, skipping, seeking, and a random show (hold Play/Pause).
 - Dates with no show are skipped while turning.
-- The menu (press the Month knob): Artist, Speaker, Update code, Shutdown, Restart, Info.
+- The menu (press the Month knob). Classic: Artist, Speaker, Update code, Shutdown, Restart, Info. New screen: Artist, Speaker, Random show, Tapes, Visuals, Info, Update, Restart, Shut down.
 - "Update code" (in the menu, or hold Stop). The box follows the `stable` branch, which the owner moves forward by hand. If the new version does not start and stay up, the box goes back by itself and shows "Rolled back" once.
 - Sonos playback. It replaces that room's queue. Volume is set in the Sonos app. Plex shows and shows stored only on the box do not play there.
-- The classic upstream screen. It is the default.
-- The new screen, when the option `UI` is `gizz`. The box boots, browses, plays, pauses, skips, sleeps and shows the moving art on it. One command switches to it and back (`tools/ui_switch.py`). It is for trying; the owner has not yet checked it on a real box.
+- The new screen. It is the default: a box runs it when the option `UI` is `gizz` or missing. The box boots, browses, plays, pauses, skips, sleeps, shows the moving art and has the menu above. Speaker switches live, with no restart. One command switches to classic and back (`tools/ui_switch.py`). The owner has not yet checked the menus on a real box.
+- The classic upstream screen, when the option `UI` is `classic`. It no longer pauses the music while its menu is open.
 - Quick skips on Sonos are meant to move exactly the number of tracks pressed, on both screens. The owner has not yet checked this on a real box.
 
 "Live" means merged. The owner has checked Sonos playback and the new art engine on a real box.
@@ -53,7 +53,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 ## Not live
 
 - The Wi-Fi setup, calibration and options-page services are not adapted.
-- The new screen's menus. On `gizz` there is no Artist, Speaker, Update code, Shutdown or Restart on the box itself, and the Month knob press shows a short notice. Use the classic screen for those. The new screen stays opt-in until the menus are built; classic stays the default until then. Planned build: `ui-menus`.
+- The Power button showing the Restart / Shut down confirm, and favourites.
 
 ## New screen: design intent
 
@@ -61,7 +61,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - Black background, one accent color per band. Amber marks what you are turning or what needs attention.
 - The date is the hero, written `MAY 8 1977`. No scrolling text.
 - Fetching a show is an animation, not a wait. Knobs and buttons always answer at once.
-- Music keeps playing while a menu is open. (Today it pauses.)
+- Music keeps playing while a menu is open, on both screens.
 - Band names appear as text only. No logos or borrowed artwork.
-- The classic screen stays as a choice, and stays the default until the last build. The option `UI` chooses between them.
+- The new screen is the default. The classic screen stays as a choice, for at least one release. The option `UI` chooses between them.
 - Full design: `plans/ui-engine/design/`. The design code decides pixels; the written spec decides behaviour.

@@ -172,19 +172,35 @@ class _Fade:
 
 
 class _Numbers:
-    """What one animation cost: frames, and the average and worst draw and push time."""
+    """What one animation cost: frames, the average and worst draw, push and wait time, the frames skipped and
+    the frames pushed from bytes made ahead.
+
+    A wait is the idle from the end of one push to the start of the next frame drawn. A skipped frame is a number
+    the grid passed without drawing it, counted from the first frame drawn.
+    """
 
     def __init__(self):
-        self.frames = 0
-        self.first = self.last = 0.0
-        self.draw = self.push = 0.0  # sums, seconds
-        self.draw_worst = self.push_worst = 0.0
+        self.frames = self.skipped = self.built = 0
+        self.first = self.last = self.ended = 0.0
+        self.number = -1  # of the last frame drawn
+        self.draw = self.push = self.wait = 0.0  # sums, seconds
+        self.draw_worst = self.push_worst = self.wait_worst = 0.0
 
-    def add(self, started, draw, push):
+    def add(self, started, draw, push, number=None, built=False):
         if not self.frames:
             self.first = started
+        else:
+            wait = max(0.0, started - self.ended)
+            self.wait += wait
+            self.wait_worst = max(self.wait_worst, wait)
+            if number is not None:
+                self.skipped += max(0, number - self.number - 1)
+        if number is not None:
+            self.number = number
         self.last = started
+        self.ended = started + draw + push
         self.frames += 1
+        self.built += bool(built)
         self.draw += draw
         self.push += push
         self.draw_worst = max(self.draw_worst, draw)
@@ -199,6 +215,10 @@ class _Numbers:
             "draw_worst_ms": 1000 * self.draw_worst,
             "push_avg_ms": 1000 * self.push / frames,
             "push_worst_ms": 1000 * self.push_worst,
+            "wait_avg_ms": 1000 * self.wait / max(1, frames - 1),
+            "wait_worst_ms": 1000 * self.wait_worst,
+            "skipped": self.skipped,
+            "built": self.built,
             "tier": tier,
         }
 
@@ -247,6 +267,7 @@ class Renderer:
         self._guard = _Guard()
         self._current = None  # (name, _Numbers) of the animation on show
         self._values = {}  # name -> the numbers of its last run
+        self._from_bytes = False  # the last whole-picture push went out as bytes made ahead
 
     # ------------------------------------------------------------------ any thread
 
@@ -415,24 +436,32 @@ class Renderer:
         waits = getattr(request, "waits_for", None)
         frame = waits(current) if waits is not None else None
         if frame is None:
-            frame = self._align_wait(request, current, run)
+            frame = self._align_wait(request, current, run, now)
         if frame is not None and self._frame_now(now) < frame:
             self._pending = (request, frame, None)
             return True
         return False
 
-    def _align_wait(self, request, current, run):
+    def _align_wait(self, request, current, run, now):
         """The frame of the playing spin at which `request` takes over, when it needs the record at an angle (`align`).
 
-        The spin's angle is the one of the last frame drawn, so the request waits for the frame after the one that
-        puts the record there. It is None when no wait is due: no `align`, no playing spin, or the record is there.
+        The record's angle is that of the frame the clock is at, not of the last one drawn: at a slow tier frames
+        are skipped, and counting from the drawn one would plan the hand-over for the wrong angle. The request
+        takes over the frame after the one that puts the record at `align`, and `_hand_over` settles the angle.
         """
         align = getattr(request, "align", None)
-        if align is None or run.length is not None or getattr(current, "name", None) != "Spin":
+        if align is None or getattr(current, "name", None) != "Spin" or not hasattr(run, "angle_at"):
             return None
-        index = round(self._shared.get(anim.ANGLE, 0.0) / anim.STEP) % anim.TURN
-        frames = (align - index) % anim.TURN
-        return max(self._last, 0) + frames + 1 if frames else None
+        if round(self._shared.get(anim.ANGLE, 0.0) / anim.STEP) % anim.TURN == align:
+            return None  # the record on show is already there
+        here = self._frame_now(now)
+        index = round(run.angle_at(here) / anim.STEP) % anim.TURN
+        return here + (align - index) % anim.TURN + 1
+
+    def _hand_over(self, run, request, frame):
+        """The record stands at the angle of the frame before `frame` when `request` takes over, drawn or skipped."""
+        if getattr(request, "align", None) is not None and hasattr(run, "angle_at"):
+            self._shared[anim.ANGLE] = run.angle_at(frame - 1)
 
     def _frame_now(self, now):
         return max(0, int((now - self._t0) * self._run.rate + GRID_EPS))
@@ -553,6 +582,7 @@ class Renderer:
             if self._pending is not None and n >= self._pending[1]:
                 request, frame, follow = self._pending
                 self._run = None
+                self._hand_over(run, request, frame)
                 self._begin(request, self._t0 + frame / run.rate, follow=follow)  # at its planned moment, as a hand-over
                 continue
             ended = run.length is not None and n >= run.length
@@ -649,7 +679,7 @@ class Renderer:
         # A late frame is skipped, never queued: the next one is due on the next grid point after the push
         self._due_at = self._grid_after(run, ended)
         self._after_push(ok, whole)
-        self._measure(run, ok, started, drawn, ended)
+        self._measure(run, ok, started, drawn, ended, n)
 
     def _after_push(self, ok, whole):
         """Only a whole picture that got through settles a failed push; boxes after it leave the resend due."""
@@ -692,14 +722,14 @@ class Renderer:
 
     # ------------------------------------------------------------------ numbers, tiers and the guard
 
-    def _measure(self, run, ok, started, drawn, ended):
+    def _measure(self, run, ok, started, drawn, ended, number=None):
         if not ok or self._asleep:
             return
         request = self._request
         name = _name(request)
         if self._current is None:
             self._current = (name, _Numbers())
-        self._current[1].add(started, drawn - started, ended - drawn)
+        self._current[1].add(started, drawn - started, ended - drawn, number, self._from_bytes)
         self._count_for_tier(run, request, started, ended)
         if self._fps_cap >= GUARD_FPS:
             fps = self._guard.add(getattr(run, "watch", None), started, ended)
@@ -745,11 +775,13 @@ class Renderer:
         picture that never arrived, would leave the rest of the panel wrong.
         """
         self._image = frame.image
+        self._from_bytes = False
         mode = anim.ROWS if first or not self._drawn else frame.push
         if frame.panel is not None and self._bar is None and mode is anim.WHOLE:
             # Built ahead: no dither, pack or turn. Not the first frame, not under the bar, not as rows: those
             # need the picture, which `frame.image` still makes
             self._sent = None
+            self._from_bytes = True
             return self._display.push_rotated(frame.panel, 0, 0, WIDTH, HEIGHT), True
         if frame.ready is not None and self._bar is None and mode not in (anim.ROWS, anim.WHOLE):
             # Boxes that are ready go as they are: no composing, dithering or packing. The whole picture is

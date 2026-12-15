@@ -3260,12 +3260,12 @@ def test_menu__a_room_with_no_show_is_sent_nothing_on_a_speaker_change(world):
     assert world.speaker.requests == 0
 
 
-def test_menu__opening_it_pauses_a_playing_room(playing):
+def test_menu__opening_it_sends_nothing_to_a_playing_room(playing):
     playing.clock.now += GROUP_CACHE_SECONDS
     playing.speaker.forget()
     MenuRun(["Cancel"], playing.player, play_state=1).run()
-    assert playing.speaker.sent() == ["pause"]
-    assert playing.speaker.state == "PAUSED_PLAYBACK"
+    assert playing.speaker.sent() == []
+    assert playing.speaker.state == "PLAYING"
 
 
 @pytest.mark.parametrize("world_name", ["loaded", "playing"])

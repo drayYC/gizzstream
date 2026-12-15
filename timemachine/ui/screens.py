@@ -593,11 +593,13 @@ def main_menu(rows, sel, acc, title="Menu", current=None):
     for r, row in enumerate(rows[top:top + 3]):
         i = top + r
         y = 16 + r * 37
-        on = i == sel
+        muted = row.kind == "muted"  # a muted row is never the highlight: no bar and no chevron
+        on = i == sel and not muted
         if on:
             d.rectangle((0, y, W - 4, y + 35), fill=acc)
         name = fit(d, one_line(row.text).upper(), DISPLAY(24), W - 30)
-        d.text((7, y + 22), name, font=DISPLAY(24), fill=BLACK if on else (acc if i == current else INK), anchor="ls")
+        d.text((7, y + 22), name, font=DISPLAY(24),
+               fill=MUTE if muted else (BLACK if on else (acc if i == current else INK)), anchor="ls")
         _put(d, (8, y + 22), row.value, TEXT(11, "Medium"), BLACK if on else MUTE, W - 20)
         if on:
             d.polygon([(W - 15, y + 12), (W - 15, y + 24), (W - 9, y + 18)], fill=BLACK)

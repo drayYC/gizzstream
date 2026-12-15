@@ -62,8 +62,8 @@ def home(tmp_path, monkeypatch):
     return path
 
 
-def test_switch__pick_ui_missing_or_classic_runs_classic_with_no_warning():
-    assert pick_ui({"MODULE": "livemusic"}) == ("livemusic", None)
+def test_switch__pick_ui_missing_runs_gizz_and_classic_runs_classic_with_no_warning():
+    assert pick_ui({"MODULE": "livemusic"}) == ("ui", None)
     assert pick_ui({"MODULE": "livemusic", "UI": "classic"}) == ("livemusic", None)
 
 
@@ -83,11 +83,11 @@ def test_switch__pick_ui_only_the_livemusic_app_reads_ui():
     assert pick_ui({"MODULE": "78rpm", "UI": "junk"}) == ("78rpm", None)  # and no warning
 
 
-def test_switch__default_options_say_classic(monkeypatch):
+def test_switch__default_options_say_gizz(monkeypatch):
     from timemachine import config
 
     monkeypatch.setattr(config, "os_version", 11)  # None off the Pi, as test_sonos sets it
-    assert config.default_options()["UI"] == "classic"
+    assert config.default_options()["UI"] == "gizz"
 
 
 def test_switch__main_imports_the_new_app_only_inside_main():
@@ -565,7 +565,7 @@ def test_flow__no_offline_while_a_5_s_call_is_in_flight_and_the_count_restarts_w
     rig = FlowRig().start_show("1969-03-05")
     rig.ctl.on_position(10.0, 200.0, rig.clock())
     rig.press("ffwd")
-    rig.after(0.3)
+    rig.after(0.7)
     assert rig.ctl.take_commands() == [("jump_to", 1)]
     for _ in range(5):  # the jump takes 5 s and the worker reads nothing meanwhile
         rig.after(1.0)
@@ -595,9 +595,13 @@ class NoBuilder:
 
     def __init__(self):
         self.queued = []
+        self.views = []  # the view each queue call came with, None for a record-only ask
 
-    def queue(self, prebuilt):
+    def queue(self, prebuilt, view=None):
+        if view is not None:  # as the real Builder: the view is the one the text frames are built for
+            prebuilt.want_text(view)
         self.queued.append(prebuilt)
+        self.views.append(view)
 
     def stop(self, timeout=None):
         pass
@@ -1351,7 +1355,7 @@ def test_r1__the_app_thread_answers_within_5_ms_while_the_archive_lock_is_held(r
 def test_r1__the_threads_are_named_daemons_and_the_slow_scene_callback_only_queues(r1):
     r1.app.start()
     assert r1.app.ready.wait(10)
-    assert sorted(t.name for t in r1.app._threads) == ["ui-app", "ui-loader", "ui-player"]
+    assert sorted(t.name for t in r1.app._threads) == ["ui-app", "ui-loader", "ui-menu", "ui-player"]
     assert all(t.daemon for t in r1.app._threads)
     r1.app.on_slow_scene("Ambient", 3.0)  # as the renderer's thread calls it: nothing more than a message
     assert r1.app.controller._ambient_off is False
@@ -1601,7 +1605,7 @@ def test_r9__play_pause_flips_the_screen_at_once_and_sends_one_call():
     assert rig.last.state == "play" and rig.ctl.take_commands() == [("resume",)]
 
 
-def test_r9__five_ffwd_taps_move_the_screen_each_time_and_send_one_jump_to_250_ms_after_the_last():
+def test_r9__five_ffwd_taps_move_the_screen_each_time_and_send_one_jump_to_600_ms_after_the_last():
     rig = FlowRig().start_show()
     shown = []
     for _ in range(5):
@@ -1610,16 +1614,16 @@ def test_r9__five_ffwd_taps_move_the_screen_each_time_and_send_one_jump_to_250_m
         rig.after(0.05)
     assert shown == [2, 3, 4, 5, 6] and rig.last.show.track == "Six"
     assert rig.ctl.take_commands() == []
-    rig.after(0.19)
+    rig.after(0.5)
     assert rig.ctl.take_commands() == []
-    rig.after(0.02)
+    rig.after(0.1)
     assert rig.ctl.take_commands() == [("jump_to", 5)]
 
 
 def test_r9__a_busy_worker_gets_the_next_jump_as_soon_as_it_is_free():
     rig = FlowRig().start_show()
     rig.press("ffwd")
-    rig.after(0.3)
+    rig.after(0.7)
     assert rig.ctl.take_commands() == [("jump_to", 1)]
     rig.press("ffwd")
     rig.after(1.0)
@@ -1629,14 +1633,14 @@ def test_r9__a_busy_worker_gets_the_next_jump_as_soon_as_it_is_free():
     assert rig.ctl.take_commands() == [("jump_to", 2)]
 
 
-def test_r9__the_players_track_is_shown_when_it_still_differs_3_s_after_the_jump_returns():
+def test_r9__the_players_track_is_shown_when_it_still_differs_4_s_after_the_jump_returns():
     rig = FlowRig().start_show()
     rig.press("ffwd")
-    rig.after(0.3)
+    rig.after(0.7)
     rig.ctl.take_commands()
     rig.ctl.call_done("jump_to")
     assert rig.last.show.n == 2
-    rig.after(2.0)
+    rig.after(3.0)
     rig.ctl.on_position(1.0, 200.0, rig.clock(), track=0)
     assert rig.last.show.n == 2  # a late reading of the old track is not believed yet
     rig.after(1.2)
@@ -1648,7 +1652,7 @@ def test_r9__the_players_track_is_shown_when_it_still_differs_3_s_after_the_jump
 def test_r9__rew_on_track_1_sends_jump_to_0_to_restart_it():
     rig = FlowRig().start_show()
     rig.press("rewind")
-    rig.after(0.3)
+    rig.after(0.7)
     assert rig.ctl.take_commands() == [("jump_to", 0)] and rig.last.show.n == 1
 
 
@@ -1656,7 +1660,7 @@ def test_r9__net_zero_taps_send_jump_to_the_same_track_to_restart_it():
     rig = FlowRig().start_show()
     r9_taps(rig, "ffwd", 1)
     r9_taps(rig, "rewind", 1)
-    rig.after(0.3)
+    rig.after(0.7)
     assert rig.ctl.take_commands() == [("jump_to", 0)] and rig.last.show.n == 1
 
 
@@ -1664,7 +1668,7 @@ def test_r9__net_zero_taps_send_jump_to_the_same_track_to_restart_it():
 def test_r9__ffwd_on_the_last_track_sends_nothing_and_changes_nothing_on_screen(taps):
     rig = FlowRig().start_show(titles=("One", "Two"))
     rig.press("ffwd")
-    rig.after(0.3)
+    rig.after(0.7)
     assert rig.ctl.take_commands() == [("jump_to", 1)]
     rig.ctl.call_done("jump_to")
     rig.ctl.on_position(0.0, 200.0, rig.clock(), track=1)
@@ -1957,9 +1961,6 @@ def test_sonos_window__progress_reads_no_room_and_is_none_inside_the_window(lagg
 # --- d106: nothing is posted while a hold bar is up --------------------------------------------------------
 
 import random as hr_random  # noqa: E402
-
-from PIL import Image as HrImage  # noqa: E402
-from PIL import ImageDraw as HrDraw  # noqa: E402
 
 from timemachine.ui import screens as hr_screens  # noqa: E402
 from timemachine.ui import theme as hr_theme  # noqa: E402
@@ -2371,7 +2372,7 @@ def test_ambient__ffwd_closes_it_and_skips_once_with_no_seek():
     old, posted = rig.ctl.screen, len(rig.renderer.posts)
     rig.press("ffwd")
     assert rig.ctl.state == "playing" and am_kinds(rig, posted)[0] == "Closing"
-    rig.after(0.3)
+    rig.after(0.7)
     rig.ctl.handle(InputEvent("repeat", "ffwd", rig.clock(), old))  # the held key goes on: not this screen
     rig.ctl.handle(InputEvent("hold", "ffwd", rig.clock(), old))
     assert am_commands(rig) == [("jump_to", 1)]
@@ -2427,7 +2428,6 @@ def test_ambient__a_slow_ambient_scene_turns_it_off_until_restart_and_other_name
 
 NT_SONOS = ("SONOS", "Can't find Kitchen", "Playing on this box instead.")
 NT_ROLLED = ("UPDATE", "Rolled back", "The last update was undone.")
-NT_MONTH = ("MENU", "Menus arrive in the next update", "Classic screen: tools/ui_switch.py classic")
 NT_NOWIFI = ("NO WI-FI", "Can't reach the archive", "Music resumes on its own")
 
 
@@ -2441,11 +2441,9 @@ def nt_raise(rig, kind):
     if kind == "sonos":
         rig.ctl.on_sonos_missing("Kitchen")
         rig.after(0.1)
-    elif kind == "rollback":
+    else:
         rig.ctl.on_rolled_back()
         rig.after(0.1)
-    else:
-        rig.press("month")
 
 
 def test_notices__sonos_missing_shows_4_s_on_the_first_screen_that_can_take_it():
@@ -2464,7 +2462,7 @@ def test_notices__sonos_missing_shows_4_s_on_the_first_screen_that_can_take_it()
     assert rig.ctl.state == "dial"  # shown once
 
 
-def test_notices__rolled_back_shows_5_s_and_month_4_s():
+def test_notices__rolled_back_shows_5_s_and_month_has_no_notice():
     rig = HoldRig().dial()
     rig.ctl.on_rolled_back()
     rig.after(0.1)
@@ -2474,30 +2472,30 @@ def test_notices__rolled_back_shows_5_s_and_month_4_s():
     rig.after(0.4)
     assert rig.ctl.state == "dial"
     rig.press("month")
-    assert nt_shows(rig, NT_MONTH)
-    rig.after(3.9)
-    assert rig.ctl.state == "notice"
-    rig.after(0.2)
+    assert rig.ctl.state == "menu"  # the Month notice is gone: Month opens the menu
+    rig.press("month")
     assert rig.ctl.state == "dial"
 
 
-def test_notices__month_shows_on_the_dial_and_on_both_playing_screens_and_its_hint_is_not_cut():
+def test_notices__month_opens_the_menu_on_the_dial_and_on_both_playing_screens_and_a_notice_ignores_it():
     for rig in (HoldRig().dial(), HoldRig().start_show()):
         rig.press("month")
-        assert nt_shows(rig, NT_MONTH)
+        assert rig.ctl.state == "menu" and not any(nt_shows(rig, t) for t in (NT_SONOS, NT_ROLLED, NT_NOWIFI))
     paused = HoldRig().start_show()
     paused.press("play_pause")
     assert paused.ctl.state == "paused"
     paused.press("month")
-    assert nt_shows(paused, NT_MONTH)
-    paused.after(4.1)
+    assert paused.ctl.state == "menu"
+    paused.press("month")
     assert paused.ctl.state == "paused"  # back on the screen it came from
-    draw = HrDraw.Draw(HrImage.new("RGB", (hr_screens.W, hr_screens.H)))
-    lines = hr_screens.wrap(draw, NT_MONTH[2], hr_theme.TEXT(12, "Medium"), hr_screens.W - 10, 2)
-    assert " ".join(lines) == NT_MONTH[2]  # the 42-character hint fits the two lines the screen gives it
+    noticed = HoldRig().dial()
+    noticed.ctl.on_rolled_back()
+    noticed.after(0.1)
+    noticed.press("month")  # a notice takes any control as a close, and Month opens nothing
+    assert noticed.ctl.state == "dial"
 
 
-@pytest.mark.parametrize("kind", ["sonos", "rollback", "month"])
+@pytest.mark.parametrize("kind", ["sonos", "rollback"])
 @pytest.mark.parametrize("control", HR_CONTROLS)
 def test_notices__any_control_closes_a_timed_notice_and_does_nothing_else(kind, control):
     rig = HoldRig().start_show()
@@ -2889,12 +2887,18 @@ def pre_built(kind, rotation=90, align=None):
     return p
 
 
+def pre_frames(kind):
+    """The frames built without a view: the record frames and Opening's scene frames, not the text frames."""
+    return list(pre_build.RECORD[kind]) + list(pre_build.SCENE[kind])
+
+
 def check_bytes_equal_live(kind, align=None):
     for rotation in (90, 270):
         p = pre_built(kind, rotation, align)
         assert p.ready and p.finished.is_set()
-        assert sorted(p.frames) == list(pre_build.RANGES[kind])
-        for i, got in p.frames.items():
+        assert sorted(p.frames) == pre_frames(kind)
+        for i in pre_build.RECORD[kind]:  # the text and scene frames are compared in test_ui_menus
+            got = p.frames[i]
             assert got == pre_display.pack_panel(pre_live(kind, i, p.angle_index), rotation), (kind, i, rotation)
 
 
@@ -2923,7 +2927,7 @@ def test_prebuilt__frames_are_built_on_the_builder_thread_and_not_the_renderer_t
         assert p.finished.wait(10)
     finally:
         b.stop()
-    assert names == ["ui-prebuild"] * len(pre_build.RANGES["Closing"])
+    assert names == ["ui-prebuild"] * len(pre_frames("Closing"))
     assert p.ready and not b._thread.is_alive()
 
 
@@ -2961,7 +2965,8 @@ def pre_spy(g, monkeypatch, kind):
     def spy(panel, *box):
         ok = real(panel, *box)
         calls.append(panel)
-        pre_panel_matches(g, pre_live(kind, pre_build.RANGES[kind][len(calls) - 1], 20))
+        if len(calls) <= len(pre_build.RECORD[kind]):  # the scene frames are compared in test_ui_menus
+            pre_panel_matches(g, pre_live(kind, pre_build.RECORD[kind][len(calls) - 1], 20))
         return ok
 
     monkeypatch.setattr(g.disp, "push_rotated", spy)
@@ -3002,7 +3007,7 @@ def test_prebuilt__landing_and_closing_push_their_built_frames_with_the_live_tex
     g.r.post(request_type(PRE_LIVE, p))
     for _ in range(40):
         pre_tick(g, fake_clock)
-    assert calls == [p.frames[i] for i in pre_build.RANGES[kind]]  # those frames and no others, in order
+    assert calls == [p.frames[i] for i in pre_build.RECORD[kind]]  # those frames and no others, in order
     assert g.errors == []
 
 
@@ -3049,7 +3054,7 @@ def test_prebuilt__an_opening_over_a_playing_spin_waits_for_its_angle_and_then_p
     pre_play(g, fake_clock, 4.0)
     assert len(held) == 1
     assert held[0] == pytest.approx(k * pre_anim.STEP % (2 * 3.141592653589793), abs=1e-6)  # started at the angle built for
-    assert calls == [p.frames[i] for i in pre_build.RANGES["Opening"]]
+    assert calls == [p.frame(i, PRE_LIVE) for i in pre_frames("Opening")]  # the scene frames carry the bar of the view
     assert g.errors == []
 
 PRE_APP_DATE = (5, 8, 1977)
@@ -3088,7 +3093,7 @@ def test_prebuilt__the_app_flow_pushes_the_landing_bytes_the_holder_built_with_t
         pre_play(g, fake_clock, 3.0)
         landing = next(r for r in posted if isinstance(r, pre_anim.Landing))
         assert landing.pre is holders["Landing"] and landing.show.track == "Scarlet Begonias"
-        built = [holders["Landing"].frames[i] for i in pre_build.RANGES["Landing"]]
+        built = [holders["Landing"].frames[i] for i in pre_build.RECORD["Landing"]]
         assert calls[:len(built)] == built and g.errors == []
     finally:
         builder.stop(2.0)
@@ -3120,7 +3125,7 @@ def test_prebuilt__the_app_flow_opens_on_the_built_angle_and_then_pushes_the_ope
         opening = next(r for r in posted if isinstance(r, pre_anim.Opening))
         assert opening.pre is holders["Opening"] and opening.align == holders["Opening"].angle_index
         assert held[0] == pytest.approx(opening.align * pre_anim.STEP % (2 * 3.141592653589793), abs=1e-6)
-        built = [holders["Opening"].frames[i] for i in pre_build.RANGES["Opening"]]
+        built = [holders["Opening"].frames[i] for i in pre_build.RECORD["Opening"]]
         assert [c for c in calls if c in built] == built and g.errors == []
     finally:
         builder.stop(2.0)
@@ -3141,32 +3146,43 @@ def pre_queue_rig(**settings):
 
 
 def pre_queued(builder):
-    return [p.kind for p in builder.queued]
+    """The kinds queued, each once, in the order they were first queued (a holder is queued again for new text)."""
+    return list(dict.fromkeys(p.kind for p in builder.queued))
 
 
-def test_prebuilt__the_landing_is_queued_at_the_play_dispatch_and_the_opening_and_closing_are_not():
+def pre_text_views(builder, kind):
+    """The text views of the holder of `kind`, in order: the holder's `view` is what its text frames build for."""
+    return [p.view for p in dict.fromkeys(builder.queued) if p.kind == kind and p.view is not None]
+
+
+def test_prebuilt__the_landing_is_queued_at_the_play_dispatch_and_its_text_when_the_track_is_known():
     app, builder = pre_queue_rig()
     assert pre_queued(builder) == []
     select(app)
-    assert pre_queued(builder) == ["Landing"]
+    assert pre_queued(builder) == ["Landing"] and pre_text_views(builder, "Landing") == []  # no track yet: record frames
     app.controller.on_playing(pre_app_tape())
     app.tick()
-    assert pre_queued(builder) == ["Landing"]  # the Landing the controller posts is the one already queued
+    assert pre_queued(builder) == ["Landing", "Opening"]  # the Opening's record and scene start with the show
+    (view,) = pre_text_views(builder, "Landing")
+    assert view.track == "Scarlet Begonias" and pre_text_views(builder, "Opening") == []
+    assert len({id(p) for p in builder.queued if p.kind == "Landing"}) == 1  # the same holder, asked again
 
 
-def test_prebuilt__the_opening_is_queued_3_s_before_the_ambient_delay_and_once_and_the_closing_when_it_opens():
+def test_prebuilt__the_opening_text_is_queued_3_s_before_the_ambient_delay_and_the_closing_when_it_opens():
     app, builder = pre_queue_rig(ambient_delay_s=10)
     select(app)
     app.controller.on_playing(pre_app_tape())
     app.clock.advance(6.9)
     app.tick()
-    assert pre_queued(builder) == ["Landing"]
+    assert pre_queued(builder) == ["Landing", "Opening"] and pre_text_views(builder, "Opening") == []
     app.clock.advance(0.2)  # 7.1 s idle: delay less 3 s
     app.tick()
     assert pre_queued(builder) == ["Landing", "Opening"]
+    assert [v.track for v in pre_text_views(builder, "Opening")] == ["Scarlet Begonias"]
+    queued = len(builder.queued)
     app.clock.advance(2.0)
     app.tick()
-    assert pre_queued(builder) == ["Landing", "Opening"] and app.controller.state == "playing"  # not asked twice
+    assert len(builder.queued) == queued and app.controller.state == "playing"  # not asked twice
     app.clock.advance(1.0)  # 10.1 s: Ambient opens
     app.tick()
     assert app.controller.state == "ambient" and pre_queued(builder) == ["Landing", "Opening", "Closing"]

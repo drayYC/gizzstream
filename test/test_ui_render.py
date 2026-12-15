@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw
 from timemachine.ui import anim
 from timemachine.ui import display as display_mod
 from timemachine.ui import render as render_mod
-from timemachine.ui import records, screens, theme, viz
+from timemachine.ui import prebuild, records, screens, theme, viz
 
 from . import ui_samples as samples
 
@@ -2324,12 +2324,29 @@ def test_strips__A2_travel(make_panel, fake_clock, trip):
             assert np.array_equal(g.disp.shown, display_mod.pack565(strip[i // 2])), f"frame {i}"
 
 
-def test_strips__A3_landing(make_panel, fake_clock, trip):
+def holder_of(kind, show, rotation=90):
+    """The frames of `kind` built ahead for `show`, as the builder makes them (no thread), or None for live frames."""
+    p = prebuild.Prebuilt(kind, show.collection, show.date, rotation)
+    b = prebuild.Builder(rotation)
+    b._jobs.put(p)
+    p.want_text(show)
+    while b.step():
+        pass
+    return p
+
+
+@pytest.fixture(params=["live", "prebuilt"])
+def ahead(request):
+    """Builds a holder for a kind, or gives None: each strip below runs both ways and must show the same pixels."""
+    return (lambda kind, show: holder_of(kind, show)) if request.param == "prebuilt" else (lambda kind, show: None)
+
+
+def test_strips__A3_landing(make_panel, fake_clock, trip, ahead):
     strip = samples.strip_frames("A3-landing")
     g = rig(make_panel, fake_clock)
     start_travel(g, fake_clock)
     panel_matches(g, trip[33])
-    g.r.post(anim.Landing(GD))
+    g.r.post(anim.Landing(GD, ahead("Landing", GD)))
     for i in range(16):
         g.r.step() if i == 0 else tick(g, fake_clock)
         assert np.array_equal(g.disp.shown, display_mod.pack565(strip[i])), f"frame {i}"
@@ -2790,10 +2807,10 @@ def opening_frames():
     return [screens.opening(GD, i, coasted(0.0, i), 0.0, home) for i in range(22)]
 
 
-def test_strips__A13_opening(make_panel, fake_clock, opening_frames):
+def test_strips__A13_opening(make_panel, fake_clock, opening_frames, ahead):
     strip = samples.strip_frames("A13-opening")
     g = rig(make_panel, fake_clock)
-    g.r.post(anim.Opening(GD))
+    g.r.post(anim.Opening(GD, ahead("Opening", GD)))
     for i in range(22):
         g.r.step() if i == 0 else tick(g, fake_clock)
         panel_matches(g, opening_frames[i])
@@ -2808,7 +2825,7 @@ def test_strips__A13_opening(make_panel, fake_clock, opening_frames):
     panel_matches(g, screens.ambient(GD, 0.05, screens.scene_for(GD)))
 
 
-def test_strips__A14_closing(make_panel, fake_clock):
+def test_strips__A14_closing(make_panel, fake_clock, ahead):
     strip = samples.strip_frames("A14-closing")
     g = rig(make_panel, fake_clock)
     g.r.post(anim.Ambient(GD))
@@ -2818,7 +2835,7 @@ def test_strips__A14_closing(make_panel, fake_clock):
         g.r.step()
     panel_matches(g, screens.ambient(GD, 3.0))
     last = g.r._picture().copy()
-    g.r.post(anim.Closing(GD))
+    g.r.post(anim.Closing(GD, ahead("Closing", GD)))
     for i in range(12):
         g.r.step() if i == 0 else tick(g, fake_clock)
         panel_matches(g, screens.closing(GD, i, i * STEP, last))
@@ -3340,7 +3357,8 @@ DEMO = ROOT / "tools" / "ui_demo.py"
 PI_BENCH = ROOT / "tools" / "pi_bench.py"
 STAT_LINE = (
     r"[A-Za-z]+( \(\d+\))?: \d+\.\d fps, draw \d+\.\d ms \(worst \d+\.\d\), "
-    r"push \d+\.\d ms \(worst \d+\.\d\), (20|15|10) fps tier, \d+ frames"
+    r"push \d+\.\d ms \(worst \d+\.\d\), wait \d+\.\d ms \(worst \d+\.\d\), skipped \d+, built \d+/\d+, "
+    r"(20|15|10) fps tier, \d+ frames"
 )
 HEADER_LINE = (
     r"rotation (90|270), offset [01], colour order (rgb|bgr), push path (block|image), brightness [0-9.]+, "
@@ -3447,7 +3465,8 @@ def test_demo_tour__a_swapped_step_is_seen(monkeypatch, tmp_path, capsys):
 def test_demo_tour__repeated_animations_keep_their_numbers(monkeypatch):
     demo = load_tool(DEMO, "ui_demo_repeats", monkeypatch)
     numbers = iter([{"frames": n, "fps": 20.0, "draw_avg_ms": 1.0, "draw_worst_ms": 2.0, "push_avg_ms": 1.0,
-                     "push_worst_ms": 2.0, "tier": 20} for n in (30, 12, 40)])
+                     "push_worst_ms": 2.0, "wait_avg_ms": 3.0, "wait_worst_ms": 4.0, "skipped": 0, "built": 0,
+                     "tier": 20} for n in (30, 12, 40)])
     renderer = SimpleNamespace(stats=lambda: {"animations": {"Spin": next(numbers)}}, post=lambda r: None)
     out = []
     beats = [demo.Beat("spin", lambda r: None, 0.0, "Spin") for _ in range(3)]
@@ -3464,8 +3483,9 @@ def test_demo_tour__repeated_animations_keep_their_numbers(monkeypatch):
         (["--rgb"], "bgr: true\npsychedelic_row: true\n", 90, 1, "rgb", "0.65", "block"),
         ([], "bgr: true\n", 90, 0, "bgr", "0.65", "block"),
         (["--stock", "--brightness", "1"], None, 90, 0, "rgb", "1", "image"),
+        (["--in-order"], None, 90, 0, "rgb", "0.65", "block"),
     ],
-    ids=["none", "flip-bgr-dim", "rgb-over-file", "bgr-file", "stock"],
+    ids=["none", "flip-bgr-dim", "rgb-over-file", "bgr-file", "stock", "in-order"],
 )
 def test_demo_flags(monkeypatch, tmp_path, capsys, argv, desc, rotation, offset, order, brightness, path):
     blocks = []

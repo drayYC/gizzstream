@@ -11,12 +11,11 @@ value of UI and nothing else from it. The restart is the one command the sudo ru
 This file does not import the timemachine package: it must work when the package cannot load.
 """
 import argparse
+import importlib.util
 import json
 import os
-import stat
 import subprocess
 import sys
-import tempfile
 
 OPTIONS_NAME = ".timemachine_options.txt"
 RESTART = ["sudo", "-n", "systemctl", "restart", "--no-block", "timemachine.service"]
@@ -44,24 +43,14 @@ def read_options(path):
     return options
 
 
-def write_options(path, options):
-    """Writes through a temp file in the folder of the real file (a symlink keeps its link), with the old file
-    mode, so the service never reads half a file."""
-    target = os.path.realpath(path)
-    try:
-        mode = stat.S_IMODE(os.stat(target).st_mode)
-    except FileNotFoundError:
-        mode = 0o600
-    fd, temp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".options-")
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(options, f, indent=1)
-        os.chmod(temp, mode)
-        os.replace(temp, target)
-    except BaseException:
-        if os.path.exists(temp):
-            os.unlink(temp)
-        raise
+def write_options(path, changes):
+    """Sets the keys of `changes` with the app's own helper, loaded by file path: the tool still imports nothing
+    from the package, which may be the thing that is broken."""
+    helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "timemachine", "ui", "optionsfile.py")
+    spec = importlib.util.spec_from_file_location("optionsfile", helper)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.update_options(path, changes)
 
 
 def main(argv=None, run=subprocess.run):
@@ -80,8 +69,7 @@ def main(argv=None, run=subprocess.run):
         print(f"{err}; nothing was changed", file=sys.stderr)
         return 2
     old = options.get("UI", "(not set)")
-    options["UI"] = args.ui
-    write_options(path, options)
+    write_options(path, {"UI": args.ui})
     print(f"UI: {old} -> {args.ui}")
     if args.no_restart:
         print("not restarted; the new screen starts at the next restart")

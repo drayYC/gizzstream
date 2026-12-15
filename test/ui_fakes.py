@@ -1,10 +1,12 @@
 """Shared fakes of the UI tests: the board and its Gpio driver, the recording renderer, a player that blocks
-until a test lets it go, and the app clock.
+until a test lets it go, the app clock, and the menu fakes (MenuRig, discovery, Info readers, the sudo runner
+and the restart hook).
 
-A helper, not a test file: pytest collects nothing from it. RecordingRenderer and BlockingPlayer raise
-NotImplementedError from `__getattr__` on a name they do not have, so a test cannot pass on something that did
-nothing. Gpio raises only the failures a test arms in `fail`; the other fakes have no such guard.
+A helper, not a test file: pytest collects nothing from it. RecordingRenderer, BlockingPlayer and the menu fakes
+raise NotImplementedError from `__getattr__` on a name they do not have, so a test cannot pass on something that
+did nothing. Gpio raises only the failures a test arms in `fail`; the other fakes have no such guard.
 """
+import datetime
 import queue
 import threading
 import time
@@ -13,7 +15,8 @@ import types
 from gpiozero import RotaryEncoder
 
 from timemachine import controls
-from timemachine.ui.input import BUTTONS, KNOBS, GpioInput
+from timemachine.ui import adapters, states
+from timemachine.ui.input import BUTTONS, KNOBS, GpioInput, InputEvent
 
 T0 = 1000.0
 HOLDS = ("select", "play_pause", "day", "ffwd", "rewind")  # the controls with a hold on the test screen
@@ -218,3 +221,203 @@ class BlockingPlayer:
 
     def __getattr__(self, name):  # only reached for a name this fake lacks
         raise NotImplementedError(f"BlockingPlayer has no {name}")
+
+
+# --- the menu fakes -----------------------------------------------------------------------------------------
+
+MENU_DATES = ("1969-03-05", "1969-03-12", "1969-05-20", "1971-06-01", "1972-05-08", "1977-05-08")
+MENU_TITLES = ("One", "Two", "Three", "Four", "Five", "Six")
+MENU_TWO = "1969-03-05"  # the one date of the rig with two tapes
+
+
+def menu_lookup(iso, shownum):
+    return "GratefulDead", f"Venue of {iso}"
+
+
+def menu_tapes_of(iso):
+    return tuple(f"gd{iso[:4]}.{iso}.sbd.src{i}.shnf" for i in range(2 if iso == MENU_TWO else 1))
+
+
+def menu_snapshot():
+    return adapters.Snapshot(MENU_DATES, {d: ("Grateful Dead",) for d in MENU_DATES},
+                             {d: 2 if d == MENU_TWO else 1 for d in MENU_DATES},
+                             tuple(sorted({int(d[:4]) for d in MENU_DATES})))
+
+
+class MenuRig:
+    """A Controller on the made-up clock and the recording renderer, driven by hand: no thread, no sleep.
+
+    The date `MENU_TWO` has two tapes, the settings are the ones the controller reads, and `run` moves the
+    player's position a second at a time. `settings` overrides any of them; `extra` goes to the Controller, so a
+    later task passes the seams it adds without a second rig."""
+
+    def __init__(self, extra=None, **settings):
+        values = {"seen_dial_hint": True, "visuals": True, "ambient_delay_s": 45, "bands": {}, **settings}
+        self.clock, self.renderer, self.pos = AppClock(), RecordingRenderer(), 0.0
+        self.ctl = states.Controller(self.renderer, self.clock, menu_lookup, types.SimpleNamespace(**values),
+                                     today=lambda: datetime.date(2026, 5, 8), tapes_of=menu_tapes_of,
+                                     **(extra or {}))
+
+    @property
+    def last(self):
+        return self.renderer.requests()[-1]
+
+    def event(self, kind, control, **kw):
+        return InputEvent(kind, control, self.clock(), self.ctl.screen, **kw)
+
+    def press(self, control):
+        self.ctl.handle(self.event("press", control))
+
+    def turn(self, control, direction=1, steps=1):
+        self.ctl.handle(self.event("turn", control, direction=direction, steps=steps))
+
+    def hold(self, control, kind="hold"):
+        self.ctl.handle(self.event(kind, control, label="HOLD"))
+
+    def after(self, seconds):
+        self.clock.advance(seconds)
+        self.ctl.step()
+
+    def dial(self, saved=None):
+        self.ctl.on_ip("192.168.1.9")
+        self.ctl.on_loaded(adapters.DateModel(menu_snapshot()), saved)
+        return self
+
+    def go_to(self, iso):
+        self.ctl.model.set_date(datetime.date.fromisoformat(iso))
+
+    def start_show(self, iso="1969-03-05", titles=MENU_TITLES):
+        """Dial the date, press Select, and let the player start: Playing with no call in flight."""
+        self.dial() if self.ctl.state == "boot" else None
+        self.go_to(iso)
+        self.press("select")
+        self.ctl.on_playing(states.Tape("GratefulDead", datetime.date.fromisoformat(iso), venue="The Hall",
+                                        titles=titles, sbd=True))
+        self.ctl.call_done("play")
+        self.ctl.take_commands()
+        self.ctl.on_position(0.0, 200.0, self.clock())
+        return self
+
+    def run(self, seconds, track=None):
+        """One second at a time, with the player reporting a position that moves."""
+        for _ in range(int(seconds)):
+            self.clock.advance(1.0)
+            self.pos += 1.0
+            self.ctl.on_position(self.pos, 200.0, self.clock(), track)
+            self.ctl.step()
+
+    def commands(self):
+        """The commands the controller emitted since the last call, oldest first."""
+        return self.ctl.take_commands()
+
+
+class FakeDiscovery:
+    """Stands in for `sonos.find_rooms`: records each search and returns `rooms` at its end.
+
+    A test reports rooms early by hand with `report(names, search)`, as the search thread would through
+    `on_found`; `error` makes the search raise instead. `log` is a shared list that keeps the order of calls
+    across fakes."""
+
+    def __init__(self, rooms=(), error=None, log=None):
+        self.rooms, self.error, self.log = list(rooms), error, log if log is not None else []
+        self.searches, self.callbacks = [], []
+
+    def __call__(self, *args, on_found=None, **kwargs):
+        self.searches.append((args, kwargs))
+        self.callbacks.append(on_found)
+        self.log.append(("discover",))
+        if self.error:
+            raise self.error
+        return list(self.rooms)
+
+    def report(self, names, search=-1):
+        callback = self.callbacks[search]
+        assert callback is not None, "the search was started with no on_found"
+        callback(list(names))
+
+    def __getattr__(self, name):  # only reached for a name this fake lacks
+        raise NotImplementedError(f"FakeDiscovery has no {name}")
+
+
+class FakeInfoReaders:
+    """The four Info readers (`wifi`, `ip`, `version`, `mac`) with made-up values.
+
+    `fail[name]` is an exception to raise; `block[name]` is an Event the reader waits on, so a test can hold one
+    reader for as long as it likes without a sleep. `calls` keeps `(name, thread name)`, so a test can see that
+    no reader ran on `ui-app`."""
+
+    NAMES = ("wifi", "ip", "version", "mac")
+
+    def __init__(self, log=None):
+        self.values = {"wifi": "Test-Net", "ip": "10.0.0.2", "version": "gizzstream v0.0 (abc1234)",
+                       "mac": "02:00:00:00:00:01"}
+        self.fail, self.block, self.calls = {}, {}, []
+        self.log = log if log is not None else []
+
+    def _read(self, name):
+        self.calls.append((name, threading.current_thread().name))
+        self.log.append(("info", name))
+        if name in self.block:
+            assert self.block[name].wait(LIMIT), f"{name} was never released"
+        if name in self.fail:
+            raise self.fail[name]
+        return self.values[name]
+
+    def wifi(self):
+        return self._read("wifi")
+
+    def ip(self):
+        return self._read("ip")
+
+    def version(self):
+        return self._read("version")
+
+    def mac(self):
+        return self._read("mac")
+
+    def __getattr__(self, name):  # only reached for a name this fake lacks
+        raise NotImplementedError(f"FakeInfoReaders has no {name}")
+
+
+class FakeSudo:
+    """Stands in for the app's `run`: records each argv list and never starts a process.
+
+    It takes an argv list and no shell, and raises on anything else, so a test cannot pass on a shell string.
+    `code` is the exit code it returns; `error` makes it raise (an OSError acts out a missing `sudo`)."""
+
+    def __init__(self, code=0, error=None, log=None):
+        self.code, self.error, self.calls = code, error, []
+        self.log = log if log is not None else []
+
+    def __call__(self, argv, **kwargs):
+        if not isinstance(argv, list):
+            raise TypeError(f"FakeSudo takes an argv list, not {type(argv).__name__}")
+        if kwargs.get("shell"):
+            raise TypeError("FakeSudo takes no shell")
+        self.calls.append((list(argv), kwargs))
+        self.log.append(("run", list(argv)))
+        if self.error:
+            raise self.error
+        return types.SimpleNamespace(returncode=self.code)
+
+    @property
+    def argvs(self):
+        return [argv for argv, _ in self.calls]
+
+    def __getattr__(self, name):  # only reached for a name this fake lacks
+        raise NotImplementedError(f"FakeSudo has no {name}")
+
+
+class FakeRestart:
+    """Stands in for the restart hook (`os.execv` in the app): counts the calls and never replaces the process."""
+
+    def __init__(self, log=None):
+        self.calls = 0
+        self.log = log if log is not None else []
+
+    def __call__(self):
+        self.calls += 1
+        self.log.append(("restart",))
+
+    def __getattr__(self, name):  # only reached for a name this fake lacks
+        raise NotImplementedError(f"FakeRestart has no {name}")

@@ -307,6 +307,9 @@ a chat, an issue or an email.
 
 ## gizzstream additions
 
+These describe the classic screen's menu. The new screen's menu is described under
+**The new screen and the classic screen**.
+
 - **Artist menu.** Press the Month knob for the menu, choose **Artist**, then pick
   **All** or one artist with the Year knob and press Select. The choice is saved
   to `COLLECTIONS` in `~/.timemachine_options.txt` and the program restarts itself
@@ -338,7 +341,9 @@ The box can play through a Sonos room instead of its own audio output.
    `Searching...`, then a list: **Cancel**, **This box**, and each Sonos room found.
    Pick a room with the Year knob and press Select. The box restarts and plays in
    that room from then on. Pick **This box** to go back to the jack. The choice is
-   saved in `SONOS_SPEAKER` in `~/.timemachine_options.txt`.
+   saved in `SONOS_SPEAKER` in `~/.timemachine_options.txt`. On the new screen the list
+   is **This box**, the rooms, **Search again** and **Back**, and the switch happens in
+   place with no restart. These steps describe the classic screen.
 4. If the saved room cannot be found when the box starts (the speaker is off, or
    the network is not up), the box plays on its own audio output and shows
    `Sonos <room> not found` for a few seconds. The saved name is kept, so the next
@@ -353,23 +358,25 @@ What to expect:
   The screen says `No Audio` and goes back to the show that was loaded before.
   They still play on the box's own audio output.
 
-## Trying the new screen
+## The new screen and the classic screen
 
-The new screen is chosen by the option `UI` in `~/.timemachine_options.txt`. `classic` is the
-default and is what a box runs until you switch. The archive, the players and Sonos are the
-same code on both screens.
+The screen is chosen by the option `UI` in `~/.timemachine_options.txt`. The new screen
+(`gizz`) is the default: a box with no `UI` key runs it. A file that says `classic` keeps the
+classic screen, as a choice. The archive, the players and Sonos are the same code on both
+screens.
 
 1. Get a version that holds the new screen onto the box (see **Updates**), and make sure the
-   password-free rule is installed. The switch uses it to restart the service.
-2. Switch to the new screen. This sets `UI` to `gizz`, keeps every other option and restarts
-   the service:
+   password-free rule is installed. The switch, and the new menu's Update, Restart and Shut down,
+   use it.
+2. Go back to classic when you need it. This sets `UI` to `classic`, keeps every other option and
+   restarts the service:
    ```
    cd ~/gizzstream
-   ~/tm-env/bin/python tools/ui_switch.py gizz
-   ```
-3. Switch back:
-   ```
    ~/tm-env/bin/python tools/ui_switch.py classic
+   ```
+3. Switch to the new screen again:
+   ```
+   ~/tm-env/bin/python tools/ui_switch.py gizz
    ```
 
 The tool prints the old and new value of `UI` and whether it restarted. `--no-restart` only
@@ -380,9 +387,12 @@ writes the key; the screen changes at the next start. If it says the restart was
 What to expect on `gizz`:
 
 - The box boots, browses, plays, pauses, skips and sleeps on the new screens. The Month knob press
-  shows a short notice, because the menus are not built yet. That means no Artist, Speaker,
-  Update code, Shutdown or Restart on the box itself. Switch back to `classic` to use them.
-- Stop hold, Year hold and Month hold do nothing. Update over SSH as described in **Updates**.
+  opens the menu: Artist, Speaker, Random show, Tapes, Visuals, Info, Update, Restart and Shut
+  down. Music keeps playing while it is open. Month goes back, Stop closes it, and so does 30 s
+  with no input.
+- Speaker switches live: the music carries on in the new room or on the box's jack at the same
+  track, with no restart. Artist still restarts the program.
+- Stop hold, Year hold and Month hold do nothing. Update is a menu row; over SSH, see **Updates**.
 - Settings are in `~/.gizzstream/ui.json` (brightness, ambient delay, frame rate). The file is
   optional. See `docs/UI.md`, "The app".
 - To time the screen on the panel, stop the service first, then run the demo:

@@ -16,8 +16,9 @@ import random
 from collections import namedtuple
 from dataclasses import dataclass, replace
 
-from . import screens, theme
-from .anim import Ambient, Boot, Closing, Collecting, Dial, Landing, Opening, RandomTrip, Spin, Static, Travel
+from . import menus, screens, theme
+from .anim import (Ambient, Boot, Closing, Collecting, Dial, Landing, ListMenu, Opening, RandomTrip, ShutDown, Spin,
+                   Static, Travel)
 from .screens import ShowView
 
 # Seconds.
@@ -28,8 +29,8 @@ IDLE_RESET = 30.0  # a Dial with a show playing goes back to it
 NO_AUDIO = 20.0  # a show that has not started playing by now cannot be played
 STALL = 3.0  # no movement of the position for this long while playing is OFFLINE
 CHIP_SHOWN = 1.5  # the seek chip stays this long after the last seek
-COALESCE = 0.25  # skips are sent this long after the last tap
-DISAGREE = 3.0  # the player's track is shown if it still differs this long after a jump
+COALESCE = 0.6  # skips are sent this long after the last tap
+JUMP_WINDOW = 4.0  # after the newest jump returns, only presses move the track; equals sonos.SKIP_TRUST_SECONDS
 SAVE_EVERY = 5.0
 FLASH = 0.15  # the Dial's "no show" blink
 SEEK_AHEAD, SEEK_BACK = 30.0, -15.0
@@ -40,6 +41,14 @@ CLOSE_WAIT = 0.6 # a paused or stopped Spin waits this long for Closing, which a
 AMBIENT_STEP = 180.0  # a new ambient scene this often when no track change brought one
 CAPTION_SHOWN = 7.0  # the track name stays on ambient for this long
 TAPES_IDLE = 30.0  # the tape list closes after this long without input
+MENU_IDLE = 30.0  # so do the menu levels that wait for a choice
+INFO_SHOWN = 60.0  # Info closes after this long, to the menu
+SHUTDOWN_SECONDS = 2.6  # ShutDown's 40 frames at 20 a second, then the light's 0.6 s fade; the power-off waits for it
+REFUSED_SECONDS = 4.0  # "Couldn't restart" stays this long, then the menu
+SWITCHED_SECONDS = 2.0  # "Speaker changed" stays this long, then the screen the menu came from
+SWITCH_FAILED_SECONDS = 4.0  # "Couldn't switch" stays this long, then the speaker list
+UPDATE_FIRST = "Checking..."  # the updater's own first text, shown before its worker has said anything
+UPDATE_WORKING, UPDATE_DONE = "One moment", "Press any button"  # the line under the status while it works, and after
 RETRY_EVERY = 10.0  # S19: the load is tried again this often
 TRIP_YEARS = 20  # the years RANDOM SHOW runs through before it settles
 CONTROLS = ("select", "play_pause", "stop", "ffwd", "rewind", "month", "day", "year")
@@ -48,14 +57,13 @@ CONTROLS = ("select", "play_pause", "stop", "ffwd", "rewind", "month", "day", "y
 NOTICES = {
     "sonos": (4.0, "SONOS", "Can't find {room}", "Playing on this box instead."),
     "rollback": (5.0, "UPDATE", "Rolled back", "The last update was undone."),
-    "month": (4.0, "MENU", "Menus arrive in the next update", "Classic screen: tools/ui_switch.py classic"),
     "nowifi": (None, "NO WI-FI", "Can't reach the archive", "Music resumes on its own"),
 }
 
 FLASH_STEPS = (0.0, FLASH, 2 * FLASH, 3 * FLASH)  # flash_off on, off, on, off
 HOT = {"month": 0, "day": 1, "year": 2}
 PART = {"month": "m", "day": "d", "year": "y"}
-COUNTED = ("play", "stop", "pause", "resume", "jump_to", "seek")  # commands whose return the player reports
+COUNTED = ("play", "stop", "pause", "resume", "jump_to", "seek", "switch")  # commands whose return the player reports
 
 
 @dataclass(frozen=True)
@@ -94,7 +102,9 @@ class Controller:
     date without taking the archive lock; `settings` has `seen_dial_hint`, `visuals`, `ambient_delay_s` and
     `bands`; `today()` is the day for TODAY IN HISTORY. `tapes_of(iso)` gives the identifiers of the tapes of a
     date in archive order, and `rng` picks the RANDOM SHOW; both are seams for the app and the tests.
-    `pre_for(kind, view)` gives the pre-built frames ("landing", "opening", "closing") or None.
+    `pre_for(kind, view)` gives the pre-built frames ("landing", "opening", "closing") or None, and starts
+    building the text frames for that view. `pre_ahead(kind, view)` only starts the frames that need no
+    text (the record and the scene), for a moment when the track is not known yet.
 
     The hold bar belongs to the controller: it calls `renderer.hold`, and `renderer.release` when the bar ends
     with nothing newer to show, so the app must not."""
@@ -104,9 +114,11 @@ class Controller:
     TURN = {}
 
     def __init__(self, renderer, clock, lookup, settings=None, today=datetime.date.today, tapes_of=None, rng=None,
-                 pre_for=None):
+                 pre_for=None, artists_of=None, pre_ahead=None):
         self.renderer, self.clock, self.lookup, self.today = renderer, clock, lookup, today
-        self.pre_for = pre_for
+        self.pre_for, self.pre_ahead = pre_for, pre_ahead
+        self.artists_of = artists_of  # iso -> the artist of each tape row, so a tape of another band shows its band
+        self._power_at = None  # when ShutDown has run its course and the power-off may go
         self.hint = bool(settings is not None and not settings.seen_dial_hint)
         self.visuals = getattr(settings, "visuals", True)
         self.ambient_delay = getattr(settings, "ambient_delay_s", 45.0)
@@ -132,6 +144,11 @@ class Controller:
         self._spin_at = None
         self._notice, self._queued, self._retry_at = None, [], None
         self._tapes, self._sleeping_from = None, None
+        # What the app tells the menus: the installed and the chosen collections, the output, the rooms found.
+        self.menus, self._confirm = menus.Menus(), None
+        self.installed, self.chosen, self.speaker, self.rooms = (), (), "This box", ()
+        self._search, self._searching, self._switch = 0, False, None  # the newest search, whether it runs, the output asked for
+        self._info, self._update_final = {}, False  # the Info values read so far; whether Update has its last text
         self._post(Boot())
 
     # ------------------------------------------------------------------ what the app reads
@@ -239,8 +256,11 @@ class Controller:
             self._retry_at, self._notice = None, None
             self.model.set_date(tape.date, tape.shownum)  # a tape picked from the list may be another artist's
             self._enter("playing")
-            self._post(Landing(self._view(now), self._pre("landing", self._view(now))))
-            self._last_view = self._view(now)
+            view = self._view(now)
+            self._post(Landing(view, self._pre("landing", view)))  # the track is known now: its text frames build
+            if self.visuals and not self._ambient_off:
+                self._ahead("opening", view)  # the record and the scene are built while the show plays
+            self._last_view = view
             self._last_post = now
         elif self.state == "dial":
             self._post_dial(settled=self._settled, hot=self._hot)
@@ -273,6 +293,8 @@ class Controller:
             self.play_state = "ended"
             self._enter("paused")
             self._post_play(self.clock(), bump=True)
+        elif self.tape and self.state in menus.LEVELS:
+            self.play_state = "ended"  # the origin is drawn from this when the menu closes
 
     def on_external_pause(self, paused):
         """The room was paused or resumed from outside (the Sonos app)."""
@@ -295,7 +317,7 @@ class Controller:
             self._pending[name] -= 1
         self._reset_stall(now)
         if name == "jump_to":
-            self._verify_at = now + DISAGREE
+            self._verify_at = now + JUMP_WINDOW  # the newest return moves the window on
 
     # ------------------------------------------------------------------ input
 
@@ -349,9 +371,14 @@ class Controller:
                 self._cant_play(now)
             else:
                 self._cancel_load()
-        if self._next_save is not None and now >= self._next_save:
+        if self._next_save is not None and now >= self._next_save and not self._player_stopping():
             self._next_save = now + SAVE_EVERY
             self._emit("save", counted=False)
+
+    def _player_stopping(self):
+        """Restart, Shut down and a change of band stop the player: a save queued after that stop would write track
+        0 paused over the good save. A change of speaker goes on saving: its player plays on."""
+        return self.state == "power" or (self.state == "switching" and self._switch is None)
 
     # ------------------------------------------------------------------ screens
 
@@ -375,7 +402,9 @@ class Controller:
 
     def _tapes_here(self, state):
         """The tape identifiers of the date this screen is about: the playing show's, or the Dial's."""
-        iso = self._focus_iso(state)
+        return self._tapes_at(self._focus_iso(state))
+
+    def _tapes_at(self, iso):
         if iso is None:
             return ()
         if self.tapes_of is not None:
@@ -383,7 +412,7 @@ class Controller:
         return tuple(f"tape{i + 1}" for i in range(self.model.snap.tapes.get(iso, 0)))
 
     def _focus_iso(self, state):
-        if state in ("playing", "paused") and self.tape:
+        if state in ("playing", "paused", "ambient") and self.tape:
             return self.tape.date.isoformat()
         return self.model.fmtdate() if self.model is not None else None
 
@@ -431,6 +460,8 @@ class Controller:
                  flash_off=self._flash_off),
             knob=knob,
         )
+        if settled and has and self.state == "dial":  # a date that rests may be picked next: its Landing starts building
+            self._ahead("landing", show)
 
     def _playing(self):
         return bool(self.tape) and self.play_state in ("play", "pause")
@@ -510,6 +541,7 @@ class Controller:
         `tape` is the row of the tape list, which then names the tape; `shownum` names the artist otherwise."""
         m = self.model
         collection, venue = self.lookup(iso, shownum)
+        collection = self._row_collection(iso, tape, collection)
         date = datetime.date.fromisoformat(iso)
         show = ShowView(collection, (date.month, date.day, date.year), venue, tapes=m.snap.tapes.get(iso, 1))
         from_year = self.tape.date.year if self.tape else m.first_year
@@ -520,6 +552,13 @@ class Controller:
         self._enter("travel")
         self._emit_play()
         self._post(trip)
+
+    def _row_collection(self, iso, row, default):
+        """The band of tape row `row` of a date; `default` when no row is named or the app does not know it yet."""
+        if row is None or self.artists_of is None:
+            return default
+        bands = self.artists_of(iso)
+        return bands[row] if 0 <= row < len(bands) and bands[row] else default
 
     def _emit_play(self):
         want = self.loading
@@ -608,9 +647,11 @@ class Controller:
             return
         if self._burst is not None:
             self._flush_skip(now)
-        if self._verify_at is not None and now >= self._verify_at:
+        # A jump still running (or a burst still open) holds the check: its own return sets a later one.
+        if (self._verify_at is not None and now >= self._verify_at and self._burst is None
+                and not self._pending.get("jump_to")):
             self._verify_at = None
-            if self._burst is None and self._player_track is not None and self._player_track != self.track:
+            if self._player_track is not None and self._player_track != self.track:
                 self.track = self._player_track
                 self._pos, self._read_at = 0.0, now
         judged = self.play_state == "play" and self._known and not self.busy
@@ -623,7 +664,8 @@ class Controller:
         if self.state in ("playing", "paused", "ambient"):
             self._post_play(now)
 
-    def _toggle(self, e, now):
+    def _toggle(self, e, now, show=True):
+        """Play or pause. `show` False is a menu's: the command goes out and the facts change, the screen stays."""
         if not self.tape:
             return
         if self.play_state == "play":
@@ -633,6 +675,8 @@ class Controller:
             self._emit("resume")
             self.play_state = "play"
             self._reset_stall(now)
+        if not show:
+            return
         if self.state == "dial":
             self._labels = self._labels_for("dial")
             self._post_dial(hot=self._hot, settled=self._settled)
@@ -649,7 +693,7 @@ class Controller:
         self._enter("paused")
         self._post_play(now, bump=True)
 
-    def _tap_skip(self, e, now):
+    def _tap_skip(self, e, now, show=True):
         if not self.tape:
             return
         b = self._burst
@@ -660,7 +704,8 @@ class Controller:
         if self._sends(b):
             self.track = self._target(b)
             self._pos, self._read_at, self.offline = 0.0, now, False
-            self._post_play(now)
+            if show:
+                self._post_play(now)
         self._flush_skip(now)
 
     def _target(self, b):
@@ -696,7 +741,11 @@ class Controller:
 
     def _show_state(self, state, now):
         """Draw again the screen that a menu, a notice or sleep came from."""
-        if state in ("playing", "paused") and self.tape:
+        if state == "ambient" and self.tape and self.visuals and not self._ambient_off and self.play_state == "play":
+            self._enter("ambient")  # the scene comes back as a cut: the menu opened over it with no Closing
+            self._amb_track, self._amb_last = self.track, now
+            self._post_ambient(now, False, knob=True)
+        elif state in ("playing", "paused", "ambient") and self.tape:
             self._enter("playing" if self.play_state == "play" else "paused")
             self._post_play(now, bump=True)
         else:
@@ -704,18 +753,23 @@ class Controller:
             self._post_dial(settled=True)
 
     def _hold_select(self, e, now):
-        iso, ids = self._focus_iso(self.state), self._tapes_here(self.state)
+        self._open_tapes(self.state, self.state)
+
+    def _open_tapes(self, state, left):
+        """The tape list of the date `state` is about, closing to `left`."""
+        iso, ids = self._focus_iso(state), self._tapes_here(state)
         if len(ids) < 2:
             return
         playing = self.tape.index if self.tape and self.tape.date.isoformat() == iso else None
         sel = playing if playing is not None and playing < len(ids) else 0
-        self._tapes = TapeList(iso, ids, sel, self.state, playing)
+        self._tapes = TapeList(iso, ids, sel, left, playing)
         self._enter("tapes")
         self._post_tapes()
 
     def _post_tapes(self, knob=False):
         t = self._tapes
-        acc = theme.band(self.lookup(t.iso, min(t.sel, len(t.ids) - 1))[0], self.bands)[1]
+        row = min(t.sel, len(t.ids) - 1)
+        acc = theme.band(self._row_collection(t.iso, row, self.lookup(t.iso, row)[0]), self.bands)[1]
         self._post(Static("Tapes", lambda: screens.tape_list(t.ids, t.sel, acc, t.playing)), knob=knob)
 
     def _tapes_turn(self, e, now):
@@ -736,7 +790,7 @@ class Controller:
             self._start_travel(t.iso, 0, now, tape=t.sel)
 
     def _tapes_close(self, e, now):
-        self._show_state(self._tapes.left, now)
+        self._return(self._tapes.left, now)
 
     def _hold_play(self, e, now):
         dates = self.model.dates
@@ -772,6 +826,11 @@ class Controller:
     def _pre(self, kind, view):
         return self.pre_for(kind, view) if self.pre_for is not None else None
 
+    def _ahead(self, kind, view):
+        """Start building what a transition needs of a show before its text is known."""
+        if self.pre_ahead is not None:
+            self.pre_ahead(kind, view)
+
     def _ambient_due(self, now):
         return (self.state == "playing" and self.visuals and not self._ambient_off and self.tape
                 and self._bar is None and now - max(self._touched, self._entered) >= self.ambient_delay)
@@ -794,15 +853,16 @@ class Controller:
         self._post(Opening(view, self._pre("opening", view)))
         self._post(Ambient(view, 0))
 
-    def _post_ambient(self, now, caption):
+    def _post_ambient(self, now, caption, knob=False):
         view = self._view(now)
         self._last_view, self._last_post = view, now
         self._caption_until = now + CAPTION_SHOWN if caption else 0.0
-        self._post(Ambient(view, self._amb_step, caption))
+        self._post(Ambient(view, self._amb_step, caption), knob=knob)
 
     def _step_ambient(self, now):
         if self.track != self._amb_track:
             self._amb_track, self._amb_last, self._amb_step = self.track, now, self._amb_step + 1
+            self._pre("closing", self._view(now))  # the way out names the new track
             self._post_ambient(now, True)
         elif now - self._amb_last >= AMBIENT_STEP:
             self._amb_last, self._amb_step = now, self._amb_step + 1
@@ -816,14 +876,17 @@ class Controller:
             self._spin_at = now + CLOSE_WAIT
 
     def _ambient_press(self, e, now):
-        """Any control closes the ambient screen and does what it does on Playing; Month only closes."""
-        method = None if e.control == "month" else self.PRESS["playing"].get(e.control)
+        """Any control closes the ambient screen and does what it does on Playing; Month opens the menu over it."""
+        if e.control == "month":
+            self._menu_open(e, now)  # a cut: Closing does not run, so no Spin waits for it
+            return
+        method = self.PRESS["playing"].get(e.control)
         self._close_ambient(now)
         self._enter("playing")
         if method:
             getattr(self, method)(e, now)
 
-    # ---- Notices (S17, S19, Rolled back, Month)
+    # ---- Notices (S17, S19, Rolled back, and the menus' own)
 
     def _arriving(self):
         """A load is on its way to Playing: Travel, or the No Wi-Fi notice over it."""
@@ -831,20 +894,328 @@ class Controller:
 
     def _show_notice(self, kind, now, room="", left=None):
         seconds, title, message, hint = NOTICES[kind]
+        self.show_notice(title, message.format(room=room), hint, seconds, left, kind=kind)
+
+    def show_notice(self, title, message, hint, seconds, left=None, color=None, kind="text"):
+        """A notice with its own text, for `seconds` (None: until a control), then back to `left`: a screen
+        name or a menu level. Any control closes it."""
+        now = self.clock()
         self._notice = Notice(kind, left or self.state, None if seconds is None else now + seconds)
         self._enter("notice")
-        message = message.format(room=room)
-        self._post(Static("Notice", lambda: screens.notice(title, message, hint)))
+        args = (title, message, hint) if color is None else (title, message, hint, color)
+        self._post(Static("Notice", lambda: screens.notice(*args)))
 
-    def _month(self, e, now):
-        self._show_notice("month", now)
+    def _return(self, left, now):
+        """Back to what a notice, the tape list or a menu level came from: a menu level, or a screen."""
+        if left in menus.LEVELS:
+            self._enter(left)
+            self._post_level(left)
+        else:
+            self._show_state(left, now)
 
     def _notice_close(self, e, now):
         n, self._notice = self._notice, None
         if n.kind == "nowifi":
             self._retry_at = None
             self._cancel_load()
-        self._show_state(n.left, now)
+        self._return(n.left, now)
+
+    # ---- The menu (S10) and the levels under it
+
+    def _menu_open(self, e, now):
+        """Month on the Dial, a Playing screen or Ambient: S10, on its first row. Nothing is sent to the player."""
+        origin = self.state
+        self.menus.open(origin)
+        self._enter("menu")
+        self._post_level("menu", knob=origin == "ambient")
+
+    def _menu_iso(self):
+        """The date TAPES is about: the Dial's when the menu opened from the Dial, else the playing show's."""
+        return self._focus_iso(self.menus.origin)
+
+    def _menu_facts(self):
+        """The rows of S10, from the facts as they are now."""
+        iso = self._menu_iso()
+        count = len(self._tapes_at(iso)) if iso in self.model.snap.tapes else 0
+        band = menus.band_label(self.installed, self.chosen, self.bands)
+        return menus.main_rows(band, self.speaker, count, iso, self.visuals)
+
+    def _level_rows(self, level):
+        if level == "menu":
+            return self._menu_facts()
+        if level == "artist":
+            return menus.artist_rows(self.installed, self.bands)
+        if level == "speaker":
+            return menus.speaker_rows(self.rooms, self._searching)
+        return menus.confirm_rows(menus.CONFIRMS[self._confirm][3])
+
+    def _level_accent(self):
+        origin = self.menus.origin
+        if self.tape and origin in ("playing", "paused", "ambient"):
+            collection = self.tape.collection
+        else:
+            collection = self.lookup(self.model.fmtdate(), self.model.shownum)[0]
+        return theme.band(collection, self.bands)[1]
+
+    def _post_level(self, level, knob=False):
+        """Draw `level` with the row it had. Info, Update and the screens after them are drawn by their own."""
+        if level in ("info", "update", "switching", "power"):
+            return
+        rows, sel, acc = self._level_rows(level), self.menus.at(level), self._level_accent()
+        if level == "menu":
+            request = Static("Menu", lambda: screens.main_menu(rows, sel, acc))
+        elif level == "confirm":
+            title, question, note, yes = menus.CONFIRMS[self._confirm]
+            request = Static("Confirm", lambda: screens.confirm(title, question, note, yes, sel, acc))
+        else:
+            current = self._artist_current() if level == "artist" else self._speaker_current(rows)
+            request = ListMenu(level.title(), rows, sel, acc, current)
+        self._post(request, knob=knob)
+
+    def _speaker_current(self, rows):
+        """The text of the row of the output now in use, as that row is written (THIS BOX is upper case)."""
+        return next((r.text for r in rows if r.kind == "item" and r.text.upper() == self.speaker.upper()), None)
+
+    def _menu_turn(self, e, now):
+        """One row per detent, whatever `steps` says."""
+        if self.menus.move(self.state, self._level_rows(self.state), e.direction):
+            self._post_level(self.state, knob=True)
+
+    def _menu_close(self, e, now):
+        """Month on S10, Stop anywhere: the screen the menu came from, drawn from the facts as they are now."""
+        self._show_state(self.menus.origin, now)
+
+    def _menu_back(self, e, now):
+        """Month one level down goes up one level, to S10."""
+        self._return("menu", now)
+
+    def _menu_toggle(self, e, now):
+        self._toggle(e, now, show=False)
+
+    def _menu_skip(self, e, now):
+        self._tap_skip(e, now, show=False)
+
+    def _menu_choose(self, e, now):
+        rows = self._level_rows("menu")
+        row = rows[self.menus.at("menu")]
+        if row.kind in menus.SKIPPED_KINDS:
+            return
+        getattr(self, "_row_" + dict(menus.MAIN)[row.text])(e, now)
+
+    def _artist_current(self):
+        return menus.current_band(self.installed, self.chosen, self.bands)
+
+    def _row_artist(self, e, now):
+        rows = self._level_rows("artist")
+        self.menus.sel["artist"] = next((i for i, r in enumerate(rows) if r.text == self._artist_current()), 0)
+        self._enter("artist")
+        self._post_level("artist")
+
+    def _row_speaker(self, e, now):
+        """S16 opens on the output in use and starts a search for rooms; the rooms of an earlier search are dropped."""
+        self._search_start()
+        rows = self._level_rows("speaker")
+        self.menus.sel["speaker"] = next((i for i, r in enumerate(rows) if r.text.upper() == self.speaker.upper()), 0)
+        self._enter("speaker")
+        self._post_level("speaker")
+
+    def _search_start(self):
+        """A new search: its number is the only one whose rooms are taken. The search runs on ui-menu."""
+        self._search += 1
+        self.rooms, self._searching = (), True
+        self._emit("discover", self._search, counted=False)
+
+    def on_rooms(self, search, names, done):
+        """Rooms of search number `search`, every one found so far in the order found. A superseded search is dropped.
+        On S16 the highlight stays on the row it was on while the rows around it change."""
+        if search != self._search:
+            return
+        keep = None
+        if self.state == "speaker":
+            rows = self._level_rows("speaker")
+            keep = rows[min(self.menus.at("speaker"), len(rows) - 1)].text
+        self.rooms, self._searching = tuple(names), not done
+        if self.state != "speaker":
+            return
+        rows = self._level_rows("speaker")
+        at = next((i for i, r in enumerate(rows) if r.text == keep and r.kind not in menus.SKIPPED_KINDS), None)
+        if at is None:
+            at = menus.next_row(rows, min(self.menus.at("speaker"), len(rows) - 1), -1)
+        self.menus.sel["speaker"] = at
+        self._post_level("speaker", knob=True)
+
+    def _row_random(self, e, now):
+        self._hold_play(e, now)
+
+    def _row_tapes(self, e, now):
+        self._open_tapes(self.menus.origin, "menu")
+
+    def _row_visuals(self, e, now):
+        self.visuals = not self.visuals
+        self._emit("visuals", self.visuals, counted=False)
+        self._post_level("menu", knob=True)
+
+    def _row_info(self, e, now):
+        self._info = {}
+        self._enter("info")
+        self._emit("info", counted=False)
+        self._post_info()
+
+    def _post_info(self, knob=False):
+        values = dict(self._info)
+        self._post(Static("Info", lambda: screens.info(menus.info_pairs(values))), knob=knob)
+
+    def on_info(self, field, value):
+        """One Info value is known (or has failed: the reader's worker sends the words for that). Only Info shows it."""
+        if self.state == "info" and field in menus.INFO_FIELDS:
+            self._info[field] = value
+            self._post_info(knob=True)
+
+    def _row_update(self, e, now):
+        self._update_final = False
+        self._enter("update")
+        self._emit("update", counted=False)
+        self._post(Boot(("UPDATE",), UPDATE_FIRST, UPDATE_WORKING))
+
+    def on_update(self, text, final):
+        """The update's worker reports a status. The record keeps turning (a Boot follows a Boot); once a final text
+        shows, the controls take the box back to S10 (a late report after that is dropped)."""
+        if self.state != "update" or self._update_final:
+            return
+        self._update_final = bool(final)
+        self._post(Boot(("UPDATE",), text, UPDATE_DONE if final else UPDATE_WORKING))
+
+    def _update_control(self, e, now):
+        """No control does anything while the update is checked; after its last text, any control goes to S10."""
+        if self._update_final:
+            self._return("menu", now)
+
+    def _row_restart(self, e, now):
+        self._confirm_open("restart")
+
+    def _row_shutdown(self, e, now):
+        self._confirm_open("shutdown")
+
+    def _row_back(self, e, now):
+        self._menu_close(e, now)
+
+    def _confirm_open(self, what):
+        self._confirm = what
+        self.menus.sel["confirm"] = 0  # CANCEL is the default
+        self._enter("confirm")
+        self._post_level("confirm")
+
+    def _artist_choose(self, e, now):
+        rows = self._level_rows("artist")
+        row = rows[self.menus.at("artist")]
+        if row.kind == "back":
+            self._menu_back(e, now)
+        elif row.text == self._artist_current():
+            self._menu_close(e, now)
+        else:
+            self._artist_switch(row)
+
+    def _artist_switch(self, row):
+        """Another band: the state is saved first (queued ahead of the restart), then the band is saved and the box
+        starts again. S11c takes no control. ALL BANDS saves every installed collection and shows the neutral record."""
+        if row.text == menus.ALL_BANDS:
+            chosen = tuple(menus.installed_names(self.installed, self.bands))
+            request = Boot(("ALL", "BANDS"), "Switching bands", "Back in a few seconds")
+        else:
+            chosen = (row.collection,)
+            request = Boot(collection=row.collection)
+        self._emit("save", counted=False)
+        self._emit("artist", chosen, counted=False)
+        self._enter("switching")
+        self._post(request)
+
+    def _speaker_choose(self, e, now):
+        rows = self._level_rows("speaker")
+        row = rows[self.menus.at("speaker")]
+        if row.kind == "back":
+            self._menu_back(e, now)
+        elif row.kind in menus.SKIPPED_KINDS:
+            return
+        elif row.text == "SEARCH AGAIN":
+            self._search_start()
+            self.menus.sel["speaker"] = 0
+            self._post_level("speaker")
+        elif row.text.upper() == self.speaker.upper():
+            self._menu_close(e, now)
+        else:
+            self._speaker_switch(row)
+
+    def _speaker_switch(self, row):
+        """Another output: S16 stays, the row shows LOOKING and no control does anything until `on_switched`. The
+        player gets where the show is now, because the old player is stopped first and loses it."""
+        target = "" if row.text == "THIS BOX" else row.text
+        self._switch = target
+        self._emit("switch", target, self.track, self._pos, self.play_state)
+        sel = self.menus.at("speaker")
+        shown = tuple(screens.RowView("Looking", "", "searching") if i == sel else r
+                      for i, r in enumerate(self._level_rows("speaker")))
+        acc = self._level_accent()
+        self._enter("switching")
+        self._post(ListMenu("Speaker", shown, sel, acc, self._speaker_current(shown)))
+
+    def on_switched(self, ok, output, previous):
+        """The switch came back. Done: the notice names the room (or this box), then the screen the menu came from.
+        Failed: the old output plays on, and the notice leads back to S16 so another row can be tried."""
+        if self.state != "switching" or self._switch is None:
+            return
+        self._switch = None
+        if ok:
+            self.speaker = output or "This box"
+            if self.tape:
+                self.tape = replace(self.tape, room=output)
+            self.show_notice("SPEAKER CHANGED", self.speaker, None, SWITCHED_SECONDS, self.menus.origin,
+                             self._level_accent())
+        else:
+            self.show_notice("SPEAKER", "Couldn't switch", f"Still playing on {previous or 'This box'}", SWITCH_FAILED_SECONDS,
+                             "speaker")
+
+    def on_output(self, name):
+        """The output the player started on: the room's name, or "" for the jack."""
+        self.speaker = name or "This box"
+
+    def _confirm_choose(self, e, now):
+        if self.menus.at("confirm") == 0:
+            self._menu_back(e, now)
+            return
+        what, self._confirm = self._confirm, None
+        self._emit("save", counted=False)
+        self._emit("halt", counted=False)
+        self._enter("power")
+        if what == "restart":
+            self._emit("power", "reboot", counted=False)
+            self._post(Boot(("BE RIGHT", "BACK"), "Restarting", "Back in about a minute"))
+        else:
+            self._power_at = now + SHUTDOWN_SECONDS  # the power-off is a step of its own, when the animation is over
+            self._post(ShutDown())
+
+    def on_power(self, ok, what):
+        """The sudo step of Restart or Shut down came back. Only a refusal matters: the box is still up, the music
+        is stopped at its first track (what Stop does), the backlight comes on and the notice leads back to S10."""
+        if ok or self.state != "power":
+            return
+        self._power_at = None
+        self.play_state, self.track, self._pos = "stop", 0, 0.0
+        self._burst, self._verify_at = None, None
+        if self.menus.origin in ("playing", "ambient"):
+            self.menus.origin = "paused"
+        title, message = ("RESTART", "Couldn't restart") if what == "reboot" else ("SHUT DOWN", "Couldn't shut down")
+        self._sink = []  # the panel may be dark after ShutDown: the notice is drawn by the wake, not posted
+        try:
+            self.show_notice(title, message, "Run install_service.sh once", REFUSED_SECONDS, "menu")
+        finally:
+            shown, self._sink = self._sink, None
+        if self._bar is not None:  # a post would end the hold bar early: it goes out when the bar does
+            self._held = (shown[-1], False)
+        else:
+            self.renderer.wake(shown[-1])
+
+    def _info_close(self, e, now):
+        self._return("menu", now)
 
     def _step_screens(self, now):
         """Timers of the screens above: notices, the tape list, sleep, the notices waiting, ambient."""
@@ -859,6 +1230,14 @@ class Controller:
         elif self.state == "tapes":
             if now - self._touched >= TAPES_IDLE:
                 self._tapes_close(None, now)
+        elif self.state in ("menu", "artist", "speaker", "confirm"):
+            if now - max(self._touched, self._entered) >= MENU_IDLE:
+                self._menu_close(None, now)
+        elif self.state == "info" and now - max(self._touched, self._entered) >= INFO_SHOWN:
+            self._info_close(None, now)
+        elif self.state == "power" and self._power_at is not None and now >= self._power_at:
+            self._power_at = None
+            self._emit("power", "poweroff", counted=False)
         elif (self.state in ("dial", "paused") and self.play_state != "play"
               and now - max(self._touched, self._entered) >= SLEEP_AFTER):
             self._sleep()
@@ -871,25 +1250,42 @@ class Controller:
         self._warm_opening(now)
 
 
+_MUSIC = {"play_pause": "_menu_toggle", "ffwd": "_menu_skip", "rewind": "_menu_skip"}  # as on Playing, no redraw
+
+
+def _choosing(method):
+    """Select, and a press of the Day or Year knob, choose a row."""
+    return {"select": method, "day": method, "year": method}
+
+
 # One row per state; a later screen adds its own rows and entries here.
 Controller.PRESS = {
     "dial": {"select": "_dial_select", "day": "_dial_day", "year": "_dial_year", "stop": "_dial_stop",
-             "play_pause": "_toggle", "month": "_month"},
+             "play_pause": "_toggle", "month": "_menu_open"},
     "travel": {"stop": "_travel_stop"},
     "playing": {"play_pause": "_toggle", "stop": "_stop", "ffwd": "_tap_skip", "rewind": "_tap_skip",
-                "month": "_month"},
+                "month": "_menu_open"},
     "paused": {"play_pause": "_toggle", "stop": "_stop", "ffwd": "_tap_skip", "rewind": "_tap_skip",
-               "month": "_month"},
+               "month": "_menu_open"},
     "cantplay": {"select": "_retry"},
     "ambient": {c: "_ambient_press" for c in CONTROLS},
     "notice": {c: "_notice_close" for c in CONTROLS},
     "sleep": {c: "_wake" for c in CONTROLS},
     "tapes": {"select": "_tapes_choose", "day": "_tapes_choose", "year": "_tapes_choose", "stop": "_tapes_close",
               "month": "_tapes_close"},
+    # The levels of the menu. Update takes a control only once its last text shows; Switching and Power take none.
+    "menu": {**_MUSIC, **_choosing("_menu_choose"), "month": "_menu_close", "stop": "_menu_close"},
+    "artist": {**_MUSIC, **_choosing("_artist_choose"), "month": "_menu_back", "stop": "_menu_close"},
+    "speaker": {**_MUSIC, **_choosing("_speaker_choose"), "month": "_menu_back", "stop": "_menu_close"},
+    "confirm": {**_MUSIC, **_choosing("_confirm_choose"), "month": "_menu_back", "stop": "_menu_close"},
+    "info": {c: "_info_close" for c in CONTROLS},
+    "update": {c: "_update_control" for c in CONTROLS}, "switching": {}, "power": {},
 }
 _HOLDS = {"ffwd": "_seek", "rewind": "_seek", "select": "_hold_select", "play_pause": "_hold_play",
           "day": "_hold_day"}
 Controller.HOLD = {"dial": dict(_HOLDS), "playing": dict(_HOLDS), "paused": dict(_HOLDS)}
 Controller.TURN = {"dial": "_dial_turn", "travel": "_to_dial_turn", "playing": "_to_dial_turn",
                    "paused": "_to_dial_turn", "cantplay": "_to_dial_turn", "ambient": "_to_dial_turn",
-                   "notice": "_notice_close", "sleep": "_wake", "tapes": "_tapes_turn"}
+                   "notice": "_notice_close", "sleep": "_wake", "tapes": "_tapes_turn", "menu": "_menu_turn",
+                   "artist": "_menu_turn", "speaker": "_menu_turn", "confirm": "_menu_turn", "info": "_info_close",
+                   "update": "_update_control"}

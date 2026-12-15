@@ -11,9 +11,14 @@ Fork of `eichblatt/deadstream`, changed directly in commits with no build plan:
 - Artist menu, opened by pressing the Month knob; dates with no show are skipped.
 - Button handlers run in their own threads, so a busy handler no longer freezes the knobs.
 
-Next planned build: `ui-menus` (order in `docs/CONTEXT.md`). Open questions: `docs/ASSUMPTIONS.md`.
+Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
+
+### 2026-12-15 ui-menus
+
+Added the new screen's menus (`timemachine/ui/menus.py`, a `ui-menu` worker, `optionsfile.py` for saving options): Artist, Speaker (switched live, no restart), Random show, Tapes, Visuals, Info, Update, Restart, Shut down. Music keeps playing in a menu. **Both boxes now run the new screen by default** (no `UI` key means `gizz`; `classic` stays a choice), and **classic no longer pauses** while its menu is open and its Speaker and Artist choices survive a failing `stop()`. Quick skips use a 0.6 s coalesce and a 4 s window; transitions are built ahead at the Dial and at Playing start; options and saved state are written by temp file and rename. The owner's checks on a real box are still to do.
+Report: `plans/ui-menus/REPORT.md`
 
 ### 2026-12-14 ui-app
 
