@@ -5,6 +5,7 @@ A mapping of overrides, keyed by collection, can replace the name, accent, palet
 of a band, field by field. Fields left out, None or empty keep their normal value.
 """
 import os
+import threading
 
 from PIL import ImageFont
 
@@ -20,11 +21,31 @@ AMBER = (255, 190, 40)  # "what you're turning / attention"
 # Found from this file's own path, so the fonts load wherever the package is installed.
 FONTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts")
 
-_fonts = {}
+class _FontCache(threading.local):
+    """Fonts per thread: the prebuild thread and the renderer would otherwise share FreeType faces, which Pillow
+    does not promise are safe across threads. It acts as a dict of the calling thread (empty means falsy)."""
+
+    def __init__(self):
+        self.fonts = {}
+
+    def __contains__(self, key):
+        return key in self.fonts
+
+    def __getitem__(self, key):
+        return self.fonts[key]
+
+    def __setitem__(self, key, value):
+        self.fonts[key] = value
+
+    def __len__(self):
+        return len(self.fonts)
+
+
+_fonts = _FontCache()
 
 
 def _font(file, size):
-    """One Pillow font object per (file, size). A missing file raises OSError; there is no fallback."""
+    """One Pillow font object per (file, size) and thread. A missing file raises OSError; there is no fallback."""
     key = (file, size)
     if key not in _fonts:
         _fonts[key] = ImageFont.truetype(os.path.join(FONTS_DIR, file), size)
@@ -119,8 +140,27 @@ def _hsv(h, s, v):
     return (round(r * 255), round(g * 255), round(b * 255))
 
 
+_overrides = None
+
+
+def set_overrides(mapping):
+    """Set the overrides that band() and year_range() use when they are given none. None clears them, which
+    gives the built-in values again. Meant to be called once at start, before anything is drawn: pictures
+    already made (records' art cache) are not redone."""
+    global _overrides
+    _overrides = mapping
+
+
+def overrides():
+    """The overrides set by set_overrides, or None."""
+    return _overrides
+
+
 def _override(overrides, collection, field):
-    """The override value for a band's field, or None when it is missing, None or empty."""
+    """The override value for a band's field, or None when it is missing, None or empty. With overrides=None
+    the ones set by set_overrides are used."""
+    if overrides is None:
+        overrides = _overrides
     value = (overrides or {}).get(collection, {}).get(field)
     if value is None or len(value) == 0:
         return None

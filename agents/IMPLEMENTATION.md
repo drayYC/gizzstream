@@ -11,9 +11,14 @@ Fork of `eichblatt/deadstream`, changed directly in commits with no build plan:
 - Artist menu, opened by pressing the Month knob; dates with no show are skipped.
 - Button handlers run in their own threads, so a busy handler no longer freezes the knobs.
 
-Next planned build: `ui-app` (order in `docs/CONTEXT.md`). Open questions: `docs/ASSUMPTIONS.md`.
+Next planned build: `ui-menus` (order in `docs/CONTEXT.md`). Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
+
+### 2026-12-14 ui-app
+
+Added the new screen's program (`timemachine/ui/app.py`, `states.py`, `adapters.py`, `settings.py`, `prebuild.py`) and the option `UI`: `gizz` runs it, `classic` stays the default. `tools/ui_switch.py gizz|classic` flips the key and restarts the service. Also: `jump_to` on both players, a skip trust window and `progress()` in `sonos.py` (**classic Sonos quick skips change too**), an optional progress callback in `Archivary`, `with_screen` on the board, record transitions built ahead, a frame-rate tier per animation, a cheaper panel conversion and brightness 0.65. No menus yet: the Month press shows a notice, and updating a `gizz` box is over SSH. The owner's checks on a real box are still to do.
+Report: `plans/ui-app/REPORT.md`
 
 ### 2026-12-14 ui-render
 

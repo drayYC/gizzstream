@@ -23,23 +23,18 @@ import types
 from pathlib import Path
 
 import pytest
-from gpiozero import RotaryEncoder
 
 from timemachine import controls
 from timemachine.ui import input as ui_input
 from timemachine.ui.input import BUTTONS, KNOBS, REPEATING, GpioInput, InputEvent, InputModel, PressGuard
 
+# The board, Gpio and the made-up clock moved to ui_fakes so that the app tests share them; the names stay here.
+from .ui_fakes import (  # noqa: F401
+    BUTTON_ATTRS, BUTTON_HANDLERS, HOLDS, KNOB_ATTRS, KNOB_HANDLERS, LIMIT, T0, FakeClock, Gpio, at, make_board,
+)
+
 ROOT = Path(__file__).resolve().parent.parent
 INPUT_PY = ROOT / "timemachine" / "ui" / "input.py"
-T0 = 1000.0
-HOLDS = ("select", "play_pause", "day", "ffwd", "rewind")  # the controls with a hold on the test screen
-
-
-def at(ms):
-    """The made-up time `ms` milliseconds after T0."""
-    return T0 + ms / 1000
-
-
 def ms_of(event):
     return round((event.t - T0) * 1000)
 
@@ -1057,22 +1052,7 @@ def test_import_is_light__docs_cite_only_gz_ids_and_no_plan_references():
 
 LOGGER = "timemachine.ui.input"
 TICK_THREAD = "ui-input-tick"
-LIMIT = 10  # seconds a test waits for another thread
-BUTTON_ATTRS = {"select": "select", "play_pause": "play_pause", "stop": "stop", "ffwd": "ffwd",
-                "rewind": "rewind", "month": "m_button", "day": "d_button", "year": "y_button"}
-KNOB_ATTRS = {"month": "m", "day": "d", "year": "y"}
 ALL_ATTRS = list(BUTTON_ATTRS.values()) + list(KNOB_ATTRS.values())  # the eleven devices of the board
-BUTTON_HANDLERS = ("when_pressed", "when_released")
-KNOB_HANDLERS = ("when_rotated_clockwise", "when_rotated_counter_clockwise")
-
-
-def make_board():
-    """The eight buttons as setup_buttons makes them, and three encoders, all fakes."""
-    board = types.SimpleNamespace()
-    controls.Time_Machine_Board.setup_buttons(board)
-    for attr in KNOB_ATTRS.values():
-        setattr(board, attr, RotaryEncoder())
-    return board
 
 
 def tick_threads():
@@ -1099,90 +1079,6 @@ def gpiozero_check(fn, device):
             return lambda: fn(device)
         except TypeError:
             raise ValueError("value must be a callable which accepts up to one mandatory parameter")
-
-
-class FakeClock:
-    """Stands still until a test moves it, so a real tick never changes the model's time."""
-
-    def __init__(self):
-        self.now = T0
-
-    def __call__(self):
-        return self.now
-
-    def set(self, ms):
-        self.now = at(ms)
-
-    def advance(self, ms):
-        self.now += ms / 1000
-
-
-class Gpio:
-    """A GpioInput on fake devices and a fake clock, with the app callbacks of the model tests."""
-
-    def __init__(self, holds=HOLDS, screen="A", board=None):
-        self.board = board or make_board()
-        self.clock = FakeClock()
-        self.labels = {c: "HOLD: " + c.upper() for c in holds}
-        self.screen = screen
-        self.fail = set()  # "label" or "screen": that callback raises
-        self.input = GpioInput(self.board, self._label, self._screen, clock=self.clock)
-
-    def _label(self, control):
-        if "label" in self.fail:
-            raise RuntimeError("label")
-        return self.labels.get(control)
-
-    def _screen(self):
-        if "screen" in self.fail:
-            raise RuntimeError("screen")
-        return self.screen
-
-    def button(self, control):
-        return getattr(self.board, BUTTON_ATTRS[control])
-
-    def knob(self, name):
-        return getattr(self.board, KNOB_ATTRS[name])
-
-    def handlers(self):
-        """The 22 callbacks as set on the devices."""
-        found = [getattr(self.button(c), h) for c in BUTTONS for h in BUTTON_HANDLERS]
-        return found + [getattr(self.knob(k), h) for k in KNOBS for h in KNOB_HANDLERS]
-
-    def press(self, control):
-        self.button(control).when_pressed()
-
-    def release(self, control):
-        self.button(control).when_released()
-
-    def turn(self, knob, direction):
-        device = self.knob(knob)
-        (device.when_rotated_clockwise if direction > 0 else device.when_rotated_counter_clockwise)()
-
-    def taken(self):
-        """Everything on the queue now, removed."""
-        events = []
-        while True:
-            try:
-                events.append(self.input.events.get_nowait())
-            except queue.Empty:
-                return events
-
-    def wait_for(self, kind, control=None):
-        """Takes events off the queue until one of `kind` (and `control`) arrives, for at most LIMIT seconds.
-        Returns all it took, the match last."""
-        end = time.monotonic() + LIMIT
-        taken = []
-        while True:
-            remaining = end - time.monotonic()
-            assert remaining > 0, f"no {kind} within {LIMIT} s; took {[(e.kind, e.control) for e in taken]}"
-            try:
-                event = self.input.events.get(timeout=remaining)
-            except queue.Empty:
-                continue
-            taken.append(event)
-            if event.kind == kind and control in (None, event.control):
-                return taken
 
 
 class TickSpy:

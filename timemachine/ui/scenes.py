@@ -315,10 +315,15 @@ def band_scenes(collection, overrides=None):
     """The scene names a band draws from: its override, else its table entry, else GENERAL.
 
     Always a new list, so a caller can rotate or slice it without touching the tables or the overrides. A scene
-    name in an override is not checked here; make_scene raises KeyError for one that does not exist.
+    name in an override is not checked here; make_scene raises KeyError for one that does not exist. With
+    overrides=None the ones set by theme.set_overrides are used (viz.show_scenes passes None through).
     """
-    # Same rule as theme.band: a field that is None or empty keeps its normal value. Repeated here so this
-    # module needs only viz.
+    if overrides is None:
+        # Imported here because theme imports viz, and this module should need only viz at its top.
+        from timemachine.ui import theme
+
+        overrides = theme.overrides()
+    # Same rule as theme.band: a field that is None or empty keeps its normal value.
     chosen = (overrides or {}).get(collection, {}).get("scenes")
     if chosen is None or len(chosen) == 0:
         chosen = BAND_SCENES.get(collection, GENERAL)

@@ -5,7 +5,7 @@
     python tools/ui_demo.py --no-panel        the same without any hardware: the timings of this machine
 
 Flags: --flip if the picture is upside down, --rgb or --bgr if red and blue look swapped, --stock to send
-whole pictures with the stock driver's image() only, --brightness B (0.1 to 1.0, default 0.8) for the backlight.
+whole pictures with the stock driver's image() only, --brightness B (0.1 to 1.0, default 0.65) for the backlight.
 
 The tour runs through the real renderer thread with the sample data of test/ui_samples.py and takes about
 half a minute. The last block it prints, after `--- paste this back ---`, is the part to paste back.
@@ -66,10 +66,11 @@ def load_engine():
     # Imported here, not at the top of the file, as in pi_bench.py: the root is only on sys.path after the line above.
     from test import ui_samples
 
-    from timemachine.ui import anim, render, screens
+    from timemachine.ui import anim, prebuild, render, screens
     from timemachine.ui.display import Display
 
-    return SimpleNamespace(anim=anim, render=render, screens=screens, samples=ui_samples, Display=Display)
+    return SimpleNamespace(anim=anim, render=render, screens=screens, samples=ui_samples, Display=Display,
+                           prebuild=prebuild, ahead=None)
 
 
 def parse_args(argv):
@@ -80,9 +81,43 @@ def parse_args(argv):
     colors.add_argument("--rgb", action="store_true", help="force red-green-blue color order")
     colors.add_argument("--bgr", action="store_true", help="force blue-green-red color order")
     parser.add_argument("--stock", action="store_true", help="send whole pictures with the stock driver's image()")
-    parser.add_argument("--brightness", type=float, default=0.8, help="backlight, 0.1 to 1.0 (default 0.8)")
+    parser.add_argument("--brightness", type=float, default=0.65, help="backlight, 0.1 to 1.0 (default 0.65)")
     parser.add_argument("--no-panel", action="store_true", help="run without a panel or any hardware library")
+    parser.add_argument("--live", action="store_true",
+                        help="draw landing, opening and closing frame by frame, as without the pre-built bytes")
     return parser.parse_args(argv)
+
+
+class Ahead:
+    """The landing, opening and closing frames built before the tour starts, as the app builds them in its idle time."""
+
+    WAIT = 60.0  # seconds to wait for the builder at most
+
+    def __init__(self, eng, rotation):
+        self.eng, self.rotation = eng, rotation
+        self.builder = eng.prebuild.Builder(rotation)
+        self.made = {}  # kind -> holder
+        self.seconds = 0.0
+
+    def hold(self, kind, show, align=None):
+        """Queue the frames of `kind` for `show` and return the holder the request carries."""
+        holder = self.eng.prebuild.Prebuilt(kind, show.collection, show.date, self.rotation, align)
+        self.made[kind] = holder
+        self.builder.queue(holder)
+        return holder
+
+    def wait(self):
+        """Wait until every queued holder is done; the time it took is kept."""
+        started = time.monotonic()
+        for holder in self.made.values():
+            holder.finished.wait(max(0.0, self.WAIT - (time.monotonic() - started)))
+        self.seconds = time.monotonic() - started
+
+    def lines(self):
+        """What was built: frames and bytes held per transition, and how long it took."""
+        out = [f"pre-built {kind}, {len(h.frames)} frames, {sum(len(b) for b in h.frames.values())} bytes held"
+               for kind, h in self.made.items()]
+        return out + [f"pre-built in {self.seconds * 1000:.0f} ms"] if out else out
 
 
 def build_tour(eng):
@@ -108,7 +143,10 @@ def build_tour(eng):
     add("dial: back to the show", lambda r: r.post(dial(day(8), hot=1), knob=True), 0.5)
     add("dial: settled", lambda r: r.post(dial(day(8))), 0.5, "Dial")
     add("travel through the years", lambda r: r.post(a.Travel(show, 2026)), 1.5, "Travel")
-    add("landing, then the playing spin", lambda r: r.post(a.Landing(show)), 0.9, "Landing")
+    ahead = eng.ahead  # None with --live: every frame drawn as it is shown
+    pre = (lambda kind, **kw: ahead.hold(kind, show, **kw)) if ahead is not None else (lambda kind, **kw: None)
+    landing, opening, closing = pre("Landing"), pre("Opening", align=0), pre("Closing")
+    add("landing, then the playing spin", lambda r: r.post(a.Landing(show, landing)), 0.9, "Landing")
     add("playing spin", lambda r: None, 2.0)
     add("hold bar fills", lambda r: r.hold(HOLD_TEXT), 1.0)
     add("hold bar released", lambda r: r.release(), 0.3, "Spin")
@@ -119,12 +157,13 @@ def build_tour(eng):
             lambda r, i=i: r.post(a.Static("Menu", lambda: s.main_menu(smp.MAIN_ROWS, i, smp.GD_ACC))), 0.3,
             *(("Menu",) if i == 4 else ()))
     add("back to the music", lambda r: r.post(a.Spin(show)), 0.5, "Spin")
-    add("opening into the ambient scene", lambda r: r.post(a.Opening(show)), 1.2, "Opening")
+    add("opening into the ambient scene",
+        lambda r: r.post(a.Opening(show, opening, 0 if opening is not None else None)), 1.2, "Opening")
     add("ambient scene", lambda r: None, 2.0)
     add("the scene melts into the next, with a caption",
         lambda r: r.post(a.Ambient(replace(show, n=13, track="Morning Dew", frac=0.0), step=1, caption=True)),
         3.2, "Ambient")
-    add("closing back to the record", lambda r: r.post(a.Closing(show)), 0.8, "Closing")
+    add("closing back to the record", lambda r: r.post(a.Closing(show, closing)), 0.8, "Closing")
     add("playing spin again", lambda r: None, 1.0)
     add("pause", lambda r: r.post(a.Spin(show, "pause")), 1.0, "Spin")
     add("sleep: the light fades out", lambda r: r.sleep(), 1.0)
@@ -217,15 +256,20 @@ def main(argv=None, pace=1.0, sleep=time.sleep, tour=None):
         print(f"Could not open the panel: {error}")
         print(f"If the Time Machine program is running it holds the panel. Stop it first with: {STOP_COMMAND}")
         return 1
-    problems, out, status = [], [], 0
+    problems, out, status, ahead = [], [], 0, None
     try:
         # Whatever goes wrong from here on, the light goes off and the pins are released: the display closes last
+        if not args.live:
+            ahead = eng.ahead = Ahead(eng, display.rotation)
         renderer = eng.render.Renderer(
             display,
             on_slow_scene=lambda name, fps: problems.append(f"{name} was slow: {fps:.1f} fps"),
             on_error=lambda name, error: problems.append(f"{name} could not be drawn: {error}"),
         )
         beats = build_tour(eng) if tour is None else tour
+        if ahead is not None:
+            print("Building the landing, opening and closing frames ahead.")
+            ahead.wait()
         print(f"Playing the tour on {'no panel' if args.no_panel else 'the panel'}. Watch the screen.")
         started = time.monotonic()
         renderer.start()
@@ -237,8 +281,11 @@ def main(argv=None, pace=1.0, sleep=time.sleep, tour=None):
         finally:
             status = finish(renderer, display, pace, sleep) or status
     finally:
+        if ahead is not None:
+            ahead.builder.stop()
         display.close()
     lines = [header_line(display)] + [stat_line(label, v) for label, v in out] + problems
+    lines += ahead.lines() if ahead is not None else ["no pre-built frames (--live)"]
     if any("(" in label for label, _ in out):
         lines.append(SAME_NAME_NOTE)
     print(f"\nThe tour took {time.monotonic() - started:.1f} s.")

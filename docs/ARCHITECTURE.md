@@ -6,8 +6,10 @@ Style: technical only, short bullets, function names over line numbers. Files ar
 ## Shape
 
 - One Python process on the Pi, started by systemd (`timemachine/bin/trixie/`). Console command `timemachine` runs `main.main`.
-- `main.py` picks the app by the `MODULE` option: `livemusic.py` (normal) or `m78rpm.py` (78 rpm). They are separate copies of similar code. `m78rpm.py` is not maintained, so fixes to `livemusic.py` need not be copied to it.
+- `main.py` picks the app with `config.pick_ui`: by the `MODULE` option (`livemusic.py` normal, or `m78rpm.py` for 78 rpm), and for `livemusic` by the `UI` option too. `UI` `gizz` starts `ui/app.py`; `classic`, no key or any other value starts `livemusic.py`. The apps are separate copies of similar code. `m78rpm.py` is not maintained, so fixes to `livemusic.py` need not be copied to it.
 - `livemusic.py` joins three parts: `controls.py` (hardware, screen, dates), `Archivary.py` (shows), and a player (`GD.py` or `sonos.py`).
+- `ui/app.py` joins the same three parts for the new screen. It builds the board with `with_screen=False`, so there is no classic screen and no backlight `LED`.
+- `tools/ui_switch.py` sets `UI` in the options file and restarts the service. It does not import the package.
 - Separate commands, not part of the running app: `serve_options`, `calibrate`, `connect_network`.
 - `cloud_server/` and `update_cloud_meta.py` are upstream server code, not maintained. The device does not import them.
 - Boxes follow the `stable` branch, which the owner moves forward from `main` by hand. See Updates.
@@ -20,14 +22,22 @@ Style: technical only, short bullets, function names over line numbers. Files ar
 4. `livemusic.main` restores the saved state. It starts `Archivary_Updater` only if `AUTO_UPDATE_ARCHIVE` or `UPDATE_COLLECTIONS` is set.
 5. `event_loop` runs on the main thread until the program ends or an error in it restarts the program. With debug on, it runs in its own thread instead.
 
+With `UI` `gizz`, step 3 imports `ui/app.py` instead, and `app.main(parms)` runs the program. Importing it builds nothing.
+
+1. Read `ui.json`, hand the band overrides to `theme`, build the board with `mdy_bounds=None` and `with_screen=False`, build `Display` (brightness from the settings), `Renderer` and `Builder`. Start the renderer, then the app threads. The boot screen shows.
+2. `ui-loader` waits for an address, loads `Archivary` with a progress callback, builds the Dial snapshot, calls `setup_knobs`, then builds `GpioInput` (so the controls are dead until then), starts `Archivary_Updater` if enabled, and ends.
+3. `ui-app` opens the Dial at the saved show (nothing plays by itself). `updater.record_health()` runs once, after the first Dial or Spin frame is drawn, and the rollback notice is read.
+4. The main thread joins `ui-app`. An error in it logs one line and calls `os._exit(1)`, as `run_event_loop` does.
+
 Changing artist or speaker saves the options and replaces the process with `os.execv` (`restart_with_options`). Nothing is switched live.
 
 ## Module dependencies
 
 - `config` and `utils` import each other. Import `config` first; `utils` first fails.
 - `controls` imports `Archivary` and `config`. `sonos` imports `Archivary` and `GD`. `livemusic` imports them all.
-- `ui` modules import nothing from the rest of the package. `viz` imports `scenes` inside functions to avoid a circle.
-- Inside `ui`, `anim` imports `screens`, `viz`, `records`, `text`, `theme` and `display` (for `pack565`). `render` imports `anim`, `screens`, `viz` and `display`. `display` imports only the standard library at the top.
+- `ui` modules import nothing from the rest of the package, except `ui/app.py` and `ui/adapters.py`: they import `config`, `sonos`, `updater` and, inside functions, `controls`, `GD` and `Archivary`. A test (`import_bound`) checks module-level imports in every `ui` file. Nothing in `ui` imports `livemusic`. `viz` imports `scenes` inside functions to avoid a circle.
+- Inside `ui`, `anim` imports `screens`, `viz`, `records`, `text`, `theme` and `display` (for `pack565`). `render` imports `anim`, `screens`, `viz` and `display`. `display` imports only the standard library at the top. `states` imports `screens`, `theme` and `anim` only, so it is pure. `prebuild` imports `display` and `screens`. `settings` imports `scenes` and `theme`.
+- `adapters` does not import `controls`: it repeats the date logic of `date_knob_reader` (`DateModel`), and a parity test keeps them equal.
 - `controls` imports `screen_flags` from `ui.display`, which reads the `~/.screen_desc` flags.
 - `updater` imports the standard library only and nothing from the package. `livemusic` imports it.
 
@@ -42,8 +52,16 @@ Changing artist or speaker saves the options and replaces the process with `os.e
 | mpv | property observers |
 | `sonos-poller` | asks the room for its state (Sonos only) |
 | `Archivary_Updater` | hourly check for new shows, when enabled |
-| `ui-renderer` | the new UI's renderer: the only thread that draws and pushes to the panel. Not started by the app yet |
+| `ui-renderer` | the new UI's renderer: the only thread that draws and pushes to the panel |
+| `ui-app` | `UI` `gizz` only: reads the input queue and the workers' inbox, runs `Controller`, posts to the renderer. Never waits on the network, the player, a file or `archive_lock` |
+| `ui-player` | `UI` `gizz` only: every player call in order, the position read every 1 s, and archive reads under `archive_lock` |
+| `ui-loader` | `UI` `gizz` only: address, archive, knobs, input, updater; then it ends |
+| `ui-prebuild` | `UI` `gizz` only: builds the pre-built transition frames, one at a time, at lower priority |
+| `ui-input-tick` | the input model's timer, started by `GpioInput` |
 
+- All the `ui-` threads are daemons. With `UI` `gizz` the main thread joins `ui-app`, and `Archivary_Updater` is started as a daemon with no screen.
+- `archive_lock` (an app-owned `threading.Lock`) is the lock passed to `Archivary_Updater`, wrapped in `adapters.OwnedLock`. `ui-loader` and `ui-player` hold it for archive reads. `ui-app` never takes it, and reads only a Dial snapshot that `ui-player` rebuilds under the lock when the updater has finished. The updater releases in a `finally` even after a timed-out acquire; `OwnedLock` makes that release do nothing for a thread that never got the lock.
+- `Controller` has no lock of its own. The app serialises calls into it with one private lock.
 - Classic button presses pass a 120 ms `PressGuard` (`ui/input.py`) before their handler. A second press of the same button inside 120 ms is dropped.
 - Never block in a gpiozero callback. It freezes every knob and button. Wrap new button handlers in `@button_handler`.
 - `free_event` means "no handler is busy". Handlers wait for it, clear it, and set it when done. The event loop skips its work while it is clear. The menu holds it for as long as it is open.
@@ -65,10 +83,11 @@ Changing artist or speaker saves the options and replaces the process with `os.e
 
 | Path | Holds |
 |---|---|
-| `~/.timemachine_options.txt` | options, JSON; only upper-case keys are saved; can hold Plex login details |
-| `<package>/metadata/etree_state.json` | last show, track and volume |
+| `~/.timemachine_options.txt` | options, JSON; only upper-case keys are saved; can hold Plex login details. `UI` (`classic` or `gizz`) is written by `tools/ui_switch.py`, and classic startup writes `classic` if the key is missing |
+| `<package>/metadata/etree_state.json` | last show, track and volume; both screens read and write the same format |
 | `<package>/metadata/<collection>_ids/` | downloaded show lists, one file per period |
 | `~/.etree_collection_names.json` | archive.org collection names |
+| `~/.gizzstream/ui.json` | the new screen's settings and band overrides, JSON; written by temp file and `os.replace`; optional |
 | `~/.knob_sense`, `~/.screen_desc` | knob direction; screen quirks (`bgr`, `psychedelic_row`) |
 | `~/.phishinkey` | phish.in API key |
 | `~/archive` | shows stored on the box |
@@ -113,6 +132,14 @@ Code: `timemachine/updater.py`, console command `gizzstream-update`. Not `Archiv
 - `SonosPlayer`: commands run one at a time under `_lock`. The screen loop reads remembered values and must never touch the network. Polls overtaken by a command are dropped.
 - Some mpv calls do nothing on Sonos: setting properties, audio device, waiting for a property, event callbacks.
 - `playlist-pos` becoming `None` means the show ended. The jack's volume is kept apart from the room's.
+- Both players have `jump_to(index)`: play track `index` from 0:00, clamped to the show. `GDPlayer` calls `seek_to(index, 0.0)`. `SonosPlayer` takes the branches of `_step` (no show or ended: nothing; armed: set `_slot` only; `_must_reload` honoured; a takeover outside the window sends no seek) and then sends one `seek(track=)`, which is 0-based. The new screen sends one `jump_to` for a burst of skip taps. Classic still calls `next` and `prev`.
+- **Skip trust window (`sonos.py`).** The room reports the old track for a few seconds after a seek, so a quick second skip would step from a stale slot. After a track seek (`_step`, `_fseek`'s next-track case, `jump_to`) the player remembers `_sent_slot`, `_sent_at`, `_sent_dir`, `_origin` and `_passed`. For `SKIP_TRUST_SECONDS` (4.0, compared with a strict `<`) or until a read reports `_sent_slot`:
+  - `_step` and `jump_to` do not read the room and step from `_slot`. `_must_reload` still counts.
+  - `_fseek` reads the room once. The sent slot closes the window and the seek goes on; any other slot sends no seek.
+  - A kept poll or a read that names a slot on the old side of the seek, the origin or a slot passed in this run is ignored, except the sent slot. Any other slot is taken. A takeover is still seen.
+  - Each seek restarts the window. `_arm`, `_reload_and_start`, a show end and a takeover found in `_settle` clear it.
+  - `progress()` gives `(position, duration, read_at)` from the last kept poll with no network call, and `(None, None, read_at)` while the window is open. It is how the new screen shows progress on Sonos.
+  - Classic `next` and `prev` get the window too, because the code is shared.
 - Sonos gets FLAC up to 48 kHz / 24 bit, else MP3. Plex is refused, because its address holds an access key.
 
 ## Screen
@@ -124,16 +151,21 @@ Code: `timemachine/updater.py`, console command `gizzstream-update`. Not `Archiv
 
 ## New UI engine (`timemachine/ui/`)
 
-Built and tested. The app uses the press guard in `input.py` and `screen_flags` in `display.py`; the rest is not used. No `UI` option exists yet. Contributor guide: `docs/UI.md`.
+Built and tested. With `UI` `gizz` the box runs it through `ui/app.py`; classic (the default) uses only the press guard in `input.py` and `screen_flags` in `display.py`. The menus are not built. Contributor guide: `docs/UI.md`, including "The app" (screens, threads, settings).
 
 - Pillow and numpy only, except `input.py`, which is standard library only. Hardware libraries (`board`, `digitalio`, `adafruit_rgb_display`, `gpiozero`) are imported only inside `display.py`, on first use, so importing any module loads none of them.
 - It is a pixel-exact port of `plans/ui-engine/design/`. A changed pixel fails the golden test.
 - Scenes: no per-pixel Python loops, no float arrays made in `frame()`, random draws only in `setup()`, must work for any `Geom`.
 - Art is fixed by the show. Use the engine's seeded stream, never `random` or the clock.
-- Screens (`screens.py`) are pure functions of view dataclasses, checked against reference PNGs in `test/reference/ui/`. The app does not import them yet.
+- Screens (`screens.py`) are pure functions of view dataclasses, checked against reference PNGs in `test/reference/ui/`. `states.py` and the renderer use them.
+- **Controller and app.** `states.Controller` is the screen state machine. It is pure: no thread, no sleep, no clock of its own. The app gives it events and a clock and takes requests and player commands back. `app.App` does the wiring and runs the threads. A screen change makes a new token (state name and a counter); an event with an old token is dropped.
+- **Optimistic screen.** Play/Pause and skip taps change the screen at once. The player worker gets one command for a burst, and the screen follows `progress()` after the call.
+- **Pre-built transitions.** The record-only frames of `Landing`, `Opening` and `Closing` are built ahead by `prebuild.Builder` as panel bytes (`Display.pack_panel`) and pushed with `push_rotated`. Text and blend frames stay live. A missing frame, or an angle that does not match, is drawn live. The builder's frames equal the live ones byte for byte.
+- **Settings.** `settings.py` reads `~/.gizzstream/ui.json`, checks each key and each band override, and hands the overrides to `theme.set_overrides`. `Display(brightness=...)` defaults to 0.65.
+- **Date logic.** `adapters.DateModel` repeats `date_knob_reader` on a snapshot of the archive taken under `archive_lock`, so the app thread needs no lock. Classic keeps using the encoders.
 - **One renderer.** `render.Renderer` is the only code that draws and pushes. It runs one daemon thread, `ui-renderer`. Callers post a request (`anim.py`) and return at once; drawing never blocks input. A newer post replaces an unread one.
 - **Push only what changed.** Changed rows, a fixed box or the whole screen, as each animation chooses. The first push of a run covers the whole picture. If a push fails, the whole picture is sent again, at most once a second.
-- **Frame rate.** 20 frames a second, falling to 15 or 10 when frames cost too much, and back up when they cost less. A late frame is skipped and never queued. A scene that stays under 12 frames a second calls `on_slow_scene`.
+- **Frame rate.** 20 frames a second, falling to 15 or 10 when frames cost too much, and back up when they cost less. A late frame is skipped and never queued. The tier belongs to the running animation: `Landing`, `Opening`, `Closing`, `ShutDown` and crossfades never move it. A scene that stays under 12 frames a second calls `on_slow_scene`.
 - **Light.** `Display` owns the backlight (PWM on GPIO19, falling back to on/off, then none). Fades are timed from the clock, not counted in frames.
 - **One hold bar rule.** Any post ends the hold bar. The app must not post progress while a button is held.
 - **Errors.** A request that cannot be drawn is logged once, reported to `on_error` and dropped. The last good picture stays. A failed `ShutDown` still ends dark.
@@ -147,6 +179,10 @@ Built and tested. The app uses the press guard in `input.py` and `screen_flags` 
 - `livemusic.py` cannot be imported in a test. Tests lift single functions out of its source with `ast`.
 - `sonos.py` takes `discover`, clocks and speakers as arguments. Tests must not reach the real network.
 - `render.py` tests call `Renderer.step()` with a fake clock and a fake display. They start no thread except where the thread itself is tested.
+- `test/test_ui_app.py` holds the tests of the app, in keys named `test_<key>__<detail>`. `test/ui_fakes.py` holds the shared fakes (board and `Gpio`, a recording renderer, a blocking player, the app clock); it is a helper, not a test file. Tests drive `Controller.handle` and `step(now)` with the fake clock. Only the `r1` tests use the real `ui-app` and `ui-player` threads.
+- `main.py` cannot be imported in a test, so `config.pick_ui` is tested instead. `tools/ui_switch.py` takes an injectable `run`, so no test runs `sudo`; tests set `HOME` to a temp folder.
+- `test_sonos.py` is unchanged by the skip window. The window's tests are in `test_ui_app.py`, with a speaker that lags 3 s.
+- An AST test (`import_bound`) fails if a `ui` file imports outside the allowed set at module level, or any `ui` file imports `livemusic`.
 - `test_archivary.py` runs `sudo`, uses the network and deletes cached tape data. It needs `GIZZ_ARCHIVE_TESTS=1`.
 - Fakes do not prove the hardware works. The owner checks that on a box.
 

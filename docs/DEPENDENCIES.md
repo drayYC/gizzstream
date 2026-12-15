@@ -14,7 +14,7 @@ Style: flat lists, direct dependencies only, current state. `any` means no versi
 | aiofiles | any | any | nothing |
 | aiohttp | any | any | nothing |
 | cherrypy | any | any | `serve_options.py` |
-| gpiozero | any | any | `controls.py`, `livemusic.py`, `m78rpm.py`, `testcontrols.py` |
+| gpiozero | any | any | `controls.py`, `livemusic.py`, `m78rpm.py`, `testcontrols.py`, `ui/display.py`, `ui/app.py` |
 | numpy | any | any | `ui/` |
 | pexpect | any | missing | `bluetoothctl.py` |
 | Pillow | any | any | `controls.py`, `ui/` |

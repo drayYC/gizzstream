@@ -352,3 +352,42 @@ What to expect:
 - Plex shows, and shows that are only on the box's own disk, do not play on Sonos.
   The screen says `No Audio` and goes back to the show that was loaded before.
   They still play on the box's own audio output.
+
+## Trying the new screen
+
+The new screen is chosen by the option `UI` in `~/.timemachine_options.txt`. `classic` is the
+default and is what a box runs until you switch. The archive, the players and Sonos are the
+same code on both screens.
+
+1. Get a version that holds the new screen onto the box (see **Updates**), and make sure the
+   password-free rule is installed. The switch uses it to restart the service.
+2. Switch to the new screen. This sets `UI` to `gizz`, keeps every other option and restarts
+   the service:
+   ```
+   cd ~/gizzstream
+   ~/tm-env/bin/python tools/ui_switch.py gizz
+   ```
+3. Switch back:
+   ```
+   ~/tm-env/bin/python tools/ui_switch.py classic
+   ```
+
+The tool prints the old and new value of `UI` and whether it restarted. `--no-restart` only
+writes the key; the screen changes at the next start. If it says the restart was refused, run
+`~/gizzstream/timemachine/bin/trixie/install_service.sh` once. The key is already written, so
+`sudo systemctl restart timemachine` finishes the switch.
+
+What to expect on `gizz`:
+
+- The box boots, browses, plays, pauses, skips and sleeps on the new screens. The Month knob press
+  shows a short notice, because the menus are not built yet. That means no Artist, Speaker,
+  Update code, Shutdown or Restart on the box itself. Switch back to `classic` to use them.
+- Stop hold, Year hold and Month hold do nothing. Update over SSH as described in **Updates**.
+- Settings are in `~/.gizzstream/ui.json` (brightness, ambient delay, frame rate). The file is
+  optional. See `docs/UI.md`, "The app".
+- To time the screen on the panel, stop the service first, then run the demo:
+  ```
+  sudo systemctl stop timemachine
+  ~/tm-env/bin/python tools/ui_demo.py
+  sudo systemctl start timemachine
+  ```

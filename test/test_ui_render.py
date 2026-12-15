@@ -69,6 +69,7 @@ def pattern(h, w, seed=1):
 def new_display(panel, fake_clock, **kwargs):
     kwargs.setdefault("psychedelic_row", False)
     kwargs.setdefault("bgr", False)
+    kwargs.setdefault("brightness", 0.8)  # the light asserts below were written at 0.8; Display itself defaults to 0.65
     kwargs.setdefault("light", gpiozero().PWMLED(19))
     return display_mod.Display(panel=panel, clock=fake_clock, **kwargs)
 
@@ -3458,10 +3459,10 @@ def test_demo_tour__repeated_animations_keep_their_numbers(monkeypatch):
 @pytest.mark.parametrize(
     "argv, desc, rotation, offset, order, brightness, path",
     [
-        ([], None, 90, 0, "rgb", "0.8", "block"),
+        ([], None, 90, 0, "rgb", "0.65", "block"),
         (["--flip", "--bgr", "--brightness", "0.5"], None, 270, 0, "bgr", "0.5", "block"),
-        (["--rgb"], "bgr: true\npsychedelic_row: true\n", 90, 1, "rgb", "0.8", "block"),
-        ([], "bgr: true\n", 90, 0, "bgr", "0.8", "block"),
+        (["--rgb"], "bgr: true\npsychedelic_row: true\n", 90, 1, "rgb", "0.65", "block"),
+        ([], "bgr: true\n", 90, 0, "bgr", "0.65", "block"),
         (["--stock", "--brightness", "1"], None, 90, 0, "rgb", "1", "image"),
     ],
     ids=["none", "flip-bgr-dim", "rgb-over-file", "bgr-file", "stock"],
@@ -3655,7 +3656,7 @@ def test_demo_without_panel(tmp_path):
     assert result.returncode == 0, result.stderr[-1200:]
     assert result.stderr.endswith("ok\n"), result.stderr[-1200:]
     lines = paste_block(result.stdout)
-    assert lines[0] == "rotation 90, offset 0, colour order rgb, push path block, brightness 0.8, light none", lines[0]
+    assert lines[0] == "rotation 90, offset 0, colour order rgb, push path block, brightness 0.65, light none", lines[0]
     assert all(re.fullmatch(STAT_LINE, line) for line in lines[1:] if re.match(r"[A-Za-z]+( \(\d+\))?:", line))
 
 

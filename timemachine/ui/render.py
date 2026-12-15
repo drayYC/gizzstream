@@ -71,12 +71,25 @@ def _name(request):
 class _Tiers:
     """Which of TIERS the Pi keeps up with, judged by what running frames cost (draw plus push).
 
-    The window starts again after a change and after a pause, so a short transition or one slow frame
-    changes nothing. `add` returns (new index, average seconds) when a frame moves the tier, else None.
+    The tier belongs to the animation: `enter` names the one that begins, and an animation that comes back gets
+    the tier it last held. The window starts again after a change, after a pause and on a new animation, so a
+    short transition or one slow frame changes nothing. `add` returns (new index, average seconds) when a frame
+    moves the tier, else None.
     """
 
     def __init__(self):
         self.index = 0
+        self._kind = None  # the animation whose cost the window judges
+        self._held = {}  # name -> the index that animation held when another took over
+        self.reset()
+
+    def enter(self, name, moves_tier=True):
+        """A request begins. A short transition (`moves_tier` False) runs at the tier in force and is no animation."""
+        if not moves_tier or name == self._kind:
+            return
+        if self._kind is not None:
+            self._held[self._kind] = self.index
+        self._kind, self.index = name, self._held.get(name, 0)
         self.reset()
 
     def reset(self):
@@ -401,10 +414,25 @@ class Renderer:
                     return True
         waits = getattr(request, "waits_for", None)
         frame = waits(current) if waits is not None else None
+        if frame is None:
+            frame = self._align_wait(request, current, run)
         if frame is not None and self._frame_now(now) < frame:
             self._pending = (request, frame, None)
             return True
         return False
+
+    def _align_wait(self, request, current, run):
+        """The frame of the playing spin at which `request` takes over, when it needs the record at an angle (`align`).
+
+        The spin's angle is the one of the last frame drawn, so the request waits for the frame after the one that
+        puts the record there. It is None when no wait is due: no `align`, no playing spin, or the record is there.
+        """
+        align = getattr(request, "align", None)
+        if align is None or run.length is not None or getattr(current, "name", None) != "Spin":
+            return None
+        index = round(self._shared.get(anim.ANGLE, 0.0) / anim.STEP) % anim.TURN
+        frames = (align - index) % anim.TURN
+        return max(self._last, 0) + frames + 1 if frames else None
 
     def _frame_now(self, now):
         return max(0, int((now - self._t0) * self._run.rate + GRID_EPS))
@@ -467,6 +495,7 @@ class Renderer:
         shown = self._request if self._run is not None else None
         last, clock = self._request, self._t0
         self._request, self._t0, self._last, self._due_at = request, t0, -1, t0
+        self._tiers.enter(_name(request), getattr(request, "moves_tier", True))
         self._run = None
         if self._resend_at is not None and self._image is not None:
             self._resend_push = self._resend_whole  # until a whole picture gets through, it is the newest that is owed
@@ -679,6 +708,8 @@ class Renderer:
         self._publish(name)
 
     def _count_for_tier(self, run, request, started, ended):
+        if not getattr(request, "moves_tier", True):
+            return  # a short transition runs at the tier in force and says nothing about it
         running = run.length is None or run.length > 1 or request.after is not None
         if not running:
             self._tiers.reset()  # a still picture says nothing about how fast the Pi is
@@ -715,6 +746,11 @@ class Renderer:
         """
         self._image = frame.image
         mode = anim.ROWS if first or not self._drawn else frame.push
+        if frame.panel is not None and self._bar is None and mode is anim.WHOLE:
+            # Built ahead: no dither, pack or turn. Not the first frame, not under the bar, not as rows: those
+            # need the picture, which `frame.image` still makes
+            self._sent = None
+            return self._display.push_rotated(frame.panel, 0, 0, WIDTH, HEIGHT), True
         if frame.ready is not None and self._bar is None and mode not in (anim.ROWS, anim.WHOLE):
             # Boxes that are ready go as they are: no composing, dithering or packing. The whole picture is
             # made only if a failed push, a hold or the first frame of the next request needs it.

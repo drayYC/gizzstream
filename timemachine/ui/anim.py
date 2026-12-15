@@ -25,6 +25,8 @@ A request may also declare how it meets what is running (the renderer asks; a re
                                        wait for them; None when it takes over at once
     keeps                              the names in `SCENES` that this request carries on from the one before
     crossfades                         False when the request has its own way in and is never crossfaded
+    moves_tier                         False for a short transition: its frames run at the frame rate in force and
+                                       are not counted towards changing it
 
 A run may have `finish()`, which the renderer calls at the planned hand-over to `after`, before it starts.
 
@@ -33,7 +35,7 @@ late skips frames and never queues them. `shared` is a dict the renderer keeps f
 cache can outlive one request; only the renderer thread touches it.
 """
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from PIL import Image, ImageDraw
 
@@ -89,11 +91,25 @@ class Frame:
     of every request is pushed as ROWS whatever it says, so that a picture that looks the same costs nothing.
     `ready`, with boxes, is one bytes per box in the same order: dithered and packed RGB565 rows of that box,
     as `Display.push` takes them. Without it the renderer crops, dithers and packs the boxes of `image`.
+    `panel`, for a whole frame, is that picture already dithered and in the panel's own order (`Display.push_rotated`
+    sends it as it is). `image` is then a function and stays the picture of the frame, for a hold bar, a resend or
+    a fade: the renderer sends `panel` only when none of those is in play.
     """
 
     image: object
     push: object = WHOLE
     ready: object = None
+    panel: object = None
+
+
+def _built(pre, i):
+    """The pre-built bytes of frame `i`, or None: the frame is drawn live."""
+    return None if pre is None else pre.frame(i)
+
+
+def _frame(make, panel):
+    """A frame that is `make()` drawn now, or, when `panel` bytes are at hand, drawn only if something asks for the picture."""
+    return Frame(make, panel=panel) if panel is not None else Frame(make())
 
 
 class _StaticRun:
@@ -459,13 +475,13 @@ class _LandingRun:
     rate = 20.0
     length = LANDING_FRAMES
 
-    def __init__(self, show, shared, last):
-        self._show, self._shared, self._last = show, shared, last
+    def __init__(self, show, shared, last, pre=None):
+        self._show, self._shared, self._last, self._pre = show, shared, last, pre
 
     def frame(self, i):
         rot = (i + 1) * STEP  # whole steps, so the spin that follows goes on from where the record is
         self._shared[ANGLE] = rot % (2 * math.pi)
-        return Frame(screens.landing(self._show, i, rot, self._last))
+        return _frame(lambda: screens.landing(self._show, i, rot, self._last), _built(self._pre, i))
 
     def finish(self):
         """The planned end: the record is where the last frame puts it, drawn or skipped (a slow tier skips it)."""
@@ -476,12 +492,16 @@ class _LandingRun:
 class Landing:
     """A3: the travel dissolves into the record, which shrinks to its corner; then the text. Then it spins.
 
-    Posted while Travel has run less than 24 frames, it waits for them.
+    Posted while Travel has run less than 24 frames, it waits for them. `pre` holds the frames of the record
+    alone built ahead (`prebuild.Prebuilt`): a frame it has is pushed as bytes. It is not part of the request's
+    identity, so two posts of the same show are the same request.
     """
 
     show: object
+    pre: object = field(default=None, compare=False)
     name = "Landing"
     crossfades = False
+    moves_tier = False
 
     @property
     def after(self):
@@ -494,7 +514,7 @@ class Landing:
         picture = shared.get(PICTURE)
         last = picture() if picture is not None else None
         last = last.convert("RGB") if last is not None else Image.new("RGB", (screens.W, screens.H), BLACK)
-        return _LandingRun(self.show, shared, last)
+        return _LandingRun(self.show, shared, last, self.pre)
 
 
 # ---------------------------------------------------------------------- ambient, and the way in and out of it
@@ -539,18 +559,26 @@ class _OpeningRun:
     rate = 20.0
     length = OPENING_FRAMES
 
-    def __init__(self, show, live, shared):
+    def __init__(self, show, live, shared, pre=None):
         self._show, self._live, self._shared = show, live, shared
         turns, total = [], 0.0
         for k in range(OPENING_FRAMES):
             total += STEP * max(0.0, 1 - k / COAST_FRAMES)
             turns.append(total)
-        self._start, self._turns = _held(shared), turns
+        start = _held(shared)
+        if pre is not None:
+            built = pre.angle_index * STEP
+            gap = (start - built) % (2 * math.pi)
+            if min(gap, 2 * math.pi - gap) < 1e-6:
+                start = built  # the same angle, to the last bit: the bytes and a live frame are one picture
+            else:
+                pre = None  # the record is not where the bytes were built for: every frame live, from where it is
+        self._start, self._turns, self._pre = start, turns, pre
 
     def frame(self, i):
         angle = self._start + self._turns[i]
         self._shared[ANGLE] = angle % (2 * math.pi)
-        return Frame(screens.opening(self._show, i, angle, 0.0, self._live.scene))
+        return _frame(lambda: screens.opening(self._show, i, angle, 0.0, self._live.scene), _built(self._pre, i))
 
 
 @dataclass(frozen=True)
@@ -558,11 +586,18 @@ class Opening:
     """A13: the record coasts to a stop as the screen opens to the ambient scene, in 22 frames; then Ambient.
 
     The scene stands at t=0 until Ambient runs it on. It has its own way in: no crossfade.
+
+    `pre` is as in Landing. `align` is the angle index (0 to 35) its bytes were built for, set once they are
+    ready: posted over a playing spin, the renderer holds it until the record is at that angle, then it starts
+    from there and pushes the bytes. Without `align` it starts at once, and draws live unless the angle fits.
     """
 
     show: object
+    pre: object = field(default=None, compare=False)
+    align: object = None
     name = "Opening"
     crossfades = False
+    moves_tier = False
     keeps = (HOME,)
 
     @property
@@ -572,7 +607,10 @@ class Opening:
     def start(self, shared):
         live, _ = _live(shared, self.show, 0)
         live.i = None
-        return _OpeningRun(self.show, live, shared)
+        pre = self.pre
+        if pre is not None and self.align is not None and pre.angle_index != self.align:
+            pre = None  # built for another angle than the one it waited for
+        return _OpeningRun(self.show, live, shared, pre)
 
 
 class _AmbientRun:
@@ -644,13 +682,13 @@ class _ClosingRun:
     rate = 20.0
     length = CLOSING_FRAMES
 
-    def __init__(self, show, shared, last):
-        self._show, self._shared, self._last = show, shared, last
+    def __init__(self, show, shared, last, pre=None):
+        self._show, self._shared, self._last, self._pre = show, shared, last, pre
 
     def frame(self, i):
         rot = i * STEP  # whole steps, so the spin that follows goes on from where the record is
         self._shared[ANGLE] = rot % (2 * math.pi)
-        return Frame(screens.closing(self._show, i, rot, self._last))
+        return _frame(lambda: screens.closing(self._show, i, rot, self._last), _built(self._pre, i))
 
     def finish(self):
         """The planned end: the record is where the last frame puts it, drawn or skipped."""
@@ -661,12 +699,14 @@ class _ClosingRun:
 class Closing:
     """A14: the ambient picture dissolves into the record, which shrinks to its corner; then the text. Then Spin.
 
-    Own way in: no crossfade. A playing Spin of the show posted meanwhile is what it hands over to.
+    Own way in: no crossfade. A playing Spin of the show posted meanwhile is what it hands over to. `pre` is as in Landing.
     """
 
     show: object
+    pre: object = field(default=None, compare=False)
     name = "Closing"
     crossfades = False
+    moves_tier = False
 
     @property
     def after(self):
@@ -676,7 +716,7 @@ class Closing:
         picture = shared.get(PICTURE)
         last = picture() if picture is not None else None
         last = last.convert("RGB") if last is not None else Image.new("RGB", (screens.W, screens.H), BLACK)
-        return _ClosingRun(self.show, shared, last)
+        return _ClosingRun(self.show, shared, last, self.pre)
 
 
 class _SlowingRun(_TurningRun):
@@ -734,6 +774,7 @@ class ShutDown:
     name = "ShutDown"
     after = None
     crossfades = False
+    moves_tier = False
     dark_after = True
 
     def start(self, shared):

@@ -1,0 +1,74 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "ui-app",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: each of the spec's 16 required keys has its least number of passing tests in test/test_ui_app.py (101 tests in all), none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/ui-app/validation/v1-ui-app-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test from test/test_ui_app.py passed" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/ui-app/validation/v1-ui-app-tests-pass.py", "--xml", "plans/ui-app/validation/v1-planted-pass.xml"],
+        "from": "synthetic"
+      },
+      "timeout_s": 320
+    },
+    {
+      "id": "H1",
+      "title": "The switch to the new screen restarts the box into it: boot, loading, the Dial, one detent per click, and the health mark",
+      "kind": "human",
+      "human": {
+        "look_at": "Do H1 to H6 in this order, in one SSH session, once the pull request for build/ui-app is open and before you merge it. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/ui-app && ~/tm-env/bin/python tools/ui_switch.py gizz` and watch the screen from the first moment. If the command reports an error, stop and report what it says. (3) When the Dial shows, turn each of the three knobs slowly, a few clicks each way. Then turn the Day knob through a month with days that have no show. (4) On the Pi run `cat ~/.gizzstream/healthy && git -C ~/gizzstream rev-parse HEAD`.",
+        "pass_when": "Step 2 prints the old value and `gizz` and says it restarted the service. The screen stays dark, then the boot record fades in, shows `Connecting to Wi-Fi`, then `Loading shows`, and ends on the Dial with the date in large letters. Each knob click moves the date one step and its reel rolls. The Day knob passes over days with no show. Step 4 prints the same commit twice."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "Playing on the box's own output and then on Sonos: the travel animation, instant Play/Pause, ten quick skips, and a pause from the Sonos app",
+      "kind": "human",
+      "human": {
+        "look_at": "Right after H1. (1) If the box plays on a Sonos room now, choose the box's own output first: run `cd ~/gizzstream && ~/tm-env/bin/python tools/ui_switch.py classic`; on the box press the Month knob, turn the Year knob to Speaker, press Select, turn the Year knob to This box and press Select; when the classic screen is back, run `cd ~/gizzstream && ~/tm-env/bin/python tools/ui_switch.py gizz`. (2) On the Dial pick a date with a full two-set show and press Select. (3) Once it plays, press Play/Pause, wait two seconds, and press it again. (4) Press FFwd ten times quickly, wait for the music to settle, then press Rew five times quickly. (5) Choose your Sonos room the same way as in step 1, picking the room in place of This box, then switch back with the same gizz command. (6) Repeat steps 2 to 4. (7) While the show plays on Sonos, pause it from the Sonos app on your phone.",
+        "pass_when": "On both outputs: after Select the tunnel runs, the record lands and spins, and the music starts. Play/Pause changes the screen the moment you press it. The ten FFwd presses move the track number on the screen at once, one per press, and the music ends exactly ten tracks on, on the track the screen shows. The five Rew presses go back exactly five. In step 7 the box shows the pause within 2 seconds."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "The holds: the hold bar and the Tapes list, Random show, and the screen off with any control waking it without acting",
+      "kind": "human",
+      "human": {
+        "look_at": "Right after H2, with a show playing on Sonos. (1) Turn the knobs to a date whose Dial shows a number of `TAPES` on the right, and hold Select until the bar fills. Turn any knob to another tape and press that knob in. (2) Once it plays, hold Play/Pause until the bar fills. (3) Once the random show plays, hold the Day knob in until the bar fills. Wait ten seconds, then press Select once.",
+        "pass_when": "In step 1 a bar fills with `HOLD: PICK A TAPE`, then the Tapes list shows, and the chosen tape travels and plays. In step 2 the bar says `HOLD: RANDOM SHOW` and a random show travels and plays. In step 3 the bar says `HOLD: SCREEN OFF`, the screen goes dark and the music keeps playing. Select brings back the playing screen as it was, and the music neither pauses nor changes."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "Ambient: the record opens into the art after 45 s, a track change melts with the caption, and a control brings the info back",
+      "kind": "human",
+      "human": {
+        "look_at": "Right after H3. Leave the show playing and touch nothing for 45 seconds. Watch until the track changes by itself. Then press Play/Pause once.",
+        "pass_when": "After about 45 seconds the spinning record opens into full-screen moving art. When the track changes, the art melts into a new scene with the track title shown. Play/Pause pauses the music and the art closes back into the record with the paused info. Every change is smooth to the eye."
+      }
+    },
+    {
+      "id": "H5",
+      "title": "The numbers on the panel at brightness 0.65: Landing, Opening and Closing at 19 fps or better, Spin at 20 after the landing, pre-built and live",
+      "kind": "human",
+      "human": {
+        "look_at": "Right after H4. (1) On the Pi run `cd ~/gizzstream && sudo systemctl stop timemachine && ~/tm-env/bin/python tools/ui_demo.py` and watch the panel. (2) Then run `~/tm-env/bin/python tools/ui_demo.py --live`. (3) From each run copy everything from the line `--- paste this back ---` to the end, and paste both blocks into the design thread, saying which came from the second command.",
+        "pass_when": "The first run's block shows Landing, Opening and Closing at 19 frames a second or better, and Spin at 20 right after the landing. The motion looks smooth, and the brightness looks right to you. Both runs end with the block to paste back."
+      }
+    },
+    {
+      "id": "H6",
+      "title": "Back to classic: on this build ten quick FFwd presses on Sonos move exactly ten tracks; on stable the classic screen works as before",
+      "kind": "human",
+      "human": {
+        "look_at": "Last, right after H5, with the Sonos room still chosen from H2. (1) On the Pi run `cd ~/gizzstream && ~/tm-env/bin/python tools/ui_switch.py classic`. (2) When the classic screen is ready, play a full two-set show and press FFwd ten times quickly. (3) Run `cd ~/gizzstream && git checkout --detach origin/stable && sudo systemctl restart timemachine`. (4) When the box is ready, pick a show with the knobs, press Select and play it.",
+        "pass_when": "Step 1 says it restarted the service and the classic screen comes back. In step 2 the music ends exactly ten tracks on. In step 4 the classic screen starts, shows the date and the show, and follows the music as it did before this build."
+      }
+    }
+  ]
+}
