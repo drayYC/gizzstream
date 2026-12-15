@@ -31,6 +31,9 @@ DOWNLOAD_PREFIX = "https://archive.org/download/"
 # Sonos plays FLAC up to 48 kHz and 24 bit.
 FLAC_MAX_RATE = 48000
 FLAC_MAX_BITS = 24
+# The room keeps reporting the old track for about 3 s after a skip, so for this long a skip
+# trusts what this player sent, not what the room says.
+SKIP_TRUST_SECONDS = 4.0
 
 
 def soco_discover(timeout):
@@ -383,6 +386,17 @@ class SonosPlayer:
         self._must_reload = False
         self._reported = None
 
+        # The skip trust window, set after each track seek and read under `_book`. `_sent_slot` is
+        # None when no window is open. `_origin` and `_passed` remember where a run of skips began
+        # and every slot it sent, because on a reversal the room can still report any of them.
+        self._sent_slot = None
+        self._sent_at = float("-inf")
+        self._sent_dir = 1
+        self._origin = None
+        self._passed = set()
+        # (position, duration, read_at) of the last kept poll, for `progress`.
+        self._read = (None, None, None)
+
         self._pos_observers = []
         self._play_observers = []
         self._closed = threading.Event()
@@ -427,6 +441,16 @@ class SonosPlayer:
             # Makes event_loop skip its hour-paused workaround, which is for mpv's alsa player.
             return "null"
         return None
+
+    def progress(self):
+        """(position_s, duration_s, read_at) as the last kept poll read them. Remembered values only.
+
+        Inside the skip window the numbers are None: they would be the old track's.
+        """
+        position, duration, read_at = self._read
+        if self._window_open():
+            return None, None, read_at
+        return position, duration, read_at
 
     def _get_property(self, name):
         return self.get_prop(name)
@@ -479,6 +503,54 @@ class SonosPlayer:
         """(commands running, commands started so far, when the last one ended)."""
         with self._book:
             return self._running, self._started, self._last_end
+
+    # The skip trust window.
+
+    def _window_open(self):
+        """True for SKIP_TRUST_SECONDS after a track seek; strict, so a press 4.0 s later reads the room."""
+        return self._sent_slot is not None and self._clock() - self._sent_at < SKIP_TRUST_SECONDS
+
+    def _open_window(self, base, target):
+        """Starts or restarts the window after a seek from `base` to `target`."""
+        with self._book:
+            if not self._window_open():
+                self._origin, self._passed = base, set()
+            self._passed.add(target)
+            self._sent_slot, self._sent_at = target, self._clock()
+            self._sent_dir = 1 if target >= base else -1
+            self._read = (None, None, self._read[2])
+
+    def _clear_window(self):
+        """Caller holds `_book`, or is the only thread that can reach these fields."""
+        self._sent_slot, self._origin, self._passed = None, None, set()
+
+    def _close_window(self):
+        with self._book:
+            self._clear_window()
+            self._read = (None, None, self._read[2])
+
+    def _stale(self, slot):
+        """True when a read of `slot` can only be the room lagging behind the skips sent.
+
+        Stale is the old side of the sent slot, where the run began, and every slot it passed, less
+        the sent slot itself. On a reversal those last two are what catch a lagging read.
+        """
+        if self._sent_slot is None or not self._window_open() or slot == self._sent_slot:
+            return False
+        behind = slot < self._sent_slot if self._sent_dir > 0 else slot > self._sent_slot
+        return behind or slot == self._origin or slot in self._passed
+
+    def _skip_base(self):
+        """(coordinator, slot) a skip may act from, or None when it must not. `slot` None means `_slot`.
+
+        Inside the window the room is not read, as `_look` does within a second of a command.
+        """
+        if self._window_open():
+            if self._show is None or self._must_reload:
+                return None
+            return self._coordinator(), None
+        found = self._verified()
+        return (found[1], found[2]) if found else None
 
     def _read_volume(self):
         try:
@@ -597,12 +669,14 @@ class SonosPlayer:
         coordinator = self._send_load(show)
         self._must_reload = False
         self._slot, self._armed, self._ended = slot, True, False
+        self._close_window()
         coordinator.play_from_queue(slot)
         self._armed = False
         self._report(events)
 
     def _arm(self, slot, events):
         self._slot, self._armed, self._ended = slot, True, False
+        self._close_window()
         self._report(events, force=True)
 
     # Loading.
@@ -712,6 +786,12 @@ class SonosPlayer:
             if self._memo_started != started:
                 self._memory.clear()
                 self._memo_started = started
+            # A takeover, or a read of the slot sent, ends the window; a read behind it is the room lagging.
+            stale = slot is not None and self._stale(slot)
+            if taken or (slot is not None and slot == self._sent_slot):
+                self._clear_window()
+            self._read = (None, None, begun) if taken or stale else (
+                _seconds(info.get("position")), _seconds(info.get("duration")) or None, begun)
             events = self._apply(show, state, taken, slot)
             self._outbox.extend(events)
         self._deliver()
@@ -728,7 +808,7 @@ class SonosPlayer:
         self._memory.append(kind)
         twice = bool(before) and before[-1] == kind
         live = not self._armed
-        if live and slot is not None and kind != "stop" and slot != self._slot:
+        if live and slot is not None and kind != "stop" and slot != self._slot and not self._stale(slot):
             self._slot = slot
             self._report(events)
         if kind == "play" and twice:
@@ -747,6 +827,7 @@ class SonosPlayer:
             was_playing = len(before) >= 2 and before[-2] in ("play", "start")
             if live and was_playing and self._slot == len(show.urls) - 1:
                 self._ended, self._armed, self._slot = True, True, 0
+                self._clear_window()
                 self._memory.clear()
                 self._report(events)
             else:
@@ -838,16 +919,41 @@ class SonosPlayer:
                 self._slot += delta
                 self._report(events)
             return
-        found = self._verified()
+        found = self._skip_base()
         if not found:
             return
-        _, coordinator, slot = found
-        target = (self._slot if slot is None else slot) + delta
+        coordinator, slot = found
+        base = self._slot if slot is None else slot
+        target = base + delta
         if not 0 <= target < len(show.urls):
             return
+        self._seek_track(coordinator, base, target, events)
+
+    def _seek_track(self, coordinator, base, target, events):
+        """Sends the seek to track `target`, then opens or restarts the trust window. A failed seek opens none."""
         coordinator.seek(track=target)
+        self._open_window(base, target)
         self._slot = target
         self._report(events)
+
+    def jump_to(self, index):
+        """Plays track `index` (0-based, clamped to the show) from 0:00 with one seek, as `next` and `prev` would."""
+        self._command("jump", lambda events: self._jump(index, events))
+
+    def _jump(self, index, events):
+        show = self._show
+        if show is None or self._ended:
+            return
+        target = min(max(index, 0), len(show.urls) - 1)
+        if self._armed:
+            self._slot = target
+            self._report(events)
+            return
+        found = self._skip_base()
+        if not found:
+            return
+        coordinator, slot = found
+        self._seek_track(coordinator, self._slot if slot is None else slot, target, events)
 
     def fseek(self, jumpsize=30, sleeptime=2):
         """Moves within the track. Lasts at least `sleeptime`, so a held button steps at a steady pace."""
@@ -865,17 +971,25 @@ class SonosPlayer:
         taken, slot, info = self._look(coordinator, show, need_info=True)
         if taken:
             return
+        if self._window_open():
+            # The one read in the window: only the slot sent says the room has caught up. Anything else
+            # is the old track's position, which must not be seeked from.
+            taken, slot = self._judge(show, info)
+            if slot != self._sent_slot:
+                if taken:
+                    self._close_window()
+                return
+            self._close_window()
         position = _seconds(info.get("position"))
         if position is None:
             return
         length = _seconds(info.get("duration")) or None
         target = max(0, position + jump)
         if length is not None and target >= length:
-            following = (self._slot if slot is None else slot) + 1
+            base = self._slot if slot is None else slot
+            following = base + 1
             if following < len(show.urls):
-                coordinator.seek(track=following)
-                self._slot = following
-                self._report(events)
+                self._seek_track(coordinator, base, following, events)
             return
         coordinator.seek(position=_time_text(target))
 

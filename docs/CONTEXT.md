@@ -44,14 +44,16 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - The menu (press the Month knob): Artist, Speaker, Update code, Shutdown, Restart, Info.
 - "Update code" (in the menu, or hold Stop). The box follows the `stable` branch, which the owner moves forward by hand. If the new version does not start and stay up, the box goes back by itself and shows "Rolled back" once.
 - Sonos playback. It replaces that room's queue. Volume is set in the Sonos app. Plex shows and shows stored only on the box do not play there.
-- The classic upstream screen.
+- The classic upstream screen. It is the default.
+- The new screen, when the option `UI` is `gizz`. The box boots, browses, plays, pauses, skips, sleeps and shows the moving art on it. One command switches to it and back (`tools/ui_switch.py`). It is for trying; the owner has not yet checked it on a real box.
+- Quick skips on Sonos are meant to move exactly the number of tracks pressed, on both screens. The owner has not yet checked this on a real box.
 
 "Live" means merged. The owner has checked Sonos playback and the new art engine on a real box.
 
 ## Not live
 
 - The Wi-Fi setup, calibration and options-page services are not adapted.
-- The new screen. Its art engine, input model and screens exist, but the box does not show them. The classic UI uses the input model's press guard and nothing else of it. Planned builds: `ui-render`, `ui-app`, `ui-menus`. The renderer exists and draws every screen with its motion, but nothing in the app uses it yet. The app and the menus are next.
+- The new screen's menus. On `gizz` there is no Artist, Speaker, Update code, Shutdown or Restart on the box itself, and the Month knob press shows a short notice. Use the classic screen for those. The new screen stays opt-in until the menus are built; classic stays the default until then. Planned build: `ui-menus`.
 
 ## New screen: design intent
 
@@ -61,5 +63,5 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - Fetching a show is an animation, not a wait. Knobs and buttons always answer at once.
 - Music keeps playing while a menu is open. (Today it pauses.)
 - Band names appear as text only. No logos or borrowed artwork.
-- The classic screen stays as a choice, and stays the default until the last build.
+- The classic screen stays as a choice, and stays the default until the last build. The option `UI` chooses between them.
 - Full design: `plans/ui-engine/design/`. The design code decides pixels; the written spec decides behaviour.

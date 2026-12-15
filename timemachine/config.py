@@ -82,7 +82,21 @@ def default_options():
     d["PLEX_SERVERS"] = []
     d["SONOS_SPEAKER"] = ""
     d["UPDATE_BRANCH"] = "stable"
+    d["UI"] = "classic"
     return d
+
+
+def pick_ui(optd):
+    """(module, warning) for the app to start. Only the livemusic app has a choice of screen: `UI` is read
+    for it alone, and any value but "classic" or "gizz" (case counts) runs classic with a warning."""
+    if optd["MODULE"] != "livemusic":
+        return optd["MODULE"], None
+    ui = optd.get("UI", "classic")
+    if ui == "classic":
+        return "livemusic", None
+    if ui == "gizz":
+        return "ui", None
+    return "livemusic", f"UI {ui!r} is not 'classic' or 'gizz'; running the classic screen"
 
 
 def normalize_plex_servers(raw):

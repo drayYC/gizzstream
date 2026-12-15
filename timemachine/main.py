@@ -76,12 +76,18 @@ def main_test_update():
 def main():
     # archive = Archivary.Archivary(config.DB_PATH, reload_ids=reload_ids, with_latest=False, collection_list=config.optd['COLLECTIONS'])
     # player = GD.GDPlayer()
-    if config.optd["MODULE"] == "livemusic":
+    name, warning = config.pick_ui(config.optd)
+    if warning:
+        logger.warning(warning)
+    if name == "ui":
+        # Imported here so that the classic box never loads the new screen's code
+        from timemachine.ui import app as tm
+    elif name == "livemusic":
         from timemachine import livemusic as tm
-    elif config.optd["MODULE"] == "78rpm":
+    elif name == "78rpm":
         from timemachine import m78rpm as tm
     else:
-        logger.error(f"MODULE {config.optd['MODULE']} not in valid set of modules (['livemusic','78rpm'])")
+        logger.error(f"MODULE {name} not in valid set of modules (['livemusic','78rpm'])")
         exit()
 
     tm.main(parms)

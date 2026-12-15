@@ -1,0 +1,152 @@
+# Amendments: ui-app
+
+## Memo answers (owner: "as recommended")
+- M1 = 1a: one build. The Sonos fix and the renderer fixes are isolated tasks (PLAN T5, T7, T8, T9).
+- M2 = 2a: quiet only while a hold bar is up (spec R7). The validation wording becomes "no post reaches the renderer while a hold bar is up".
+- M3 = 3a: the window ignores only reads on the old side of the skip. `test/test_sonos.py` stays byte-unchanged (spec R6).
+- M4 = 4a: band overrides are wired through `theme.set_overrides`, and bad entries are dropped (spec R11).
+- M5 = 5a: Day press only stages the next show (spec R3).
+- M6 = 6a: notice durations as in spec R10.
+
+## Owner answer after spec review round 2 (minor 4)
+- M7. Question: on the last track, does FFwd (or a tap burst that clamps there) restart the track or send nothing? Owner answer, verbatim: "Do nothing - a". FFwd on the last track, including a burst whose net move clamps at the last track, sends no player call and changes nothing on screen, as classic (`GD.next` is a no-op there, and so is Sonos `_step`). Rew on track 1 still restarts track 1 (D-43 unchanged for that case). Spec R5, D-55, card item 4.
+
+## Decisions from the first architect dispatch (architect-notes.md)
+- D-1. Date logic is reimplemented in `adapters.DateModel`, with a parity test against `controls.date_knob_reader`. Reason: classic keeps its state in the encoders' `steps`, and a move would need a write-back shim on every classic path.
+- D-2. `config.pick_ui(optd)` is a pure function. `MODULE` is read first, and the match is exact and case-sensitive. `main.py` imports `ui.app` lazily. Reason: `main.py` cannot be imported in a test.
+- D-3. `ui_switch.py` edits the JSON itself (temp file plus `os.replace`), and the restart argv is literal through an injectable runner. Reason: `config.save_options` drops unknown keys.
+- D-4. Board order: `with_screen=False` at start, `setup_knobs` after the archive loads, then `GpioInput`. Reason: the knob bounds need the year count.
+- D-5. `PlayerAdapter` wraps both players. Sonos gets a network-free `progress()`. `GD.py` gets only `jump_to`. Reason: classic sees nothing new.
+- D-6. `OFFLINE` when the position has not moved for over 3 s, read every 1 s by the worker. Reason: it is the stall the brief names.
+- D-7. The 20 s no-audio timer runs on the app thread. Reason: `GD.play` can block without limit.
+- D-8. The app passes its own Lock to `Archivary_Updater` and never takes it. Dial data is a snapshot. Reason: the updater holds the lock across network calls (R1).
+- D-9. `adapters.UpdaterState` stands in for `controls.state`. Reason: `controls.state` writes `config` globals.
+- D-10. `etree_state.json` is read and written in the classic format, with no auto-play. Reason: switching UIs keeps the last show.
+- D-11. Hold labels only on S04, S06 and S07 (spec 2.1). Reason: R10 "acts at once", and the wake from S14.
+- D-12. Screen token = state name plus a counter bumped on screen changes only. Reason: R11 without dropping events on progress posts.
+- D-13. The 60-min sleep sets the jack audio device to `"null"`, and Day-hold sleep leaves audio alone. Reason: classic parity.
+- D-14. A pause during Ambient posts `Closing`, then the paused `Spin` 0.6 s later. Reason: a paused `Spin` would cut Closing short.
+- D-15. Pre-built frames are keyed on the exact view. The holder uses `compare=False`, falls back to live per frame and is cancelled on a show change. The first frame and frames under a hold bar stay live. Reason: same pixels by construction.
+- D-16. `theme._fonts` becomes a `threading.local` cache. Reason: the builder and the renderer would otherwise share FreeType faces.
+- D-17. `moves_tier` flag and `_Tiers.enter(name)`. Reason: ruling 11.
+- D-18. Push cost: a Bayer tile cache and fewer float64 temporaries (byte-identical), and pre-built frames pushed without `rot90`. The PWM question is measured in H5. Reason: ruling 12 allows only small fixes.
+- D-19. Brightness 0.65 in `Display` and `ui_demo`, with `test_ui_render.py:3658` and the `docs/UI.md` lines changed to match. Reason: ruling 4.
+- D-20. Injected clock, renderer, player factory, board, settings path and `get_ip`. Tests drive `Controller.handle`/`step`, and only R4 uses threads. Reason: tests without threads (MEMORY).
+- D-21. The Sonos window tests live in `test_ui_app.py`, with a lagging `Speaker` subclass. The window comparison is strict `<`. Reason: `test_sonos.py` stays byte-unchanged, and the 5.0 s `World.press` margin holds.
+- D-22. `_settle` clears the window on a takeover. Reason: the next command reads the room as today.
+- D-23. The Month notice is drawn once. If it is cut, that is a route-back here, not a rewording.
+- D-24. An AST import-bound test (key `import_bound`). Reason: nothing enforces ruling 2 today.
+
+## Decisions from the second architect dispatch
+- D-25. The `states.py` split is made up front. `states.Controller` is pure and imports only `timemachine.ui` and the standard library, and `app.py` does the wiring. Reason: `app.py` would pass 800 lines, and a pure controller is testable without threads.
+- D-26. A new `ui/prebuild.py` holds `Prebuilt` and `Builder`. Reason: it keeps the risky builder out of `render.py` and `anim.py`.
+- D-27. `test/ui_fakes.py` is a shared helper, not declared as a `test-file`. Reason: pytest collects nothing from it.
+- D-28. `Frame.panel` plus `Display.pack_panel`/`push_panel` carry the pre-built bytes. Reason: the bytes are in panel order and skip `rot90`.
+- D-29. `ui-app` reads `GpioInput.events` with a 50 ms timeout and drains an inbox for the player, loader and builder. Reason: one consumer thread, with timers on the same tick.
+- D-30. A jump is sent 250 ms after the last FFwd/Rew tap, or when the busy worker frees. Reason: this reads "at once if idle" so that the brief's test (five presses give one `jump_to(+5)`) holds.
+- D-31. A second control's `hold_progress` while a bar is up is ignored. Reason: there is one bar.
+- D-32. The Opening build starts at `ambient_delay_s - 3` s. Reason: it finishes before the start (22 frames at about 35 ms).
+- D-33. The builder makes one frame per step, yields 5 ms between frames and tries `os.setpriority` +10. Reason: never delay a frame.
+- D-34. Settings check each key: a wrong type gets its default, and a bad `bands` field is dropped with a log line. Reason: no crash in drawing code.
+- D-35. `ui_switch.py` keeps the file mode (else 0o600), prints only `UI` values, exits 2 on bad input and exits 1 on a failed restart. Reason: the options file holds Plex values.
+- D-36. Notice texts for S18, S19 and Rolled back are as in spec R10 (route-back B4).
+- D-37. Added keys `push_cost` and `import_bound`. Reason: rulings 12 and 2 need a test.
+- D-38. On S18, controls other than Select and the date knobs do nothing. On S19, any control closes it. Reason: memo 6a.
+- D-39. The main thread joins `ui-app`. Reason: `os._exit(1)` there ends the process for systemd.
+- D-40. Each engineer task inserts its tests under its own key header in `test/test_ui_app.py`, which T3 creates. Reason: one test file with parallel tasks.
+
+## Decisions from spec review round 1 (review-findings.md)
+- D-41 (B-1; amends D-19). `Display` defaults to 0.65 as ruling 4 says. In `test_ui_render.py`, `new_display` gains `kwargs.setdefault("brightness", 0.8)`, so the ~30 light asserts stay at 0.8 untouched. Only `test_demo_flags` rows `:3461`, `:3463`, `:3464` and the paste line `:3658` become 0.65, plus `docs/UI.md:484, 527, 550`. Reason: keeps the brief's ruling with a one-line helper change instead of editing 30 asserts.
+- D-42 (M-1; supersedes D-15's key). Only the art-only frames are pre-built (Landing 4-11, Opening 4-13, Closing 3-8), keyed on `(kind, collection, date)` and, for Opening, angle index `k = 0`. Text and blend frames stay live. Opening waits on the spin until its angle index is `k` (at most 35 frames), and `_OpeningRun` snaps `start` to `k*STEP` within 1e-6 so pre-built and live bytes match by construction. Reason: those frames draw nothing from the track, `frac` or chips, so every show hits; ruling 10 names the angle wait.
+- D-43 (M-3). `jump_to(i)` always plays track `clamp(i)` from 0:00, also when `i` is current: GD `seek_to(i, 0.0)` (no 5 s sleep for the current track), Sonos `seek(track=i)`. Reason: SPEC's "Rew on track 1 restarts it" with one rule for both players; net-zero taps restart as classic next+prev would. Amended by M7 and D-55: a forward burst that clamps to the last track sends nothing.
+- D-44 (M-4, and a spec bug). `SonosPlayer.jump_to` mirrors `_step`: nothing when no show or `_ended`; `_armed` sets `_slot` only; `_must_reload` honoured; `_verified()` is `None` → no seek, outside the window. `seek(track=)` is 0-based, as `_step` sends it; the spec's earlier `i+1` was wrong. Reason: one code path for every Sonos skip.
+- D-45 (M-5). The window keeps `_origin`, `_passed` and `_sent_dir`. Stale = `old_side ∪ {_origin} ∪ _passed − {_sent_slot}`. Reason: equals memo 3a for one-direction runs, so `test_sonos.py` is unaffected, and is right on reversal.
+- D-46 (minors). Inside the window `progress()` returns `(None, None, read_at)`, and `_fseek` reads the room once: the sent slot closes the window and the seek goes on, anything else sends no seek. Reason: never seek or show from the old track's numbers.
+- D-47 (M-7; supersedes D-8). An app-owned `archive_lock` goes to `Archivary_Updater` as its `lock`. `ui-loader` and `ui-player` hold it for archive reads. `ui-app` never takes it and reads only the Dial snapshot, which `ui-player` rebuilds under the lock when the updater's `last_update_time` changes. Reason: classic serialises the same way with its event-loop lock, and new shows still reach the Dial.
+- D-48 (minor). OFFLINE is not judged while a player call is in flight or `progress()` gives `None`; its 3 s count restarts when the call returns. Reason: `GD.seek_to` sleeps 5 s.
+- D-49 (M-6). `import_bound` checks module-level imports only; function-level imports are allowed (display.py's hardware set and lazy `viz`). `livemusic` is refused at any level. Reason: display.py imports its hardware inside functions today.
+- D-50 (minor). `ui_switch.py` writes to `os.path.realpath(path)` and unlinks its temp file on any error. Reason: a symlinked options file keeps its link.
+- D-51 (M-2; supersedes D-28 and the "without rot90" part of D-18). No `push_panel`. A `Frame.panel` is pushed with the existing `Display.push_rotated(panel, 0, 0, 160, 128)`, which updates `shown`. The frame keeps a lazy `image` for the hold bar, `_resend_whole`, fades and `_picture()`. The panel path is used only with no bar up, after the run's first frame, outside `ROWS`. Reason: reuse the tested push and keep every renderer path that needs a picture.
+- D-52 (M-8). PLAN T9 splits into T9a (display), T9b (prebuild) and T9c (renderer, anim, demo). Test minimums move to 99: `flow` 13, `r1` 3, `r9` 8, `sonos_window` 10, `prebuilt` 10; V1's `REQUIRED` and planted pass follow. Reason: one task per engineer dispatch, and a test for each fix above.
+
+## Decisions from spec review round 2 (review-findings.md; minors 9 and 10 left open)
+- D-53 (minor 1). `display.pack_panel(image, rotation)`. `Builder(rotation)` gets `Display.rotation` from the app, and each `Prebuilt` carries it. Reason: panel order depends on the rotation (`viz.to_panel_bytes`, `display._turns`), and R14 compares against `push_image` at 90 and 270.
+- D-54 (minor 2; amends D-47). The app passes `adapters.OwnedLock(archive_lock)` to `Archivary_Updater`. Its `acquire(timeout)` records success in a thread-local, and `release()` does nothing unless that thread's acquire succeeded. Test: `r1` (minimum 4). Reason: the updater's `finally` releases even after a timed-out acquire (`Archivary.py:2428-2437`), and `Archivary.py` stays confined to `progress`.
+- D-55 (minor 4, owner M7; amends D-43). The coalescer sends nothing when the burst's unclamped net move is forward and its clamped target equals the track shown when the burst began; that can only be the last track. Net-zero bursts and Rew on track 1 still send `jump_to` (restart). `jump_to` itself is unchanged on both players. Test: `r9` (minimum 9). Reason: one rule in the app, players untouched; a one-track show still restarts on Rew.
+- D-56 (minor 8). T3 rewords the last line of the `ui/__init__.py` docstring, which would become false, to say that `UI: gizz` runs `app.py` and classic uses the press guard in input.py and the screen flags in display.py. The text "ui.input" stays out. Reason: the docstring must stay true.
+- Minor 7: PLAN T7 applies the Display default and the `new_display` change in one step and reports green before T8 runs tests.
+- Minors 3 and 5 and the item-10 source fix go on the card (`card-items.md`). V1 minimums now total 101 (`r1` 4, `r9` 9).
+
+## Decisions made during the build
+- D-57 (T3). The `ui/__init__.py` docstring lists all five new modules, not only the reworded last line. Reason: spec section 1 names them and no later task owns that file.
+- D-58 (T3). `import_bound` is a checker over a folder argument; planted cases run it on a `tmp_path` copy. Reason: `states.py` does not exist yet and the real tree is never edited.
+- D-59 (T3). Relative imports count as inside `timemachine.ui`; `from timemachine import x` counts as `timemachine.x`. Reason: makes the bound exact.
+- D-60 (T3). `display.py`'s function-level imports are checked against the standard library, numpy, PIL, `timemachine.ui` and the hardware set. Reason: R16 and D-49.
+- D-61 (T3). `RecordingRenderer.stats()` returns an object with a test-set `frames`. Reason: `record_health` runs after the first pushed frame.
+- D-62 (T3). No smoke tests for the new fakes; checked once in a scratch run. Reason: test names must be `test_<key>__<detail>`.
+- D-63 (T6). Override scene names are checked against `scenes.SCENES`. Reason: `viz` has no table of its own; `viz.make_scene` reads that one.
+- D-64 (T6). `settings.validate_bands(bands, known=None)` accepts any non-empty collection key when `known` is None; T13 passes the archive's collections for the spec's "known collection" rule. Reason: docs/UI.md says overrides also work for bands the tables lack.
+- D-65 (T6). `settings.load` does not apply overrides; the app calls `settings.apply` once at start, before drawing. Reason: art already in the `records` cache is not redone.
+- D-66 (T6). Settings keys are checked by type only; a bad band field is dropped whole and an empty band entry is omitted. Reason: the simplest rule that keeps the valid part.
+- D-67 (T6). `settings.save` returns False and logs type and code instead of raising. Reason: a full disk must not stop the box.
+- D-68 (T6). `theme._fonts` is a `threading.local` subclass with `__len__`. Reason: the child-process import tests assert `not theme._fonts`.
+- D-69 (T4). `Time_Machine_Board(with_screen=False)` sets `self.scr = None`. Reason: existing `if scr:` code keeps working.
+- D-70 (T4). `pick_ui` reads `optd.get("UI", "classic")`; a junk value's warning includes its repr. Reason: missing means classic; the value is no secret and helps find the typo.
+- D-71 (T4). `ui_switch.main(argv, run=subprocess.run)` returns exit codes (argparse's 2 is caught); an `OSError` from the restart is exit 1; a missing old value prints `(not set)`. Reason: testable, and a box with no sudo fails cleanly.
+- D-72 (T8). Re-entering the same animation resets nothing; sleep and wake reset only the window. Reason: repeated Spin posts must not keep emptying the window.
+- D-73 (T8). The renderer reads `moves_tier` with `getattr(..., True)`; an animation with no stored tier starts at 20 fps. Reason: no name list in the renderer, and existing fakes need no change.
+- D-74 (T5). `SonosPlayer.progress()` gives `read_at = None` until the first kept poll, then that poll's start time. Reason: the spec gives no value before a poll.
+- D-75 (T5). A seek that opens the window wipes the stored position and duration; `_arm`, `_reload_and_start` and a takeover do too. Reason: the old track's numbers are never shown, even after the window ends.
+- D-76 (T5). A seek to the same slot sets `_sent_dir = +1`; a takeover found by `_fseek` in the window closes it; `jump_to`'s armed branch comes before `_must_reload`, as in `_step`. Reason: R6 sets no direction for a restart; D-44 says mirror `_step`.
+- D-77 (T5, plan break row). With `SKIP_TRUST_SECONDS = 0`, three `next()` 0.5 s apart still reach +3 because `_look` already skips reads within 1.0 s of a command; a 1.2 s spacing case was added and is the one that fails under the break. Reason: the planned break would otherwise catch nothing.
+- D-78 (T7). The Bayer tables are cached as three read-only same-shape arrays per (h, w, x%4, y%4), at most 16 entries (about 1.5 MB for a full frame). Reason: the fastest byte-identical form measured; read-only because the renderer and the builder share them.
+- D-79 (T7). `docs/UI.md:550` now compares `--brightness 0.5` with `0.65`. Reason: 0.6 against 0.65 would show nothing; the line is one of the three approved.
+- D-80 (T10). The archive `progress` callback is threaded through `Archivary.__init__`, `GDArchive.__init__`, `load_archive` and `load_tapes` as a last optional argument, called after each collection (empty ones too). Reason: a hook at `load_tapes` alone cannot be reached from `Archivary(...)`; the updater's later reload passes none, so Collecting never fires mid-play.
+- D-81 (T10). `DateModel` works on a `Snapshot` copied under `archive_lock` and is lock-free after; `turn(part, steps)` with part `y`/`m`/`d` clamps like `TMB.twist_knob`, then applies the classic update and empty-day rules. Reason: the app thread never takes the archive lock (D-47).
+- D-82 (T10). `PlayerAdapter.progress` uses the player's own `progress()` when it has one (Sonos), else `get_prop` of time-pos and duration with a time stamp; read errors give None, logged by type. Reason: one source per player, no network on the jack.
+- D-83 (T10). `load_saved_state` returns an empty state on any read problem and nothing auto-plays; `save_state` writes with `open(..., "w")` and needs no existing file. Reason: a bad file must not stop start-up.
+- D-84 (T10). Adapter class and method names (`Snapshot`, `DateModel`, `ArchiveAdapter`, `PlayerAdapter`, `OwnedLock`, `UpdaterState(archive, play_state)`, `get_ip`, `SavedState`) are the engineer's choice; the progress tests sit under `date_parity`. Reason: the spec does not fix them; flow belongs to T11 and T13.
+- D-85 (T9a). `pack_panel` always dithers at origin (0, 0). Reason: it packs whole frames only, and `push_rotated` rejects a wrong byte size.
+- D-86 (T9b). Builder frame draws copy the live k/angle expressions of `screens.landing/opening/closing`, written against `screens.playing`; `anim` is imported inside functions. Reason: the plan's rule; drift is caught by the bytes = live tests; no import cycle for T9c.
+- D-87 (T9b). `Prebuilt.cancel()` clears its frames and the builder re-checks after each frame; a failing frame logs its type, stops that holder, and its frames are drawn live. Reason: no bytes held after a cancel; a bad build never blanks the screen.
+- D-88 (T9b). `os.setpriority` is tried on Linux only; `Prebuilt.finished` is an extra Event. Reason: a macOS thread id is not a pid; tests and the app wait without sleeping.
+- D-89 (T9b). No separate font cache in the builder. Reason: `theme._fonts` is already per thread (D-68), which meets D-16.
+- D-90 (T11). Controller interface: `Controller(renderer, clock, lookup, settings, today)`, `handle(event)`, `step(now)`, `take_commands()` (play, stop, pause, resume, jump_to, seek, cancel_play, save, seen_dial_hint), `on_*` callbacks for results, `call_done(name)`, `label_for(control)`, `screen`. `lookup(iso, shownum)` → `(collection, venue)` is supplied by the app. Reason: keeps the controller pure; the app thread never takes `archive_lock`.
+- D-91 (T11). In flight = from a counted command's emission until `call_done(name)`. Reason: covers the queued wait and the blocking call (D-48).
+- D-92 (T11). A skip tap does not bump the screen token. Reason: held FFwd/Rew events must stay valid across taps.
+- D-93 (T11). A load still running when the 20 s timer fires after the user has turned back to the Dial is cancelled quietly (`cancel_play`, `stop`), with no S18. Reason: S18 is reached only from S05 in the state table; the user has moved on.
+- D-94 (T11). Play/Pause on Stop or Ended resumes; on the Dial it toggles playback with no screen change. Reason: the spec is silent; this matches classic.
+- D-95 (T11). Travel's `from_year` is the playing show's year, else the archive's first year; a Year press on today's date goes to the next year with a show (wrapping) at any time, not only inside the 3 s label. Reason: follows R3's wording ("a second press on that date").
+- D-96 (T11). The seek chip clears 1.5 s after the last hold or repeat; flash timers compare with a 1e-6 tolerance. Reason: no release event exists; sums of 0.15 land a hair under.
+- D-97 (T11). S18 is a minimal `cantplay` state (`Static("CantPlay", ...)`; Select retries, a date knob opens the Dial); T12 owns its look and other rules. Reason: the 20 s transition needs a target now.
+- D-98 (T9c). The Opening handover frame is `last + frames + 1`; the angle wait applies only to a playing Spin (`run.length is None`); `Opening.align` is the holder-ready signal and a mismatch with `pre.angle_index` falls back to live. Reason: the last spin frame carries the built angle, and a still picture can never stall the wait.
+- D-99 (T9c). A panel push reports `whole=True` and sets `_sent=None`. Reason: the next diff push compares against the lazy picture.
+- D-100 (T9c). `ui_demo` builds holders before the renderer starts (`Ahead`), uses align 0, queues none with `--live` or an injected tour, and its paste block gains "pre-built ..." / "no pre-built frames (--live)" lines. Reason: measures live against pre-built with one flag.
+- D-101 (T9c). The A3, A13 and A14 coverage with bytes injected is `panel_matches` per pushed frame plus `test_strip_parity`; the strip files themselves are not fed bytes. Reason: same check per frame without changing reference files. A holder/display rotation mismatch is not guarded; T13 passes `Display.rotation`.
+- D-102 (T12). `Controller` gains optional `tapes_of(iso)`, `rng` and `pre_for(kind, view)`; T13 supplies `tapes_of` and `pre_for`, lock-free (from the Dial snapshot and the builder). New inputs `on_sonos_missing(room)`, `on_rolled_back()`, `on_no_wifi()`, `on_slow_scene(name, fps)`. The controller calls `renderer.hold`/`release` itself; the app does not. Reason: keeps holds and the quiet rule in one place.
+- D-103 (T12). New commands `("audio_device", "null")` after 60 min with nothing playing, and a `play` retry every 10 s while S19 is up. Nothing restores the device on wake: `GDPlayer.play()` already calls `reset_audio_device`, as classic relies on (orchestrator checked `GD.py:216-218`). Reason: classic parity (D-13).
+- D-104 (T12). S17 and Rolled back are queued for the first Dial, Playing or Paused screen; on S19 any control closes it, cancels the load and returns to the Dial; in Ambient, Month/Select/Day/Year only close it, and a slow Ambient scene sets the off flag without closing a running one; the tape list clamps at its ends, and choosing the playing tape returns to Playing. Reason: R7-R10 and memo 6a, read literally.
+- D-105 (T12). Fixed in T11's code: the 20 s timer no longer cancels a load on S18, so Select retries. The Month notice wraps to two lines uncut, so no route-back was needed.
+- D-106 (T13). Threads: `ui-app` (input events with a 50 ms timeout, controller, posts; never the archive lock, network, player or a file; an error logs one line, `logging.shutdown()`, `os._exit(1)`), `ui-player` (player calls in order, `done` after each counted command, position every 1 s when idle, archive reads and snapshot rebuilds under the lock), `ui-loader` (IP, archive load with progress, snapshot, knobs, input, updater, then ends). All daemon; the updater is set `daemon=True` with `scr=None` and `OwnedLock(archive_lock)`. Reason: spec 2.2, D-39, D-47, D-54.
+- D-107 (T13, finding). `Renderer` keeps one post per round, so an `Ambient` posted right after an `Opening` dropped the Opening. The app's `_Poster` proxy holds such an Ambient one round, and also sets `Opening.align` from a ready holder. Reason: fixed in the app wrapper, renderer unchanged.
+- D-108 (T13). Holders for Landing, Opening and Closing are queued at the `play` dispatch with `align=0`, cancelling other shows'. Venue and tape names are filled by a `("facts", iso)` request on `ui-player`; a miss gives `""` or placeholder names. Reason: `lookup` and `tapes_of` stay lock-free.
+- D-109 (T13). The tape is picked by artist on dates with several artists, else by tape index; `seek` is `player.fseek(delta, 0)`; mute is `_set_property("audio-device", "null")` as classic. A snapshot rebuild swaps `model.snap` and `model.dates` in place. Reason: classic calls.
+- D-110 (T13). A private `_ctl` lock serialises controller calls (not `archive_lock`); `external_pause` is ignored while the controller is busy; the rollback notice is read on `ui-loader`; `record_health` counts the first drawn Dial or Spin frame from the real stats. Reason: one caller at a time into a pure controller; health only after a real frame.
+- D-111 (T14). docs/CONTEXT.md moves the new screen to "Live now" (when `UI` is `gizz`, classic the default, unchecked on a box); "Not live" keeps only the menus. docs/UI.md says importing `app.py` or `adapters.py` loads `mpv` and the archive code. Updating a gizz box is documented over SSH (`gizzstream-update --check`, `sudo systemctl start gizzstream-update`), since gizz has no Update row and the Stop hold does nothing there. Reason: honest docs; source wins.
+- D-112 (T14). docs/CODEMAP.md counts `plans/ui-app/` as 21 files, an estimate made before Close; recheck after Close. The `gpiozero` row names `ui/app.py` as spec 3.11 states. Reason: spec wording.
+- denied: review-fix A engineer, a `sed -i` rename in `test/test_ui_app.py` (auto mode classifier, rule "Destructive or Unwanted Actions"). Not retried as sed; the same two assertion edits were made with the Edit tool.
+- D-113 (review fix 1-3). A "playing" report is accepted only for the current load (date and key); a replaced load gets `cancel_play`. `_cancel_load` sets `play_state = "stop"` and emits `stop` only while the `play` command is in flight. A tape-list pick sends `("play", iso, shownum, row)`; Dial plays keep three elements; `Tape.shownum` is the artist number and `Tape.index` the row. Reason: findings 1-3; the controller cannot see the player closer than the in-flight count.
+- D-114 (review fix 12). `DateModel.replace_snapshot` and `Controller.on_snapshot` refresh the year range and counts and keep the date; knob bounds stay fixed at boot (why-comment: `setup_knobs` would make new GPIO devices while the old ones hold the pins; the model clamps). Reason: finding 12.
+- D-115 (review fix 3, left). For a tape picked from another artist's row, `_warm`'s Landing holders may be for the wrong collection, so that Landing draws live. Reason: `tapes_of` carries no artist; correctness is unaffected.
+- D-116 (review fix 4; supersedes D-107's hold). `_Poster` drops an Ambient equal to the just-posted Opening's `after` (the Opening hands over by itself); other Ambients pass through. Reason: finding 4, no timing window.
+- D-117 (review fixes 6, 7). Thread-ending and play errors log the type and `_code` (HTTP status, else errno), no text or traceback; a failed `update()` at start is caught and logged and the box goes on. Reason: findings 6, 7; network errors by type and code.
+- D-118 (review fix 8). The 60-min mute is skipped on Sonos and when the jack device is "null" or "pulse"; an unreadable device still mutes. Reason: classic livemusic.py:857.
+- D-119 (review fix 10). `settings.save` rewrites the file as loaded, changing only keys whose value differs from what `load` read; unknown keys and rejected band entries are kept. Reason: finding 10; nothing the owner wrote is dropped.
+- D-120 (review fix 11; supersedes D-108's timing). Landing holders are queued at the play dispatch; the controller asks `pre_for("opening")` once per idle spell at `ambient_delay_s - 3` s (`OPEN_AHEAD`) and `pre_for("closing")` when Ambient opens. Reason: spec R12.
+- D-121 (review fix 9). Unused `ArchiveAdapter.snapshot/collections/tape`, `PlayerAdapter.next/prev`, `KINDS` and `json_load` removed. Reason: dead code.
+- denied: review-fix B engineer, a recursive forced delete of its own scratch copy (Mason dangerous-actions hook, rule rm-rf-recursive). Not retried; a fresh scratch folder was used.
+- D-122 (owner answer). A broken `ui.json` is renamed to `ui.json.broken` once before the first save writes the defaults. Reason: owner chose to keep a copy; nothing the owner wrote is lost.
+- D-123 (D-122 fix). `save` re-reads the file to decide it is broken (not JSON or not an object); an `OSError` other than a parse error skips the rename. Reason: `{}` and a broken file load alike; a file not known to be broken is never moved.
+- D-124 (round-2 minor 1; amends D-113). `_cancel_load` sets `play_state = "stop"` only when it emits `stop` or no earlier show is loaded (`not self.tape`); a failed load that never reached the player leaves a playing or paused earlier show's state alone. Reason: the Dial footer, the 30 s return and Play/Pause act on that show.
+- D-125 (round-2 minor 2; amends D-123). A `ui.json` that exists but cannot be read (an `OSError` other than not-found) is not replaced: `save` logs type and errno and returns False. Reason: owner's D-122 intent, nothing written is lost.
+- D-126 (Phase 9). Saved-state and date_parity fakes live in test_ui_app.py, not ui_fakes.py (single use); a test pins ArchiveAdapter's surface to `tapes` and `venue` (D-121). Reason: keep shared fakes small; dead methods stay gone.

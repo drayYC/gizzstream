@@ -77,6 +77,19 @@ def pack565(im):
     return ((r << 11) | (g << 5) | b).astype(">u2")
 
 
+def pack_panel(image, rotation):
+    """A whole-screen picture (top left at 0, 0) -> the bytes `Display.push_rotated(..., 0, 0, w, h)` takes.
+
+    Dithered as `push_image` does, then turned to the panel's own order for `rotation`. It touches no
+    state, so the pre-build thread may call it while the renderer draws.
+    """
+    import numpy as np
+
+    from timemachine.ui import viz
+
+    return np.rot90(pack565(viz.to_panel(image, 0, 0)), _turns(rotation)).tobytes()
+
+
 def _unpack565(packed):
     """(h, w) RGB565 -> uint8 RGB with the levels of viz.lut888, which the driver truncates back exactly."""
     import numpy as np
@@ -103,7 +116,7 @@ def _pixels(data, w, h):
 
 
 class Display:
-    def __init__(self, upside_down=False, psychedelic_row=None, bgr=None, brightness=0.8,
+    def __init__(self, upside_down=False, psychedelic_row=None, bgr=None, brightness=0.65,
                  stock=False, clock=time.monotonic, panel=None, light=None):
         import numpy as np
 

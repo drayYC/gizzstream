@@ -322,6 +322,13 @@ class GDPlayer(MPV):
         finally:
             pass
 
+    def jump_to(self, index):
+        """Plays track `index` (0-based, clamped to the playlist) from 0:00. Blocks 5 s when the track changes."""
+        last = len(self.playlist) - 1
+        if last < 0:
+            return
+        self.seek_to(min(max(index, 0), last), 0.0)
+
     def fseek(self, jumpsize=30, sleeptime=2):
         try:
             logger.debug(f"seeking {jumpsize}")

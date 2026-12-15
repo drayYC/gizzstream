@@ -178,7 +178,9 @@ class Archivary:
         collection_list=["GratefulDead"],
         date_range=None,
         local_home=os.path.join(os.getenv("HOME"), "archive"),
+        progress=None,
     ):
+        # `progress(done, total, count)` is called by the archive.org load after each collection; classic passes none
         # if 'rElOaD' in collection_list:
         #     self.reload_ids = True
         #     collection_list.remove('rElOaD')
@@ -214,6 +216,7 @@ class Archivary:
                 with_latest=with_latest,
                 collection_list=ia_collections,
                 date_range=date_range,
+                progress=progress,
             )
         if len(plex_collections) > 0:
             plex_servers = config.normalize_plex_servers(config.optd.get("PLEX_SERVERS", []))
@@ -1687,6 +1690,7 @@ class GDArchive(BaseArchive):
         with_latest=False,
         collection_list=["GratefulDead"],
         date_range=None,
+        progress=None,
     ):
         """Create a new GDArchive.
 
@@ -1697,15 +1701,16 @@ class GDArchive(BaseArchive):
           reload_ids: If True, force re-download of tape data
           with_latest: If True, query archive for recently added tapes, and append them.
           collection_list: A list of collections from archive.org
+          progress: optional `progress(done, total, count)`, called after each collection is loaded
         """
         super().__init__(url, dbpath, reload_ids, with_latest, collection_list, date_range)
         self.archive_type = "Internet Archive"
         self.set_data = GDSetBreaks(self.collection_list)
         self.date_range = date_range
-        self.load_archive(reload_ids, with_latest)
+        self.load_archive(reload_ids, with_latest, progress)
 
-    def load_archive(self, reload_ids=False, with_latest=False):
-        self.tapes = self.load_tapes(reload_ids, with_latest)
+    def load_archive(self, reload_ids=False, with_latest=False, progress=None):
+        self.tapes = self.load_tapes(reload_ids, with_latest, progress)
         sort_within = True
         if "georgeblood" in self.collection_list:
             sort_within = False
@@ -1794,15 +1799,18 @@ class GDArchive(BaseArchive):
         max_addeddate = max(addeddates) if len(tapes) > 0 else None
         return (tapes, max_addeddate)
 
-    def load_tapes(self, reload_ids=False, with_latest=False):  # IA
-        """Load the tapes, then add anything which has been added since the tapes were saved"""
+    def load_tapes(self, reload_ids=False, with_latest=False, progress=None):  # IA
+        """Load the tapes, then add anything which has been added since the tapes were saved.
+        `progress(done, total, count)` is told how many collections are done, of how many, and how many tapes so far."""
         logger.debug("begin loading tapes")
         all_tapes_count = 0
         all_loaded_tapes = []
-        for meta_path in self.idpath:
+        for done, meta_path in enumerate(self.idpath, 1):
             n_tapes = 0
             loaded_tapes, max_addeddate = self.load_current_tapes(reload_ids, meta_path=meta_path)
             if len(loaded_tapes) == 0:  # e.g. in case of an invalid collection
+                if progress:
+                    progress(done, len(self.idpath), len(all_loaded_tapes))
                 continue
             logger.debug(f"max addeddate {max_addeddate}")
             if with_latest:
@@ -1819,6 +1827,8 @@ class GDArchive(BaseArchive):
                 loaded_tapes, _ = self.load_current_tapes(meta_path=meta_path)
             all_loaded_tapes.extend(loaded_tapes)
             all_tapes_count = all_tapes_count + n_tapes
+            if progress:
+                progress(done, len(self.idpath), len(all_loaded_tapes))
         if (all_tapes_count == 0) and (len(self.tapes) > 0):  # The tapes have already been written, and nothing was added
             return self.tapes
         self.tapes = [GDTape(self.dbpath, tape, self.set_data, self.collection_list) for tape in all_loaded_tapes]

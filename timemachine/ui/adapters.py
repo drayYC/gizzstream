@@ -1,0 +1,349 @@
+"""Glue between the gizz UI app and the classic pieces it reuses: the archive, the players, the saved state.
+
+This is one of the two `ui` modules allowed to import outside `timemachine.ui` (the other is `app.py`). It never
+imports `controls` or `livemusic`: both build hardware at import. `DateModel` therefore repeats the date logic of
+`controls.date_knob_reader`, and a parity test keeps the two in step.
+"""
+
+import bisect
+import datetime
+import json
+import logging
+import os
+import subprocess
+import threading
+import time
+from dataclasses import dataclass, field
+
+from timemachine import config  # noqa: F401  (config before utils, as everywhere)
+from timemachine import sonos
+
+logger = logging.getLogger(__name__)
+
+MAX_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]  # February has 29, as on the classic knobs
+
+
+# ---------------------------------------------------------------- archive snapshot and date logic
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """What the Dial needs from the archive, copied out under `archive_lock` so no later read needs the lock."""
+
+    dates: tuple = ()  # sorted ISO dates that have a show
+    artists: dict = field(default_factory=dict)  # date -> its artists, de-duplicated, in tape order
+    tapes: dict = field(default_factory=dict)  # date -> number of tapes
+    years: tuple = ()  # years that have a show
+
+    @classmethod
+    def of(cls, archive):
+        dates = tuple(archive.dates)
+        artists = {d: tuple(dict.fromkeys(t.artist for t in archive.tape_dates[d])) for d in dates}
+        tapes = {d: len(archive.tape_dates[d]) for d in dates}
+        return cls(dates, artists, tapes, tuple(archive.year_list()))
+
+    def show_days(self, year, month):
+        """Days of this month that have a show, for the Dial's dots."""
+        prefix = f"{year:04d}-{month:02d}-"
+        return {int(d[8:10]) for d in self.dates if d.startswith(prefix)}
+
+    def year_counts(self):
+        counts = {}
+        for d in self.dates:
+            counts[int(d[:4])] = counts.get(int(d[:4]), 0) + 1
+        return counts
+
+
+class DateModel:
+    """The date the three knobs dial, with the classic rules: clamp at the ends (no wrap) and land only on shows.
+
+    `turn` moves one part by detents, as `TMB.twist_knob` does with its thresholds and then `update()`.
+    """
+
+    def __init__(self, snapshot):
+        self.snap = snapshot
+        self.dates = snapshot.dates
+        self.first_year, self.last_year = self._year_range(snapshot)
+        self.shownum = 0
+        self.date = None
+        self.m, self.d, self.y = 1, 1, 0  # y counts from first_year
+        self._update()
+
+    @staticmethod
+    def _year_range(snapshot):
+        first = min(snapshot.years) if snapshot.years else 1965
+        return first, max(snapshot.years) if snapshot.years else first
+
+    def replace_snapshot(self, snapshot):
+        """Follow a rebuilt snapshot: `y` counts from `first_year`, so it moves with the year range to keep the date."""
+        year = self.date.year
+        self.snap, self.dates = snapshot, snapshot.dates
+        self.first_year, self.last_year = self._year_range(snapshot)
+        self.y = min(max(year - self.first_year, 0), self.last_year - self.first_year)
+        self._update()
+        self.shownum = min(self.shownum, max(0, len(self.shows_available()) - 1))
+
+    def fmtdate(self):
+        return self.date.strftime("%Y-%m-%d")
+
+    def shows_available(self):
+        return list(self.snap.artists.get(self.fmtdate(), ()))
+
+    def tape_available(self):
+        return bool(self.shows_available())
+
+    def turn(self, part, steps):
+        """`part` is "y", "m" or "d". Clamped to 1..12, 1..31 and the archive's years, then the date is settled."""
+        if part == "m":
+            self.m = min(max(self.m + steps, 1), 12)
+        elif part == "d":
+            self.d = min(max(self.d + steps, 1), 31)
+        elif part == "y":
+            self.y = min(max(self.y + steps, 0), self.last_year - self.first_year)
+        else:
+            raise ValueError(part)
+        previous = self.date
+        self.shownum = 0
+        self._update()
+        self._skip_empty_dates(previous)
+
+    def set_date(self, date, shownum=0):
+        self.m, self.d, self.y = date.month, date.day, date.year - self.first_year
+        self._update()
+        self.shownum = divmod(shownum, max(1, len(self.shows_available())))[1]
+
+    def next_date(self):
+        """The next show date after this one; past the last it wraps to the first."""
+        i = bisect.bisect(self.dates, self.fmtdate())
+        for d in self.dates[i:] + self.dates[:i]:
+            return datetime.date.fromisoformat(d)
+        return self.date
+
+    def next_show(self):
+        """(date, shownum): the next artist on this date, else the next show date."""
+        if self.shownum < len(self.shows_available()) - 1:
+            return (self.date, self.shownum + 1)
+        return (self.next_date(), 0)
+
+    def _update(self):
+        if self.d > MAX_DAYS[self.m - 1]:
+            self.d = MAX_DAYS[self.m - 1]
+        year = self.y + self.first_year
+        try:
+            self.date = datetime.date(year, self.m, self.d)
+        except ValueError:  # 29 February in a common year
+            self.d -= 1
+            self.date = datetime.date(year, self.m, self.d)
+
+    def _skip_empty_dates(self, previous):
+        """Land only on dates that have a show; the part turned is told from what changed."""
+        if previous is None or self.date == previous or self.fmtdate() in self.snap.artists:
+            return
+        dates = self.dates
+        current = self.fmtdate()
+        forward = self.date > previous
+        y, m = self.date.year, self.date.month
+
+        def between(lo, hi):
+            return dates[bisect.bisect_left(dates, lo) : bisect.bisect(dates, hi)]
+
+        stay = previous.strftime("%Y-%m-%d")
+        target = None
+        if (previous.year, previous.month) == (y, m):  # day knob
+            month = between(f"{y}-{m:02d}-01", f"{y}-{m:02d}-31")
+            later = [d for d in month if d > current]
+            earlier = [d for d in month if d < current]
+            target = ((later[:1] if forward else earlier[-1:]) or [stay])[0]
+        elif previous.year == y:  # month knob
+            if forward:
+                later = between(f"{y}-{m:02d}-01", f"{y}-12-31")
+                target = later[0] if later else stay
+            else:
+                earlier = between(f"{y}-01-01", f"{y}-{m:02d}-31")
+                target = earlier[-1] if earlier else stay
+        else:  # year knob
+            year = between(f"{y}-01-01", f"{y}-12-31")
+            if year:
+                later = [d for d in year if d >= f"{y}-{m:02d}-01"]
+                target = later[0] if later else year[-1]
+        if target is None:
+            return
+        self.m, self.d = int(target[5:7]), int(target[8:10])
+        self._update()
+
+
+# ---------------------------------------------------------------- archive
+
+
+class ArchiveAdapter:
+    """Reads of the archive the app needs. Callers hold `archive_lock` around each call (the loader and ui-player)."""
+
+    def __init__(self, archive):
+        self.archive = archive
+
+    def tapes(self, date):
+        """The tapes of this date, best first."""
+        return list(self.archive.tape_dates.get(date, ()))
+
+    def venue(self, date):
+        try:
+            tape = self.archive.best_tape(date, resort=False)
+            return tape.venue() if tape else ""
+        except Exception as e:
+            logger.debug("venue read failed: %s", type(e).__name__)
+            return ""
+
+
+# ---------------------------------------------------------------- players
+
+
+class PlayerAdapter:
+    """One face for the jack player and the Sonos player. Calls can block (the jack's `play` without limit),
+    so only `ui-player` makes them."""
+
+    def __init__(self, player):
+        self.player = player
+
+    @property
+    def is_sonos(self):
+        return isinstance(self.player, sonos.SonosPlayer)
+
+    def insert_tape(self, tape):
+        self.player.insert_tape(tape)
+
+    def play(self):
+        self.player.play()
+
+    def pause(self):
+        self.player.pause()
+
+    def stop(self):
+        self.player.stop()
+
+    def jump_to(self, index):
+        """Track `index` (clamped) from 0:00."""
+        self.player.jump_to(index)
+
+    def volume(self):
+        return self._prop("volume")
+
+    def track_index(self):
+        return self._prop("playlist-pos")
+
+    def audio_device(self):
+        return self._prop("audio-device")
+
+    def progress(self):
+        """(position_s, duration_s, read_at), each number None when unknown. `read_at` is a monotonic time."""
+        own = getattr(self.player, "progress", None)
+        if own is not None:
+            return own()
+        return self._prop("time-pos"), self._prop("duration"), time.monotonic()
+
+    def _prop(self, name):
+        try:
+            return self.player.get_prop(name)
+        except Exception as e:
+            logger.debug("player property %s unread: %s", name, type(e).__name__)
+            return None
+
+
+class OwnedLock:
+    """Wraps a lock so `release()` only counts for the thread whose `acquire()` succeeded.
+
+    The updater releases in a `finally` even after its timed-out acquire; on a plain lock that would free another
+    thread's hold.
+    """
+
+    def __init__(self, lock):
+        self._lock = lock
+        self._mine = threading.local()
+
+    def acquire(self, blocking=True, timeout=-1):
+        got = self._lock.acquire(blocking, timeout)
+        self._mine.held = got
+        return got
+
+    def release(self):
+        if getattr(self._mine, "held", False):
+            self._mine.held = False
+            self._lock.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+
+class UpdaterState:
+    """The two things `Archivary_Updater` reads from `controls.state`, without its writes to `config`."""
+
+    def __init__(self, archive, play_state):
+        self.date_reader = type("DateReader", (), {"archive": archive})()
+        self._play_state = play_state  # a callable returning a config.PLAY_STATE number
+
+    def get_current(self):
+        return {"PLAY_STATE": self._play_state()}
+
+
+# ---------------------------------------------------------------- network and saved state
+
+
+def get_ip(run=subprocess.check_output):
+    """The box's first address, as the classic `hostname -I`; raises when there is none."""
+    out = run("hostname -I", shell=True)
+    return out.decode().split(" ")[0]
+
+
+def _state_path():
+    return os.path.join(config.DB_PATH, "etree_state.json")
+
+
+def _to_date(value):
+    try:
+        return datetime.date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class SavedState:
+    date: datetime.date | None = None  # the show the box was on
+    volume: float | None = None
+    jack_volume: float = 100.0
+    track_num: int | None = None
+    tape_id: str = ""
+
+
+def load_saved_state(path=None):
+    """What the classic `etree_state.json` holds, or an empty `SavedState` when it is missing or unreadable.
+
+    Nothing starts playing from it.
+    """
+    path = path or _state_path()
+    try:
+        with open(path) as f:
+            loaded = json.load(f)
+        if not isinstance(loaded, dict):
+            raise ValueError("not an object")
+    except (OSError, ValueError) as e:
+        logger.warning("saved state not read: %s", type(e).__name__)
+        return SavedState()
+    volume = loaded.get("VOLUME")
+    track = loaded.get("TRACK_NUM")
+    return SavedState(
+        date=_to_date(loaded.get("DATE")) or _to_date(loaded.get("DATE_READER")),
+        volume=volume if isinstance(volume, (int, float)) and not isinstance(volume, bool) else None,
+        jack_volume=sonos.jack_volume(loaded),
+        track_num=track if isinstance(track, int) and not isinstance(track, bool) else None,
+        tape_id=str(loaded.get("TAPE_ID") or ""),
+    )
+
+
+def save_state(current, player, jack_volume, path=None):
+    """Writes `current` in the classic format; on Sonos VOLUME is the jack's, not the room's."""
+    path = path or _state_path()
+    with open(path, "w") as f:
+        json.dump(sonos.state_to_save(current, player, jack_volume), f, indent=1, default=str)

@@ -387,13 +387,17 @@ class decade_counter:
 class Time_Machine_Board:
     """TMB class describes and addresses the hardware of the Time Machine Board"""
 
-    def __init__(self, mdy_bounds=[(0, 9), (0, 9), (0, 9)], screen_desc={"upside_down": False}):
+    def __init__(self, mdy_bounds=[(0, 9), (0, 9), (0, 9)], screen_desc={"upside_down": False}, with_screen=True):
         self.events = []
         self.setup_events()
         self.clear_events()
         self.setup_knobs(mdy_bounds)
         self.setup_buttons()
-        self.setup_screen(screen_desc)
+        if with_screen:
+            self.setup_screen(screen_desc)
+        else:
+            # The new screen drives the same panel and backlight, so the classic screen must not claim them
+            self.scr = None
 
     def setup_knobs(self, mdy_bounds):
         if mdy_bounds is None:

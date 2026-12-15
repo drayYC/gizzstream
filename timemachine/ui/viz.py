@@ -10,6 +10,7 @@ How it stays fast enough for a Raspberry Pi in Python:
 
 The nine scenes themselves are in scenes.py.
 """
+import functools
 import hashlib
 import math
 
@@ -248,6 +249,24 @@ def rgb_to_panel(rgb, y0=0, x0=0):
 
 
 _BAYER_UNIT = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) / 16 - 0.5
+_STEPS = np.array([255 / ((1 << bits) - 1) for bits in (5, 6, 5)])  # one level of R, G and B, in 0..255
+_TOPS = np.array([(1 << bits) - 1 for bits in (5, 6, 5)], np.float64)
+
+
+@functools.lru_cache(maxsize=16)
+def _bayer_steps(h, w, x_phase, y_phase):
+    """(offsets, steps, tops), each (h, w, 3) float64, for a region of this size and phase.
+
+    The map repeats every 4 pixels, so x0 and y0 matter only modulo 4. Without the cache each push built the
+    tiled map and its product with the step again. Same-shape arrays keep every operation of to_panel on
+    contiguous data, which is faster here than broadcasting a 3-value step along the last axis.
+    """
+    tile = np.tile(_BAYER_UNIT, (h // 4 + 2, w // 4 + 2))[y_phase:y_phase + h, x_phase:x_phase + w]
+    made = (tile[..., None] * _STEPS, np.broadcast_to(_STEPS, (h, w, 3)).copy(),
+            np.broadcast_to(_TOPS, (h, w, 3)).copy())
+    for array in made:
+        array.flags.writeable = False  # shared by every thread that dithers
+    return made
 
 
 def to_panel(im, x0=0, y0=0):
@@ -255,12 +274,16 @@ def to_panel(im, x0=0, y0=0):
     (pass the region's x0, y0 when converting a partial update)."""
     a = np.asarray(im.convert("RGB")).astype(np.float32)
     h, w = a.shape[:2]
-    b = np.tile(_BAYER_UNIT, (h // 4 + 2, w // 4 + 2))[y0 % 4:y0 % 4 + h, x0 % 4:x0 % 4 + w][..., None]
-    out = np.empty_like(a)
-    for c, bits in enumerate((5, 6, 5)):
-        st = 255 / ((1 << bits) - 1)
-        out[..., c] = np.clip(np.round((a[..., c] + b[..., 0] * st) / st), 0, (1 << bits) - 1) * st
-    return Image.fromarray(out.astype(np.uint8))
+    # float64 throughout and a float32 hop before uint8, exactly as the per-channel loop did, so every byte is
+    # the same; only the temporaries are fewer.
+    offsets, steps, tops = _bayer_steps(h, w, x0 % 4, y0 % 4)
+    t = a + offsets
+    t /= steps
+    np.round(t, out=t)
+    np.maximum(t, 0, out=t)
+    np.minimum(t, tops, out=t)
+    t *= steps
+    return Image.fromarray(t.astype(np.float32).astype(np.uint8))
 
 
 def fog(scene, rgb):

@@ -10,6 +10,12 @@ input.py   the input model, the board adapter and the press guard.
 display.py the panel: block pushes, the backlight and the screen flags. Standard library on import.
 render.py  the renderer: one thread that draws, pushes, fades the light and picks the frame rate.
 anim.py    the requests the renderer takes, and the animation each one runs.
+app.py     the program for `UI: gizz`: the threads and the wiring to the board, archive and players.
+states.py  the screen state machine, pure: events and a clock in, requests out.
+adapters.py the archive, the players, the network and the date logic behind small interfaces.
+settings.py the `ui.json` file: checked settings and band overrides.
+prebuild.py the transitions built ahead as panel bytes, on a thread of their own.
 
-The classic UI uses only the press guard in input.py. See docs/UI.md.
+`UI: gizz` runs app.py. The classic UI uses only the press guard in input.py and the screen flags in
+display.py. See docs/UI.md.
 """
