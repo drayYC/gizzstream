@@ -93,7 +93,9 @@ Pi's 3.5mm jack, a USB DAC, or Sonos instead.
    ~/gizzstream/timemachine/bin/trixie/install_service.sh
    sudo systemctl start timemachine
    ```
-   The script installs two units, `/etc/systemd/system/timemachine.service` and
+   The script first installs the password-free sudo rule (see **The
+   password-free rule** under Updates). Then it installs two units,
+   `/etc/systemd/system/timemachine.service` and
    `/etc/systemd/system/gizzstream-update.service`, with your user name and venv
    path filled in. It enables only `timemachine`. The update unit is never
    enabled: an update starts it. Re-run the script if you move the venv.
@@ -127,6 +129,8 @@ pip install -e .
 ~/gizzstream/timemachine/bin/trixie/install_service.sh
 sudo systemctl restart timemachine
 ```
+The installer also writes the password-free rule. Without it the box cannot
+restart itself after an update. See **The password-free rule** below.
 
 **Release (owner).** Move `stable` to `main`. Git refuses unless it is a
 fast-forward, and that is the rule: a box never goes backwards.
@@ -175,9 +179,95 @@ every normal start it does nothing. After three failed tries it gives up and
 starts the program on whatever is there. Then you need Raspberry Pi Connect.
 
 **Refusals.** The update says `Update failed` and changes nothing if a tracked
-file has local edits, if `stable` does not continue from the box's commit, or if a file the new
-version adds is already on disk. A box that is ahead of `stable` gets
+file has local edits, if `stable` does not continue from the box's commit, if a
+file the new version adds is already on disk, or if the box has no password-free
+restart rule (see below). A box that is ahead of `stable` gets
 `Update failed` until `stable` catches up.
+
+**The password-free rule.** The updater and the menu run `sudo` with no
+terminal to type a password into. A box needs one rule file,
+`/etc/sudoers.d/gizzstream` (owner root, mode 0440), or the updater cannot
+restart the program, and the Shutdown and Restart entries of the menu fail. The
+installer writes it. **Run the installer once on each box after the release
+that brings it.** An update never touches `/etc`, so it cannot do this for you.
+
+The file holds one comment line and these five rules, with your user name in
+place of `USER`:
+```
+USER ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block gizzstream-update
+USER ALL=(root) NOPASSWD: /usr/bin/systemctl restart timemachine.service
+USER ALL=(root) NOPASSWD: /usr/bin/systemctl restart --no-block timemachine.service
+USER ALL=(root) NOPASSWD: /usr/sbin/poweroff ""
+USER ALL=(root) NOPASSWD: /usr/sbin/reboot ""
+```
+The `""` after `poweroff` and `reboot` allows no argument at all. There is no
+wildcard, no alias, no `Defaults` line and no bare `systemctl`: only these five
+commands, and nothing else.
+
+The installer works in this order. It checks that a venv is active and that
+`timemachine` and `gizzstream-update` are installed in it. It checks the user
+name: lower-case letters, digits, `_` and `-`, and not `root`. It writes the
+rule to `/etc/sudoers.d/gizzstream.new` (sudo ignores a name with a dot, so a
+half-written file is never read), sets mode 0440, checks it with
+`visudo -cf`, and only then renames it to `/etc/sudoers.d/gizzstream`. After that
+it writes the two units, runs `daemon-reload` and enables `timemachine.service`.
+If any step of the rule fails, it removes the new file, says so, and exits 1; an
+earlier rule file stays as it was.
+
+What it prints, word for word:
+```
+Activate your venv first, for example: source ~/tm-env/bin/activate
+$VIRTUAL_ENV/bin/timemachine not found. Run 'pip install -e .' in the repo first.
+$VIRTUAL_ENV/bin/gizzstream-update not found. Run 'pip install -e .' in the repo first.
+The user name <name> is not allowed in the sudo rule: use lower-case letters, digits, _ and -, and not root.
+The sudo rule was not installed and nothing else was changed.
+Wrote /etc/sudoers.d/gizzstream for user <user>
+Wrote /etc/systemd/system/<unit> for user <user>, venv <venv>
+Enabled: it will start at every boot. Start it now with: sudo systemctl start timemachine
+```
+The first five are the refusals and the failure. The `Wrote` lines and
+`Enabled` are the good run.
+
+**The first update to this version.** The old updater on the box has no rule to
+check, so it is the one that does this update. Start it over SSH, then run the
+installer, then restart:
+```
+sudo systemctl start gizzstream-update
+~/tm-env/bin/gizzstream-update --check      # repeat until it says Up to date
+source ~/tm-env/bin/activate
+~/gizzstream/timemachine/bin/trixie/install_service.sh
+sudo systemctl restart timemachine
+```
+
+**Check the rule.** This must list the five lines and ask for no password:
+```
+sudo -k; sudo -n -l
+```
+A single check passes also after a recent password or any other password-free
+entry, so it does not prove the rule alone. The updater makes its own early check
+after it finds a new version and before it moves anything: it runs
+`sudo -n -l systemctl restart timemachine.service`. If that fails the update ends
+`Update failed`, changes nothing, and `update.json` says:
+```
+This box may not restart itself without a password. Run timemachine/bin/trixie/install_service.sh once.
+```
+
+To see what a box has before you change anything:
+```
+command -v systemctl; ls -l /usr/sbin/poweroff /usr/sbin/reboot; sudo --version | head -1; sudo visudo -c
+```
+
+**Remove the rule.**
+```
+sudo rm /etc/sudoers.d/gizzstream
+```
+The updater's early check then ends every update with `Update failed`, and the
+menu's Shutdown and Restart ask for a password nobody can type. Run the
+installer to put the rule back.
+
+A release that changes one of these five commands must say so in its notes, and
+every box then runs the installer again. The 78 rpm Month hold has no rule,
+because no button reaches it.
 
 **Changing the channel.** The branch is `UPDATE_BRANCH` in
 `~/.timemachine_options.txt` and defaults to `stable`. Stop the program, edit
@@ -205,6 +295,15 @@ journalctl -u timemachine
 ```
 `update.json` has the state and a plain message.
 `journalctl -u gizzstream-update` has each step. The recovery step logs under `timemachine`.
+
+When the menu cannot start an update, `timemachine` logs one line:
+`Could not start the update: ` followed by the last line of the error text (at
+most 200 characters), or `timed out`, `could not be run` or `exit code N`. The
+screen shows `Update failed`. If the text speaks of a password, the rule is
+missing: run the installer.
+
+These logs hold Plex login details. Read them on the box. Never paste a log into
+a chat, an issue or an email.
 
 ## gizzstream additions
 

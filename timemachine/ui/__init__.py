@@ -7,6 +7,9 @@ records.py record art, the spinning record and the cached art of a show.
 text.py    one-line text, fitting and wrapping, chips, track-title cleaning and tape rows.
 screens.py every screen as a pure function of a view, checked against reference pictures.
 input.py   the input model, the board adapter and the press guard.
+display.py the panel: block pushes, the backlight and the screen flags. Standard library on import.
+render.py  the renderer: one thread that draws, pushes, fades the light and picks the frame rate.
+anim.py    the requests the renderer takes, and the animation each one runs.
 
 The classic UI uses only the press guard in input.py. See docs/UI.md.
 """

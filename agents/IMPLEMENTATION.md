@@ -11,9 +11,14 @@ Fork of `eichblatt/deadstream`, changed directly in commits with no build plan:
 - Artist menu, opened by pressing the Month knob; dates with no show are skipped.
 - Button handlers run in their own threads, so a busy handler no longer freezes the knobs.
 
-Next planned build: `ui-render` (order in `docs/CONTEXT.md`). Open questions: `docs/ASSUMPTIONS.md`.
+Next planned build: `ui-app` (order in `docs/CONTEXT.md`). Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
+
+### 2026-12-14 ui-render
+
+Added the panel driver, the drawing thread and every animation of the new design (`timemachine/ui/display.py`, `render.py`, `anim.py`), and `tools/ui_demo.py`. The app does not use them yet, so the box looks the same. `install_service.sh` now writes a sudo rule for five commands, so the updater, Restart and Shutdown need no password: **run the installer once on each box after the release.** The owner's checks on a real box are still to do. For `ui-app`: any post ends the hold bar, so post no progress while a button is held.
+Report: `plans/ui-render/REPORT.md`
 
 ### 2026-12-14 ui-screens
 

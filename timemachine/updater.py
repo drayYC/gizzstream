@@ -22,6 +22,10 @@ from collections import namedtuple
 DEFAULT_BRANCH = "stable"
 SERVICE = "timemachine.service"
 FINAL_STATES = ("up_to_date", "offline", "failed", "rolled_back", "done")
+# sudo -n never waits for a password. These lines must match the rule that install_service.sh
+# writes, letter for letter.
+RESTART = ["sudo", "-n", "systemctl", "restart", SERVICE]
+NEEDS_RULE = "This box may not restart itself without a password. Run timemachine/bin/trixie/install_service.sh once."
 
 # Seconds a command has to end after SIGTERM, and again after SIGKILL.
 KILL_GRACE = 5
@@ -126,7 +130,11 @@ def git_env():
 
 def label(args):
     """The command's name for the log: at most two words, never an address or a path."""
-    words = [os.path.basename(args[0])] + list(args[1:2]) if args[0] != "sudo" else list(args[1:3])
+    if args[0] == "sudo":
+        # -n only says "never ask for a password"; the log names the command it guards
+        words = [a for a in args[1:] if a != "-n"]
+    else:
+        words = [os.path.basename(args[0])] + list(args[1:2])
     return " ".join(words[:2])
 
 
@@ -349,6 +357,7 @@ class Updater:
                 self._state(result.state, result.message)
                 return 0 if result.state == "up_to_date" else 1
             self._state("available")
+            self._require_restart_rule()
             self._require_fit_tree()
             self._state("downloading")
             self._download()
@@ -366,8 +375,7 @@ class Updater:
             self._state("restarting")
             with contextlib.suppress(FileNotFoundError):
                 os.remove(self.health_path)
-            restart = ["sudo", "systemctl", "restart", SERVICE]
-            self._must(self._exec(restart, RESTART_LIMIT), "The restart")
+            self._must(self._exec(RESTART, RESTART_LIMIT), "The restart")
             self._wait_for_mark()
             self._stay_up()
             os.sync()
@@ -381,6 +389,17 @@ class Updater:
             log(traceback.format_exc())
             return self._end_failed("The update stopped on an unexpected error.")
 
+    def _require_restart_rule(self):
+        """Fail before anything moves when the box has no password-free entry for the restart.
+
+        A pass does not prove the installed rule: sudo -l also succeeds after a recent password
+        or for any other password-free entry. It catches a box that never had the installer run.
+        A restart that fails later is still handled as before.
+        """
+        asked = self._exec(["sudo", "-n", "-l", "systemctl", "restart", SERVICE], START_LIMIT)
+        if asked.code != 0:
+            raise StepFailed(NEEDS_RULE)
+
     def _after_a_cut(self):
         """An earlier update was cut off while the program kept running. Go back, then restart so
         that the restored version runs. A journal that changed no file leads to no restart."""
@@ -392,7 +411,7 @@ class Updater:
                 why = str(error) if isinstance(error, StepFailed) else "the files could not be put back"
                 return self._leave_for_recovery("An earlier update was cut off.", why)
             changed = True  # only the last step failed: the files are back
-        if changed and self._exec(["sudo", "systemctl", "restart", SERVICE], RESTART_LIMIT).code != 0:
+        if changed and self._exec(RESTART, RESTART_LIMIT).code != 0:
             self._best_effort(lambda: self._state("rolled_back", "An earlier update was cut off and undone. Restarting failed."))
         return 1
 
@@ -428,7 +447,7 @@ class Updater:
             return 1
         self._state("rolled_back", reason)
         self._remove_journal()
-        if self._exec(["sudo", "systemctl", "restart", SERVICE], RESTART_LIMIT).code != 0:
+        if self._exec(RESTART, RESTART_LIMIT).code != 0:
             self._best_effort(lambda: self._state("rolled_back", f"{reason} Restarting the earlier version failed too."))
         # After the restart returns, so that the failing version cannot use the notice up.
         self._best_effort(self._write_notice)
@@ -525,7 +544,7 @@ class Updater:
         self._best_effort(lambda: self._state("failed", f"{reason} Going back failed: {why.rstrip('.')}."))
         self.lock.release()
         # --no-block: a waiting restart would last as long as the recovery it starts.
-        self._best_effort(lambda: self._exec(["sudo", "systemctl", "restart", "--no-block", SERVICE], RESTART_LIMIT))
+        self._best_effort(lambda: self._exec(["sudo", "-n", "systemctl", "restart", "--no-block", SERVICE], RESTART_LIMIT))
         return 1
 
     @staticmethod
@@ -736,6 +755,13 @@ def _read_record(path):
     return record if isinstance(record, dict) and record.get("state") in STATUS_TEXTS else None
 
 
+def _last_line(text):
+    """The last non-empty line of a command's error text, cut to 200 characters. Never more:
+    the text of a failed command can hold an address."""
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    return lines[-1][:200] if lines else ""
+
+
 def follow_update(show, data_dir=None, run=run_command, clock=time.monotonic, sleep=time.sleep):
     """Start the update unit and show its progress. Returns the final state, or None when it
     was still going after 200 s. Runs in the program's process: it takes no lock and writes no file."""
@@ -754,12 +780,24 @@ def follow_update(show, data_dir=None, run=run_command, clock=time.monotonic, sl
         sleep(FINAL_TEXT_SECONDS)
 
     say(STATUS_TEXTS["checking"])
+    why = None
     try:
-        started = run(["sudo", "systemctl", "start", "--no-block", "gizzstream-update"], START_LIMIT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        unit_started = started.returncode == 0
-    except (subprocess.TimeoutExpired, OSError):
-        unit_started = False
-    if not unit_started:
+        started = run(
+            ["sudo", "-n", "systemctl", "start", "--no-block", "gizzstream-update"],
+            START_LIMIT,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if started.returncode != 0:
+            why = _last_line(started.stderr) or f"exit code {started.returncode}"
+    except subprocess.TimeoutExpired:
+        why = "timed out"
+    except OSError:
+        why = "could not be run"
+    if why is not None:
+        log(f"Could not start the update: {why}")
         hold(STATUS_TEXTS["failed"])
         return "failed"
     waiting_since = clock()

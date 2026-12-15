@@ -3,7 +3,7 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (342) root
+## . (366) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
@@ -15,7 +15,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (60) the device program
+## timemachine/ (63) the device program
 
 - `main.py`: command entry; loads options, picks the app module
 - `livemusic.py`: the main app; buttons, menus, event loop
@@ -35,7 +35,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `.latest_tag`: version number
 - `__init__.py`: empty
 
-### timemachine/ui/ (8) the new UI engine, input model and screens; the app uses only the press guard in `input.py`
+### timemachine/ui/ (11) the new UI engine, input model, screens and renderer; the app uses only the press guard in `input.py` and `screen_flags` in `display.py`
 
 - `viz.py`: engine core; random stream, palettes, geometry, panel conversion
 - `input.py`: input model, GPIO adapter and press guard; standard library only
@@ -44,6 +44,9 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `records.py`: record art, the zoomed record and their cache
 - `text.py`: one-line text, fitting, chips, title cleaning, tape rows
 - `screens.py`: every screen as a pure function; `ShowView` and `RowView`
+- `display.py`: the panel (block pushes, the backlight, the screen flags); standard library only on import
+- `render.py`: the renderer; one thread that draws, pushes, fades the light and picks the frame rate
+- `anim.py`: the requests the renderer takes (`Boot`, `Spin`, `Travel`, `Ambient` and the rest) and their animations
 - `__init__.py`: docstring only
 
 ### timemachine/bin/ (14) services and device scripts
@@ -57,7 +60,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 
 #### timemachine/bin/trixie/ (3) the services used on Trixie
 
-- `install_service.sh`: fills in user and venv, installs both units
+- `install_service.sh`: writes the password-free sudo rule, fills in user and venv, installs both units
 - `timemachine.service`: unit template
 - `gizzstream-update.service`: unit template for the update; never enabled
 
@@ -75,26 +78,28 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (68)
+## test/ (69)
 
-- `conftest.py`: hardware and mpv fakes, fixtures, opt-in rules
+- `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
 - `test_harness_hooks.py`: the harness's own rules
 - `test_sonos.py`, `test_sonos_buttons.py`, `test_sonos_extra.py`: Sonos player, menu, buttons
 - `test_ui_engine.py`: pixel-exact checks of the UI engine
 - `test_ui_input.py`: input model, GPIO adapter, press guard, classic wiring
-- `test_updater.py`: the updater on real git in temp folders, its units, and the classic app's update screen
+- `test_ui_render.py`: the display, the renderer and every animation, on a fake clock and a fake panel
+- `test_updater.py`: the updater on real git in temp folders, its units, the sudo rule and the installer, and the classic app's update screen
 - `test_updater_texts.py`: the screen text of each update state
-- `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix
+- `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix, long titles and empty bars
 - `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share
 - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
 - `fixtures/`: stored UI frames and the script that makes them
 - `reference/ui/` (52): reference pictures of the new screens, `screens/` (46 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
 
-## tools/ (2)
+## tools/ (3)
 
 - `pi_bench.py`: times the UI engine on Mac or Pi
 - `render_screens.py`: renders every new screen, compares it with its reference, writes a contact sheet and difference pictures
+- `ui_demo.py`: plays a tour of the new screen on the panel through the renderer and prints the timings of each animation
 
 ## docs/ (12) documentation
 
@@ -111,9 +116,9 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `MEMORY.md`: lessons from agent sessions
 - `init-workspace-flow-state.md`: working notes of the workspace setup
 
-## plans/ (167) Mason build records, one folder per feature
+## plans/ (186) Mason build records, one folder per feature
 
-- `test-harness/` (10), `sonos/` (19), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20): brief, spec, amendments, reviews, report, `validation/`
+- `test-harness/` (10), `sonos/` (19), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20), `ui-render/` (19): brief, spec, amendments, reviews, report, `validation/`
 - `init-workspace/` (1): the spec for these context docs
 - `ui-engine/design/` (63): the design package for all six UI builds; `SPEC.md`, reference code and pictures. Do not edit.
 

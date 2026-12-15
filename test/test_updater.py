@@ -115,8 +115,10 @@ Call = namedtuple("Call", "args timeout popen")
 
 
 def name_of(call):
-    """`git fetch`, `pip install`, `systemctl restart`: the first two words, without sudo."""
-    args = [a for a in call.args if a != "sudo"]
+    """`git fetch`, `pip install`, `systemctl restart`: the first two words, without sudo and -n.
+
+    The early check is `-l systemctl`."""
+    args = [a for a in call.args if a not in ("sudo", "-n")]
     return f"{os.path.basename(args[0])} {args[1]}"
 
 
@@ -159,6 +161,7 @@ class FakeSystem:
         self.pip_handler = lambda call: finished(call.args)
         self.restart_handler = self.new_version_starts
         self.noblock_handler = lambda call: finished(call.args)
+        self.rule_handler = lambda call: finished(call.args)  # the early check: sudo -n -l systemctl restart ...
         self.unexpected = []  # the code under test may swallow the AssertionError, so the fixture checks this
         self.show_handler = lambda call: finished(call.args, out=self.service_text())
         self.service = {"ActiveState": "active", "NRestarts": "0", "MainPID": "4242"}
@@ -179,9 +182,11 @@ class FakeSystem:
             return hook(call) if hook else updater.run_command(args, timeout, **popen)
         if args[0] == self.world.pip:
             return self.pip_handler(call)
-        if args == ["sudo", "systemctl", "restart", updater.SERVICE]:
+        if args == ["sudo", "-n", "-l", "systemctl", "restart", updater.SERVICE]:
+            return self.rule_handler(call)
+        if args == ["sudo", "-n", "systemctl", "restart", updater.SERVICE]:
             return self.restart_handler(call)
-        if args == ["sudo", "systemctl", "restart", "--no-block", updater.SERVICE]:
+        if args == ["sudo", "-n", "systemctl", "restart", "--no-block", updater.SERVICE]:
             return self.noblock_handler(call)
         if args[:3] == ["systemctl", "show", updater.SERVICE]:
             return self.show_handler(call)
@@ -540,7 +545,7 @@ def test_apply_happy_path(world):
 
 def test_apply_happy_path__each_command_has_its_limit(world):
     world.updater().apply()
-    limits = {"git ls-remote": 15, "git fetch": 120, "systemctl restart": 120, "systemctl show": 5}
+    limits = {"git ls-remote": 15, "git fetch": 120, "systemctl restart": 120, "systemctl show": 5, "-l systemctl": 10}
     for call in world.fake.calls:
         name = name_of(call)
         assert call.timeout == limits.get(name, 60), name
@@ -1062,7 +1067,7 @@ def test_checkout_fails__going_back_fails_too(world, monkeypatch, how):
     assert world.journal() == {"from": world.base, "to": world.tip("stable"), "pip": False, "failures": 0}
     assert trace.events == FORWARD + [row("state:failed", True), row("restart --no-block", True, free=True)]
     calls = [call.args for call in world.calls_named("systemctl restart")]
-    assert calls == [["sudo", "systemctl", "restart", "--no-block", updater.SERVICE]]
+    assert calls == [["sudo", "-n", "systemctl", "restart", "--no-block", updater.SERVICE]]
     assert data_files(world) == trace.data_at["restart --no-block"]
     assert not (world.data / "rolled-back").exists()
 
@@ -1105,7 +1110,7 @@ def test_rollback_on_pip(world, monkeypatch, how, expected):
     journal = {"from": world.base, "to": tip, "pip": True, "failures": 0}
     assert seen == [(tip, journal), (world.base, journal)]  # the second run is on the old files, journal still there
     assert trace.events == rolled_back_events(row("state:installing", True))
-    assert [call.args for call in world.calls_named("systemctl restart")] == [["sudo", "systemctl", "restart", updater.SERVICE]]
+    assert [call.args for call in world.calls_named("systemctl restart")] == [["sudo", "-n", "systemctl", "restart", updater.SERVICE]]
 
 
 @pytest.mark.parametrize("branch, pips", [("stable", 0), ("with-setup", 2)])
@@ -1344,7 +1349,7 @@ def test_rollback_fails(world, monkeypatch, how):
     end = [row("state:restarting", True), row("restart", True), row("state:failed", True), row("restart --no-block", True, free=True)]
     assert trace.events == FORWARD + middle + end
     calls = [call.args for call in world.calls_named("systemctl restart")]
-    assert calls == [["sudo", "systemctl", "restart", updater.SERVICE], ["sudo", "systemctl", "restart", "--no-block", updater.SERVICE]]
+    assert calls == [["sudo", "-n", "systemctl", "restart", updater.SERVICE], ["sudo", "-n", "systemctl", "restart", "--no-block", updater.SERVICE]]
     assert data_files(world) == trace.data_at["restart --no-block"]  # nothing written after the release
     assert not (world.data / "rolled-back").exists()
 
@@ -1800,7 +1805,7 @@ def test_apply_after_a_cut(world, monkeypatch):
     assert [r["state"] for r in records] == ["checking", "rolled_back"]
     assert_gone_back(world, before)
     assert seen == [("rolled_back", None, False)]  # the record and the notice come before the restart
-    assert [c.args for c in world.calls_named("systemctl restart")] == [["sudo", "systemctl", "restart", updater.SERVICE]]
+    assert [c.args for c in world.calls_named("systemctl restart")] == [["sudo", "-n", "systemctl", "restart", updater.SERVICE]]
     assert not {"git ls-remote", "git fetch", "pip install"} & set(world.names())
 
 
@@ -1814,7 +1819,7 @@ def test_apply_after_a_cut__going_back_fails(world, monkeypatch):
     assert state["state"] == "failed" and "Going back failed" in state["message"]
     assert world.journal() == {"from": world.base, "to": tip, "pip": False, "failures": 0}
     assert trace.events == [row("state:checking", True), row("state:failed", True), row("restart --no-block", True, free=True)]
-    assert [c.args for c in world.calls_named("systemctl restart")] == [["sudo", "systemctl", "restart", "--no-block", updater.SERVICE]]
+    assert [c.args for c in world.calls_named("systemctl restart")] == [["sudo", "-n", "systemctl", "restart", "--no-block", updater.SERVICE]]
     assert data_files(world) == trace.data_at["restart --no-block"]
 
 
@@ -2118,7 +2123,7 @@ def test_rollback_notice_once__never_raises(tmp_path, monkeypatch):
 
 # --- follow_update: status_texts and the others ------------------------------------------
 
-CLICK = ["sudo", "systemctl", "start", "--no-block", "gizzstream-update"]
+CLICK = ["sudo", "-n", "systemctl", "start", "--no-block", "gizzstream-update"]
 
 
 class Follow:
@@ -2395,6 +2400,15 @@ def test_units__the_installer_script_stays_executable():
     assert os.access(TRIXIE / "install_service.sh", os.X_OK)
 
 
+# What the installer asks sudo to do for the rule, in this order, before it touches the units.
+RULE_STEPS = [
+    "tee /etc/sudoers.d/gizzstream.new",
+    "chmod 0440 /etc/sudoers.d/gizzstream.new",
+    "visudo -cf /etc/sudoers.d/gizzstream.new",
+    "mv -f /etc/sudoers.d/gizzstream.new /etc/sudoers.d/gizzstream",
+]
+
+
 class Install:
     """Runs the real install_service.sh with a fake `sudo` as the only one on PATH.
 
@@ -2403,11 +2417,23 @@ class Install:
     below the test's folder. Nothing is inherited from the environment but what is passed.
     """
 
+    # The rule goes into $FAKE_SUDOERS, the units into $FAKE_ETC. $FAKE_FAIL names a call
+    # (its start, as sudo got it) that exits 1 without doing anything. The few tools the fake
+    # itself needs are called by full path, so the script's own PATH stays three tools and sudo.
     FAKE_SUDO = """#!/bin/bash
 echo "$*" >> "$FAKE_LOG"
+if [ -n "$FAKE_FAIL" ] && [[ "$*" == "$FAKE_FAIL"* ]]; then
+    echo "fake sudo: failing: $*" >&2
+    exit 1
+fi
 case "$*" in
     "tee /etc/systemd/system/timemachine.service" | "tee /etc/systemd/system/gizzstream-update.service")
         cat > "$FAKE_ETC/${2##*/}" ;;
+    "tee /etc/sudoers.d/gizzstream.new") cat > "$FAKE_SUDOERS/gizzstream.new" ;;
+    "chmod 0440 /etc/sudoers.d/gizzstream.new") /bin/chmod 0440 "$FAKE_SUDOERS/gizzstream.new" ;;
+    "visudo -cf /etc/sudoers.d/gizzstream.new") /bin/cp -f "$FAKE_SUDOERS/gizzstream.new" "$FAKE_CHECKED" ;;
+    "mv -f /etc/sudoers.d/gizzstream.new /etc/sudoers.d/gizzstream") /bin/mv -f "$FAKE_SUDOERS/gizzstream.new" "$FAKE_SUDOERS/gizzstream" ;;
+    "rm -f /etc/sudoers.d/gizzstream.new") /bin/rm -f "$FAKE_SUDOERS/gizzstream.new" ;;
     "systemctl daemon-reload" | "systemctl enable timemachine.service") ;;
     *) echo "fake sudo: unexpected: $*" >&2; exit 97 ;;
 esac
@@ -2416,10 +2442,12 @@ esac
     def __init__(self, tmp_path, venv_name="venv", home_name="home"):
         self.tools = tmp_path / "tools"
         self.etc = tmp_path / "etc"
+        self.sudoers = tmp_path / "sudoers.d"
+        self.checked = tmp_path / "checked-by-visudo"
         self.log = tmp_path / "sudo.log"
         self.home = tmp_path / home_name
         self.venv = tmp_path / venv_name
-        for folder in (self.tools, self.etc, self.home, self.venv / "bin"):
+        for folder in (self.tools, self.etc, self.sudoers, self.home, self.venv / "bin"):
             folder.mkdir(parents=True)
         for tool in ("sed", "dirname", "cat"):
             (self.tools / tool).symlink_to(shutil.which(tool))
@@ -2431,8 +2459,17 @@ esac
             (self.venv / "bin" / name).write_text("#!/bin/sh\n")
             (self.venv / "bin" / name).chmod(0o755)
 
-    def run(self, virtual_env="default"):
-        env = {"PATH": str(self.tools), "HOME": str(self.home), "USER": "tester", "FAKE_LOG": str(self.log), "FAKE_ETC": str(self.etc)}
+    def run(self, virtual_env="default", user="tester", fail=""):
+        env = {
+            "PATH": str(self.tools),
+            "HOME": str(self.home),
+            "USER": user,
+            "FAKE_LOG": str(self.log),
+            "FAKE_ETC": str(self.etc),
+            "FAKE_SUDOERS": str(self.sudoers),
+            "FAKE_CHECKED": str(self.checked),
+            "FAKE_FAIL": fail,
+        }
         if virtual_env == "default":
             virtual_env = str(self.venv)
         if virtual_env is not None:
@@ -2449,7 +2486,7 @@ def test_install_service__installs_both_units_filled_in_and_enables_only_the_pro
     install.make_commands("timemachine", "gizzstream-update")
     done = install.run()
     assert done.returncode == 0, done.stderr
-    assert install.sudo_calls() == [
+    assert install.sudo_calls() == RULE_STEPS + [
         "tee /etc/systemd/system/timemachine.service",
         "tee /etc/systemd/system/gizzstream-update.service",
         "systemctl daemon-reload",
@@ -2500,6 +2537,291 @@ def test_install_service__refuses_without_a_venv(tmp_path):
     done = install.run(virtual_env=None)
     assert done.returncode == 1 and "Activate your venv first" in done.stdout
     assert install.sudo_calls() == []
+
+
+# --- the sudo rule: text, order, refusals, names --------------------------------------------
+
+RULE_LINES = [
+    "tester ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block gizzstream-update",
+    "tester ALL=(root) NOPASSWD: /usr/bin/systemctl restart timemachine.service",
+    "tester ALL=(root) NOPASSWD: /usr/bin/systemctl restart --no-block timemachine.service",
+    'tester ALL=(root) NOPASSWD: /usr/sbin/poweroff ""',
+    'tester ALL=(root) NOPASSWD: /usr/sbin/reboot ""',
+]
+
+
+def installed(tmp_path, **run_arguments):
+    """An installer run on an empty box. Returns the Install and the finished process."""
+    install = Install(tmp_path)
+    install.make_commands("timemachine", "gizzstream-update")
+    return install, install.run(**run_arguments)
+
+
+def test_sudo_rule_text(tmp_path):
+    install, done = installed(tmp_path)
+    assert done.returncode == 0, done.stderr
+    path = install.sudoers / "gizzstream"
+    text = path.read_text()
+    lines = text.splitlines()
+    assert text.endswith("\n") and len(lines) == 6  # one comment, then the five
+    assert lines[0].startswith("# ") and lines[1:] == RULE_LINES
+    for never in ("*", "Defaults", "Cmnd_Alias", "ALL=(ALL)"):
+        assert never not in text
+    assert path.stat().st_mode & 0o777 == 0o440
+
+
+def test_sudo_rule_install_order(tmp_path):
+    """
+    Sequence: script -> sudo tee (temporary name) -> chmod 0440 -> visudo -cf -> mv -f onto the real name
+              -> units -> daemon-reload -> enable. Nothing is moved before visudo has read the file.
+    """
+    install, done = installed(tmp_path)
+    assert done.returncode == 0, done.stderr
+    expected = RULE_STEPS + [
+        "tee /etc/systemd/system/timemachine.service",
+        "tee /etc/systemd/system/gizzstream-update.service",
+        "systemctl daemon-reload",
+        "systemctl enable timemachine.service",
+    ]
+    assert install.sudo_calls() == expected
+    final = install.sudoers / "gizzstream"
+    assert install.checked.read_text() == final.read_text()  # visudo saw what was moved
+    assert [p.name for p in install.sudoers.iterdir()] == ["gizzstream"]  # no temporary file is left
+    install.log.unlink()
+    again = install.run()
+    assert again.returncode == 0 and install.sudo_calls() == expected  # a second run gives the same
+    assert [p.name for p in install.sudoers.iterdir()] == ["gizzstream"] and final.read_text().splitlines()[1:] == RULE_LINES
+
+
+@pytest.mark.parametrize("step", ["tee", "chmod", "visudo", "mv"])
+def test_sudo_rule_refused(tmp_path, step):
+    """A failing step removes the temporary file, says so in one line, and leaves the old rule and the units alone."""
+    install = Install(tmp_path)
+    install.make_commands("timemachine", "gizzstream-update")
+    (install.sudoers / "gizzstream").write_text("# the rule from an earlier run\n")
+    position = next(i for i, call in enumerate(RULE_STEPS) if call.startswith(step))
+    done = install.run(fail=RULE_STEPS[position])
+    assert done.returncode == 1
+    assert done.stdout.splitlines() == ["The sudo rule was not installed and nothing else was changed."]
+    assert install.sudo_calls() == RULE_STEPS[: position + 1] + ["rm -f /etc/sudoers.d/gizzstream.new"]  # nothing after
+    assert [p.name for p in install.sudoers.iterdir()] == ["gizzstream"]
+    assert (install.sudoers / "gizzstream").read_text() == "# the rule from an earlier run\n"
+    assert list(install.etc.iterdir()) == []  # no unit was written
+
+
+@pytest.mark.parametrize("user", ["tester", "pi_2-x"])
+def test_sudo_rule_user_names(tmp_path, user):
+    install, done = installed(tmp_path, user=user)
+    assert done.returncode == 0, done.stderr
+    lines = (install.sudoers / "gizzstream").read_text().splitlines()
+    assert lines[1:] == [line.replace("tester", user, 1) for line in RULE_LINES]
+
+
+@pytest.mark.parametrize(
+    "user",
+    ["", "root", "a ALL=(ALL) NOPASSWD: ALL", "Pi", "a,b", "%admin", "#1000", "x\nALL ALL=(ALL) ALL", "café", "-x", "1abc"],
+)
+def test_sudo_rule_user_names__refused_before_any_sudo(tmp_path, user):
+    install, done = installed(tmp_path, user=user)
+    assert done.returncode == 1 and "not allowed in the sudo rule" in done.stdout
+    assert install.sudo_calls() == []
+    assert list(install.sudoers.iterdir()) == [] and list(install.etc.iterdir()) == []
+
+
+# --- the sudo rule against the program's own commands ----------------------------------------
+
+
+def sudo_command_lines(path, names):
+    """Each command the file runs with sudo, as words after `sudo` and `-n`: list literals such as
+    ["sudo", "-n", "systemctl", ...] and the strings given to os.system. `names` resolves constants."""
+    tree = ast.parse(Path(path).read_text())
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.List) and node.elts and isinstance(node.elts[0], ast.Constant) and node.elts[0].value == "sudo":
+            words = [e.value if isinstance(e, ast.Constant) else names[e.id] for e in node.elts]
+            found.append([w for w in words[1:] if w != "-n"])
+        elif isinstance(node, ast.Call) and ast.unparse(node.func) == "os.system":
+            arg = node.args[0] if node.args else None
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith("sudo "):
+                found.append(arg.value.split()[1:])
+    return found
+
+
+def rule_line_for(words):
+    """What the rule must say for a command: full path, the same arguments, `""` when there are none."""
+    program, arguments = words[0], words[1:]
+    if program == "systemctl":
+        return " ".join(["/usr/bin/systemctl"] + arguments)
+    return f"/usr/sbin/{program} " + (" ".join(arguments) if arguments else '""')
+
+
+def test_sudo_rule_matches_the_code(tmp_path):
+    install, done = installed(tmp_path)
+    assert done.returncode == 0, done.stderr
+    in_rule = {line.split("NOPASSWD: ", 1)[1] for line in (install.sudoers / "gizzstream").read_text().splitlines()[1:]}
+    commands = sudo_command_lines(updater.__file__, {"SERVICE": updater.SERVICE})
+    # `sudo -n -l <command>` only asks whether the command is allowed
+    asked = [c[1:] for c in commands if c[0] == "-l"]
+    run = [c for c in commands if c[0] != "-l"]
+    # the 78 rpm switch has no button connected and is not in the rule
+    live = [c for c in sudo_command_lines(ROOT / "timemachine" / "livemusic.py", {}) if c != ["service", "timemachine", "restart"]]
+    needed = {rule_line_for(c) for c in run + live}
+    assert needed == in_rule
+    assert len(run) == 3 and len(live) == 2  # the update's start and two restarts; poweroff and reboot
+    assert [rule_line_for(c) for c in asked] == ["/usr/bin/systemctl restart timemachine.service"]
+
+
+# --- the updater asks for the rule, and never for a password ---------------------------------
+
+
+def sudo_calls_of(world):
+    return [call.args for call in world.fake.calls if call.args[0] == "sudo"]
+
+
+def assert_never_asks(calls):
+    assert calls and all(args[:2] == ["sudo", "-n"] for args in calls), calls
+
+
+def test_sudo_never_asks__every_sudo_in_the_source_has_n():
+    commands = [
+        node
+        for node in ast.walk(ast.parse(Path(updater.__file__).read_text()))
+        if isinstance(node, ast.List) and node.elts and isinstance(node.elts[0], ast.Constant) and node.elts[0].value == "sudo"
+    ]
+    assert len(commands) == 4  # the early check, the start, the restart, the restart that does not wait
+    for node in commands:
+        assert isinstance(node.elts[1], ast.Constant) and node.elts[1].value == "-n", ast.unparse(node)
+
+
+def test_sudo_never_asks__an_update(world):
+    assert world.updater().apply() == 0
+    assert_never_asks(sudo_calls_of(world))
+    assert len(sudo_calls_of(world)) == 2  # the early check and the restart
+
+
+def test_sudo_never_asks__after_a_cut(world):
+    detached(world)
+    cut_update(world, "old-index")
+    assert world.updater().apply() == 1
+    assert_never_asks(sudo_calls_of(world))
+
+
+def test_sudo_never_asks__going_back_after_a_failed_install(world):
+    detached(world)
+    world.option("with-setup")
+    runs = []
+    world.fake.pip_handler = lambda call: runs.append(call) or finished(call.args, 1 if len(runs) == 1 else 0)
+    assert world.updater().apply() == 1 and world.state()["state"] == "rolled_back"
+    calls = sudo_calls_of(world)
+    assert_never_asks(calls)
+    assert [args[2:] for args in calls] == [["-l", "systemctl", "restart", updater.SERVICE], ["systemctl", "restart", updater.SERVICE]]
+
+
+def test_sudo_never_asks__when_going_back_fails(world):
+    detached(world)
+    half_way_checkout(world, "exit")
+    world.fake.git_hooks["read-tree"] = lambda call: break_with("exit", call)
+    assert world.updater().apply() == 1
+    assert_never_asks(sudo_calls_of(world))
+    assert sudo_calls_of(world)[-1][2:4] == ["systemctl", "restart"] and "--no-block" in sudo_calls_of(world)[-1]
+
+
+def test_sudo_never_asks__the_menu_start(tmp_path):
+    flow = Follow(tmp_path)
+    flow.unit_writes((1, "checking"), (2, "up_to_date"))
+    assert flow.follow() == "up_to_date"
+    assert_never_asks([args for args, _ in flow.commands])
+
+
+def test_missing_rule_stops_early(world):
+    world.fake.rule_handler = lambda call: finished(call.args, 1)
+    before = world.snapshot()
+    assert world.updater().apply() == 1
+    state = world.state()
+    assert state["state"] == "failed"
+    assert state["message"] == "This box may not restart itself without a password. Run timemachine/bin/trixie/install_service.sh once."
+    assert world.snapshot() == before and world.journal() is None and not (world.data / "rolled-back").exists()
+    assert not {"git fetch", "git checkout", "git read-tree", "pip install", "systemctl restart"} & set(world.names())
+    assert world.names()[-1] == "-l systemctl" and lock_is_free(world)
+
+
+@pytest.mark.parametrize("how", ["timeout", "oserror"])
+def test_missing_rule_stops_early__a_check_that_cannot_run_counts_as_missing(world, how):
+    def asked(call):
+        raise subprocess.TimeoutExpired(call.args, call.timeout) if how == "timeout" else OSError("no sudo")
+
+    world.fake.rule_handler = asked
+    assert world.updater().apply() == 1 and world.state()["state"] == "failed"
+    assert not {"git fetch", "git checkout", "pip install", "systemctl restart"} & set(world.names())
+
+
+def test_missing_rule_stops_early__the_check_comes_before_every_other_step(world):
+    assert world.updater().apply() == 0
+    names = world.names()
+    assert names.count("-l systemctl") == 1
+    assert names.index("-l systemctl") < names.index("git fetch") < names.index("git checkout") < names.index("systemctl restart")
+    assert world.calls_named("-l systemctl")[0].args == ["sudo", "-n", "-l", "systemctl", "restart", updater.SERVICE]
+
+
+def test_early_check_only_when_needed__not_when_up_to_date(world):
+    world.option("main")
+    world.fake.rule_handler = lambda call: finished(call.args, 1)
+    assert world.updater().apply() == 0 and world.state()["state"] == "up_to_date"
+    assert "-l systemctl" not in world.names()
+
+
+def test_early_check_only_when_needed__not_on_the_way_back(world):
+    """An update that was cut off is always undone, whatever the box's sudo says."""
+    detached(world)
+    before = world.snapshot()
+    cut_update(world, "old-index")
+    world.fake.rule_handler = lambda call: finished(call.args, 1)
+    assert world.updater().apply() == 1
+    assert_gone_back(world, before)
+    assert "-l systemctl" not in world.names()
+    assert [c.args for c in world.calls_named("systemctl restart")] == [["sudo", "-n", "systemctl", "restart", updater.SERVICE]]
+
+
+def test_start_failure_is_logged__the_last_line_of_the_error_text(tmp_path, capsys):
+    error = "sudo: a terminal is required\nsudo: a password is required\n\n"
+    flow = Follow(tmp_path, lambda args, timeout: finished(args, 1, err=error))
+    assert flow.follow() == "failed"
+    assert flow.shown == ["Checking...", "Update failed"] and flow.sleeps == [5]
+    assert capsys.readouterr().out == "Could not start the update: sudo: a password is required\n"
+
+
+def test_start_failure_is_logged__at_most_200_characters(tmp_path, capsys):
+    flow = Follow(tmp_path, lambda args, timeout: finished(args, 1, err="first\n" + "x" * 300 + "\n"))
+    assert flow.follow() == "failed"
+    assert capsys.readouterr().out == "Could not start the update: " + "x" * 200 + "\n"
+
+
+@pytest.mark.parametrize(
+    "start, said",
+    [
+        (raising(subprocess.TimeoutExpired(CLICK, 10)), "timed out"),
+        (raising(OSError("no sudo")), "could not be run"),
+        (lambda args, timeout: finished(args, 3), "exit code 3"),  # nothing on stderr to quote
+    ],
+    ids=["timeout", "oserror", "no-text"],
+)
+def test_start_failure_is_logged__timeout_missing_program_and_silence(tmp_path, capsys, start, said):
+    flow = Follow(tmp_path, start)
+    assert flow.follow() == "failed" and flow.shown == ["Checking...", "Update failed"]
+    assert capsys.readouterr().out == f"Could not start the update: {said}\n"
+
+
+def test_start_failure_is_logged__the_start_gets_a_pipe_for_the_error_text(tmp_path):
+    seen = {}
+
+    class Spy(Follow):
+        def run(self, args, timeout, **popen):
+            seen.update(popen)
+            return super().run(args, timeout)
+
+    flow = Spy(tmp_path, lambda args, timeout: finished(args, 1))
+    flow.follow()
+    assert seen["stderr"] == subprocess.PIPE and seen["stdout"] == subprocess.DEVNULL
 
 
 def setup_arguments():
