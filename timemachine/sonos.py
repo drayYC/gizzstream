@@ -5,6 +5,7 @@ import collections
 import json
 import logging
 import math
+import re
 import threading
 import time
 import urllib.parse
@@ -352,6 +353,56 @@ def _seconds(text):
 
 def _time_text(seconds):
     return f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
+
+
+_PLAIN_SECONDS = re.compile(r"\d+(?:\.\d+)?", re.ASCII)
+_CLOCK_TEXT = re.compile(r"(?:(\d+):)?(\d+):(\d+)(?:\.\d+)?", re.ASCII)
+
+
+def _length_text(value):
+    """A song length from archive.org (seconds, or M:SS / H:MM:SS text) as "H:MM:SS"; None when unreadable."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        try:
+            seconds = int(value) if math.isfinite(value) else 0
+        except OverflowError:
+            return None
+    elif isinstance(value, str):
+        text = value.strip()
+        clock = _CLOCK_TEXT.fullmatch(text)
+        if _PLAIN_SECONDS.fullmatch(text):
+            try:
+                seconds = int(float(text))
+            except OverflowError:
+                return None
+        elif clock:
+            hours, minutes, secs = (int(part or 0) for part in clock.groups())
+            if secs >= 60 or (clock.group(1) is not None and minutes >= 60):
+                return None
+            seconds = hours * 3600 + minutes * 60 + secs
+        else:
+            return None
+    else:
+        return None
+    return _time_text(seconds) if seconds > 0 else None
+
+
+def _lengths_of(show):
+    """Maps each queueable url of the show to the length archive.org gave for that file.
+
+    Lossless originals are not on the tracks, so their lengths come from the saved file list.
+    """
+    lengths = {}
+    for track in show.tracks:
+        for f in getattr(track, "files", None) or []:
+            if isinstance(f.get("url"), str) and f["url"] and f.get("length") is not None:
+                lengths[encode_url(f["url"])] = f["length"]
+    identifier = getattr(show.source, "identifier", None)
+    for f in _saved_files(show.source):
+        if f.get("name") and f.get("length") is not None:
+            lengths.setdefault(encode_url(f"{DOWNLOAD_PREFIX}{identifier}/{f['name']}"), f["length"])
+    return lengths
 
 
 class _TapeView:
@@ -711,13 +762,17 @@ class SonosPlayer:
         band = str(getattr(show.source, "artist", None) or "")
         album = _album_of(show.source)
         extra = {key: value for key, value in (("creator", band), ("artist", band), ("album", album)) if value}
+        lengths = _lengths_of(show)
         for track, url in zip(show.tracks, show.urls):
             mime = _mime_type(url)
             if mime is None:
                 coordinator.add_uri_to_queue(url, title=track.title, timeout=ADD_TIMEOUT)
                 continue
+            # Sonos takes the song length from the item, so without one it shows 0:00:00 and no progress bar
+            duration = _length_text(lengths.get(url))
+            more = {"duration": duration} if duration else {}
             item = DidlMusicTrack(title=track.title, parent_id="0", item_id="1",
-                                  resources=[DidlResource(uri=url, protocol_info=f"http-get:*:{mime}:*")], **extra)
+                                  resources=[DidlResource(uri=url, protocol_info=f"http-get:*:{mime}:*", **more)], **extra)
             coordinator.add_to_queue(item, timeout=ADD_TIMEOUT)
         coordinator.play_from_queue(0, start=False)
         try:

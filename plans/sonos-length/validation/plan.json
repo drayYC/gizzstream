@@ -1,0 +1,29 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "sonos-length",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: test/test_sonos_length.py ran with each of the spec's 6 required keys at its least number of passing tests (14 in all), none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/sonos-length/validation/v1-sonos-length-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test from test/test_sonos_length.py passed" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/sonos-length/validation/v1-sonos-length-tests-pass.py", "--xml", "plans/sonos-length/validation/v1-planted-pass.xml"],
+        "from": "base-output"
+      },
+      "timeout_s": 330
+    },
+    {
+      "id": "H1",
+      "title": "Sonos: the app shows title, band and show, and both progress bars move with the right song length; FFwd twice lands two tracks on and the bar starts again",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1 (Sonos room \"Office\"), on the build branch, once the pull request for build/sonos-length is open and before you merge it. Record it in the build session, not a Terminal tab. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi (prompt `drayensor@timemachine1`) run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/sonos-length && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/sonos-length\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. If a command reports an error, stop and report what it says. (3) Play a show on \"Office\" and open the Sonos app on your phone. (4) Press FFwd twice.",
+        "pass_when": "The Sonos app shows the title, band and show, and its progress bar moves with the right song length. The box's progress bar moves too. FFwd twice lands two tracks on, and the bar starts again for that song."
+      }
+    }
+  ]
+}

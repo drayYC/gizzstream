@@ -2207,7 +2207,7 @@ class GDTrack(BaseTrack):
         self.add_file(tdict, break_track)
 
     def add_file(self, tdict, break_track=False):
-        attribs = ["name", "format", "size", "source", "path"]
+        attribs = ["name", "format", "size", "source", "path", "length"]
         d = {k: v for (k, v) in tdict.items() if k in attribs}
         d["size"] = int(d["size"])
         if not break_track:
