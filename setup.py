@@ -18,8 +18,17 @@ setup(
         "timemachine.fonts": "timemachine/fonts",
         "timemachine.metadata": "timemachine/metadata",
         "timemachine.ui": "timemachine/ui",
+        "timemachine.wifi": "timemachine/wifi",
+        "timemachine.wifi.web": "timemachine/wifi/web",
     },
-    packages=["timemachine", "timemachine.fonts", "timemachine.metadata", "timemachine.ui"],
+    packages=[
+        "timemachine",
+        "timemachine.fonts",
+        "timemachine.metadata",
+        "timemachine.ui",
+        "timemachine.wifi",
+        "timemachine.wifi.web",
+    ],
     python_requires=">=3.6",
     classifiers=[
         "Programming Language :: Python :: 3",
@@ -43,6 +52,7 @@ setup(
         "plexapi",
         "python-mpv>=1.0",  # 0.5.x calls mpv_detach_destroy, removed in libmpv 2 (Debian 12+)
         "requests",
+        "segno==1.6.6",
         "setuptools<81",  # pkg_resources is used at runtime; Python 3.12+ venvs no longer include setuptools
         "soco==0.33.0",
         "tenacity",

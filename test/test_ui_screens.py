@@ -491,9 +491,11 @@ SCREEN_NAMES = (
     "S05-travel S06a-playing S06b-playing-sonos S06c-playing-generic S06d-playing-noband S06e-seek "
     "S06f-offline S06g-hold S07a-paused S07b-stopped S07c-ended S08-tape-list S09-travel-random "
     "S10a-menu S10b-menu-scrolled S10c-menu-end S11a-artist S11b-artist-scrolled S11c-switching "
-    "S12-info S13a-confirm-shutdown S13b-confirm-restart S13c-shutting-down S13d-restarting "
+    "S12-info S13a-confirm-shutdown S13b-confirm-restart S13c-shutting-down S13d-restarting S13e-confirm-wifi "
     "S15-dial-year-range S16a-speaker-searching S16b-speaker S16c-speaker-none S16d-speaker-set "
-    "S17-sonos-missing S18-fetch-failed S19-no-wifi S20a-ambient S20b-ambient-title S20c-ambient-gizz"
+    "S17-sonos-missing S18-fetch-failed S19-no-wifi S20a-ambient S20b-ambient-title S20c-ambient-gizz "
+    "S21a-setup-qr S21b-setup-text S21c-setup-qr-menu S21d-setup-phone S21e-setup-joining S21f-setup-joined "
+    "S21g-setup-failed S21h-setup-refused S21i-setup-leaving S21j-setup-trying S21k-setup-cable"
 ).split()
 
 # name: (frames, crop x, y, w, h); a crop of None is the whole 160x128 frame
@@ -521,9 +523,9 @@ def fresh(render, *args, **kwargs):
     return render(*args, **kwargs)
 
 
-def test_references_complete__the_names_are_the_46_and_6():
-    assert len(SCREEN_NAMES) == 46
-    assert len(set(SCREEN_NAMES)) == 46
+def test_references_complete__the_names_are_the_58_and_6():
+    assert len(SCREEN_NAMES) == 58
+    assert len(set(SCREEN_NAMES)) == 58
     assert len(STRIP_SHAPES) == 6
 
 
@@ -1308,8 +1310,8 @@ def test_text_stays_in_picture__the_confirm_title_ends_left_of_the_black_box(sho
 def test_text_stays_in_picture__a_menu_title_leaves_room_for_the_counter(shoot):
     need_raqm()
     _, shots = shoot(lambda: screens.main_menu(ui_samples.MAIN_ROWS, 3, ACC, title=LONG))
-    title = [s for s in top_row(shots) if s.text != "4/9"][0]
-    counter = [s for s in top_row(shots) if s.text == "4/9"][0]
+    title = [s for s in top_row(shots) if s.text != "4/10"][0]
+    counter = [s for s in top_row(shots) if s.text == "4/10"][0]
     assert title.text.endswith("…")
     assert title.box[2] + 6 <= counter.box[0] + 1
 
@@ -1698,10 +1700,11 @@ def test_text_stays_in_picture__confirm_question_note_and_button_are_cut(shoot):
     need_raqm()
     _, shots = shoot(lambda: screens.confirm("t", "Q" * 100, "n" * 100, "B" * 50, 1, ACC))
     question = [s for s in shots if s.xy == (5, 50)][0]
-    note = [s for s in shots if s.xy == (5, 56)][0]
+    note = [s for s in shots if s.xy == (5, 63)][0]  # a note too long for one line takes two, small
     button = [s for s in shots if s.xy == (7, 114)][0]
     assert question.font.size == 30 and question.text.endswith("…") and question.box[2] <= 155
-    assert note.text.endswith("…") and note.box[2] <= 155
+    assert note.font.size == 10 and note.text.endswith("…") and note.box[2] <= 155
+    assert [s for s in shots if s.xy == (5, 56)] == []
     assert button.text.endswith("…") and button.box[2] - button.box[0] <= 130
 
 
@@ -1759,7 +1762,7 @@ def full_run(tmp_path_factory):
     return SimpleNamespace(done=done, out=out, before=before, after=tree_state(ROOT / "test"))
 
 
-def test_tool_renders__one_full_run_writes_46_screens_6_strips_and_the_sheet(full_run):
+def test_tool_renders__one_full_run_writes_58_screens_6_strips_and_the_sheet(full_run):
     need_raqm()
     assert full_run.done.returncode == 0, full_run.done.stderr
     expected = {f"screens/{n}.png" for n in SCREEN_NAMES} | {f"anim/{n}-strip.png" for n in STRIP_SHAPES}
@@ -1783,18 +1786,18 @@ def test_tool_renders__the_table_has_a_line_for_each_picture_and_marks_none_here
     need_raqm()
     lines = full_run.done.stdout.splitlines()
     table = [l for l in lines if l.startswith(tuple(SCREEN_NAMES + list(STRIP_SHAPES)))]
-    assert len(table) == 52
+    assert len(table) == 64
     assert all("mean" in l and "different pixels" in l for l in table)
     assert sorted(l.split()[0] for l in table) == sorted(SCREEN_NAMES + list(STRIP_SHAPES))
     assert not any("FAIL" in l for l in lines)
-    assert lines[-1].startswith("52 pictures, 0 fail")
+    assert lines[-1].startswith("64 pictures, 0 fail")
     assert {l.split()[0] for l in table if "worst frame" in l} == set(STRIP_SHAPES)
 
 
 def test_tool_renders__the_sheet_holds_all_screens_at_3x(full_run):
     sheet = Image.open(full_run.out / "contact-sheet.png")
     assert sheet.width >= 480 and sheet.height >= 384
-    assert sheet.width * sheet.height >= 46 * 480 * 384
+    assert sheet.width * sheet.height >= 58 * 480 * 384
 
 
 def test_tool_renders__test_folder_is_unchanged(full_run):

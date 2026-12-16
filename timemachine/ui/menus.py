@@ -11,11 +11,12 @@ SKIPPED_KINDS = ("muted", "searching")  # rows the knob steps over; a Select pre
 LEVELS = ("menu", "artist", "speaker", "confirm", "info", "update", "switching", "power")
 # The S10 rows in order: (name, action). The action names the Controller handler that a press runs.
 MAIN = (("ARTIST", "artist"), ("SPEAKER", "speaker"), ("RANDOM SHOW", "random"), ("TAPES", "tapes"),
-        ("VISUALS", "visuals"), ("INFO", "info"), ("UPDATE", "update"), ("RESTART", "restart"),
+        ("VISUALS", "visuals"), ("INFO", "info"), ("WI-FI", "wifi"), ("UPDATE", "update"), ("RESTART", "restart"),
         ("SHUT DOWN", "shutdown"), ("BACK", "back"))
 CONFIRMS = {  # what -> (title, question, note, yes)
     "restart": ("Restart", "Restart?", "Back in about a minute.", "Restart"),
     "shutdown": ("Shut down", "Shut down?", "The music will stop.", "Shut down"),
+    "wifi": ("Wi-Fi", "Set up Wi-Fi?", "Music stops while you set up Wi-Fi", "Set up"),
 }
 ALL_BANDS = "All bands"
 
@@ -30,12 +31,12 @@ def tapes_value(count, iso):
 
 
 def main_rows(band, speaker, count, iso, visuals):
-    """The ten rows of S10 with their values. TAPES is muted with fewer than two tapes on the date."""
+    """The eleven rows of S10 with their values. TAPES is muted with fewer than two tapes on the date."""
     values = {
         "ARTIST": band, "SPEAKER": speaker, "RANDOM SHOW": "Surprise me", "TAPES": tapes_value(count, iso),
         "VISUALS": "Full-screen art: " + ("On" if visuals else "Off"), "INFO": "Wi-Fi, IP address, version",
-        "UPDATE": "Get the latest version", "RESTART": "Restart the Time Machine", "SHUT DOWN": "Turn off safely",
-        "BACK": "Back to the music",
+        "WI-FI": "Set up a network", "UPDATE": "Get the latest version", "RESTART": "Restart the Time Machine",
+        "SHUT DOWN": "Turn off safely", "BACK": "Back to the music",
     }
     rows = []
     for name, action in MAIN:

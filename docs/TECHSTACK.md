@@ -31,6 +31,7 @@ Style: current state only, no history. Package versions are in `docs/DEPENDENCIE
 
 - `requests` with `tenacity` retries for archive.org and phish.in. `plexapi` for Plex, imported only when needed.
 - `cherrypy` serves the options page on port 9090 (`serve_options`).
+- Wi-Fi setup (`timemachine/wifi/`): NetworkManager through the `nmcli` command, an open hotspot with `dnsmasq-base` (from apt) behind it, and a phone page on the standard library's `http.server` (port 80, as the user, by `AmbientCapabilities=CAP_NET_BIND_SERVICE`). `segno` 1.6.6 (pure Python) makes the QR code.
 
 ## Cloud (inherited, not maintained)
 

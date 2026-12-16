@@ -44,7 +44,7 @@ cannot be imported on a Mac. `test/conftest.py` replaces them with fakes before 
 or audio. Create the environment once:
 
 ```
-python3.13 -m venv ~/.venvs/gizzstream && ~/.venvs/gizzstream/bin/pip install pytest Pillow numpy tenacity requests psutil "setuptools<81"
+python3.13 -m venv ~/.venvs/gizzstream && ~/.venvs/gizzstream/bin/pip install pytest Pillow numpy tenacity requests psutil segno==1.6.6 "setuptools<81"
 ```
 
 Run the tests from the repository root (no editable install needed):

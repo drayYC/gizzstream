@@ -54,6 +54,8 @@ SWITCHED_SECONDS = 2.0  # "Speaker changed" stays this long, then the screen the
 SWITCH_FAILED_SECONDS = 4.0  # "Couldn't switch" stays this long, then the speaker list
 UPDATE_FIRST = "Checking..."  # the updater's own first text, shown before its worker has said anything
 UPDATE_WORKING, UPDATE_DONE = "One moment", "Press any button"  # the line under the status while it works, and after
+SETUP_SWAP = 6.0  # Wi-Fi setup: the code and its words take turns this often
+JOINED_SECONDS = 3.0  # "Joined ..." stays this long, then the Dial or Loading
 RETRY_EVERY = 10.0  # S19: the load is tried again this often
 TRIP_YEARS = 20  # the years RANDOM SHOW runs through before it settles
 CONTROLS = ("select", "play_pause", "stop", "ffwd", "rewind", "month", "day", "year")
@@ -100,6 +102,24 @@ class _Burst:
 Loading = namedtuple("Loading", "iso shownum started tape", defaults=(None,))
 Notice = namedtuple("Notice", "kind left until")  # the screen it came from, and when it ends (None: never)
 TapeList = namedtuple("TapeList", "iso ids sel left playing")
+SETUP_TITLE = ("WI-FI", "SETUP")  # the title of the Wi-Fi setup screens that turn the record
+
+
+@dataclass
+class _Setup:
+    """What the Wi-Fi setup screens show: where it started ("boot" or "menu"), the hotspot and its code, the view
+    (starting, qr, phone, joining, joined, trying, leaving), which of the code and its words shows, and the timers."""
+
+    origin: str
+    ssid: str = ""
+    matrix: tuple = ()
+    view: str = "starting"
+    text: bool = False
+    swap_at: float = 0.0
+    network: str = ""
+    until: float = 0.0
+    ip_ready: bool = False
+    left: bool = False
 
 
 class Controller:
@@ -156,6 +176,7 @@ class Controller:
         self.installed, self.chosen, self.speaker, self.rooms = (), (), "This box", ()
         self._search, self._searching, self._switch = 0, False, None  # the newest search, whether it runs, the output asked for
         self._info, self._update_final = {}, False  # the Info values read so far; whether Update has its last text
+        self._setup = None  # the Wi-Fi setup in progress, or None
         self._post(Boot())
 
     # ------------------------------------------------------------------ what the app reads
@@ -219,9 +240,26 @@ class Controller:
     # ------------------------------------------------------------------ results of the workers
 
     def on_ip(self, ip):
-        if self.state == "boot" and ip:
-            self._enter("loading")
-            self._post(Boot(status="Loading shows", sub="Almost there"))
+        """The box has an address. At boot it goes to Loading, except while Wi-Fi setup shows its notice or
+        "Joined ...": that is waited out first (see `_step_setup`, `_setup_notice_end`)."""
+        if not ip:
+            return
+        s = self._setup
+        if self.state == "boot":
+            self._start_loading()
+        elif s is not None and s.origin == "boot":
+            if self.state == "notice" and self._notice.kind == "setup":
+                s.ip_ready = True
+            elif self.state == "setup":
+                if s.view == "joined" and self.clock() < s.until:
+                    s.ip_ready = True
+                else:
+                    self._start_loading()
+
+    def _start_loading(self):
+        self._setup = None
+        self._enter("loading")
+        self._post(Boot(status="Loading shows", sub="Almost there"))
 
     def on_collecting(self, collections, done, count=None):
         if self.state in ("boot", "loading", "collecting"):
@@ -388,9 +426,9 @@ class Controller:
             self._emit("save", counted=False)
 
     def _player_stopping(self):
-        """Restart, Shut down and a change of band stop the player: a save queued after that stop would write track
-        0 paused over the good save. A change of speaker goes on saving: its player plays on."""
-        return self.state == "power" or (self.state == "switching" and self._switch is None)
+        """Restart, Shut down, Wi-Fi setup and a change of band stop the player: a save queued after that stop would
+        write track 0 paused over the good save. A change of speaker goes on saving: its player plays on."""
+        return self.state in ("power", "setup") or (self.state == "switching" and self._switch is None)
 
     # ------------------------------------------------------------------ screens
 
@@ -922,6 +960,13 @@ class Controller:
         if left in menus.LEVELS:
             self._enter(left)
             self._post_level(left)
+        elif left == "boot":
+            self._enter("boot")  # the 60 s of "Connecting to Wi-Fi" are over: the box says it is still looking
+            self._slow, self._boot_at = True, now
+            self._post(Boot(status="Still looking for Wi-Fi", sub="Check that the router is on"))
+        elif left == "setup":
+            self._enter("setup")
+            self._setup_code(now)
         else:
             self._show_state(left, now)
 
@@ -930,7 +975,157 @@ class Controller:
         if n.kind == "nowifi":
             self._retry_at = None
             self._cancel_load()
+        if n.kind == "setup":
+            self._setup_notice_end(n, now)
+            return
         self._return(n.left, now)
+
+    # ---- Wi-Fi setup (S21)
+
+    def on_wifi(self, event, *args):
+        """A message of the Wi-Fi setup worker: `setup`, `phone`, `joining`, `joined`, `failed`, `trying`, `refused`
+        or `left`. One that does not fit the state the box is in is dropped."""
+        method = getattr(self, "_wifi_" + event, None)
+        if method is not None:
+            method(*args)
+
+    def _wifi_in(self, *views):
+        """True while the Wi-Fi setup screen is up and shows one of `views`."""
+        return self.state == "setup" and self._setup is not None and self._setup.view in views
+
+    def _wifi_setup(self, ssid, matrix, origin):
+        """The hotspot is up: its name and code. At boot this opens the screen; after a failed join or a retry
+        it brings the code back; over a notice it is only remembered for when the notice ends."""
+        now = self.clock()
+        if self.state == "boot" and origin == "boot":
+            self._setup = _Setup("boot")
+            self._enter("setup")
+        elif self.state == "notice" and self._notice.kind == "setup" and self._setup is not None:
+            self._setup.ssid, self._setup.matrix = ssid, tuple(matrix)
+            return
+        elif not self._wifi_in("starting", "qr", "phone", "trying"):
+            return
+        s = self._setup
+        s.ssid, s.matrix = ssid, tuple(matrix)
+        self._setup_code(now)
+
+    def _setup_code(self, now):
+        """The code, first of its two screens."""
+        s = self._setup
+        s.view, s.text, s.swap_at = "qr", False, now
+        self._post_setup()
+
+    def _post_setup(self):
+        s = self._setup
+        hint = "Press Stop to go back" if s.origin == "menu" else None
+        if s.view == "qr":
+            ssid, matrix, text = s.ssid, s.matrix, s.text
+            draw = (lambda: screens.setup_text(ssid, hint)) if text else (lambda: screens.setup_qr(matrix, hint))
+            self._post(Static("Setup", draw))
+            return
+        status, sub = {
+            "starting": ("Starting setup", "One moment"),
+            "phone": ("Pick your Wi-Fi", "on the phone"),
+            "joining": (f"Joining {s.network}", "About 30 seconds"),
+            "joined": (f"Joined {s.network}", ""),
+            "trying": ("Trying saved Wi-Fi", "About 30 seconds"),
+            "leaving": ("Reconnecting", "About 30 seconds"),
+        }[s.view]
+        self._post(Boot(SETUP_TITLE, status, sub))
+
+    def _setup_view(self, view, network=None):
+        s = self._setup
+        s.view = view
+        if network is not None:
+            s.network = network
+        self._post_setup()
+
+    def _wifi_phone(self):
+        if self._wifi_in("qr"):
+            self._setup_view("phone")
+
+    def _wifi_joining(self, network):
+        if self._wifi_in("starting", "qr", "phone"):
+            self._setup_view("joining", network)
+
+    def _wifi_joined(self, network):
+        if self._wifi_in("starting", "qr", "phone", "joining", "trying"):
+            self._setup.until = self.clock() + JOINED_SECONDS
+            self._setup_view("joined", network)
+
+    def _wifi_failed(self, network):
+        if self._wifi_in("joining"):
+            self.show_notice("WI-FI", f"Couldn't join {network}", "Check the password on your phone", REFUSED_SECONDS,
+                             "setup", kind="setup")
+
+    def _wifi_trying(self):
+        if self._wifi_in("qr", "phone"):
+            self._setup_view("trying")
+
+    def _wifi_refused(self, origin, reason):
+        """Setup could not start: a notice for `REFUSED_SECONDS`, then the screen it started from."""
+        held = self.state == "notice" and self._notice.kind == "setup"
+        if not (self.state == "setup" or held or (self.state == "boot" and origin == "boot")):
+            return
+        if self._setup is None:
+            self._setup = _Setup(origin)
+        message, hint = (("Couldn't start Wi-Fi setup", "Unplug the network cable first") if reason == "cable"
+                         else ("Couldn't start Wi-Fi setup", "Run install_service.sh once"))
+        self.show_notice("WI-FI", message, hint, REFUSED_SECONDS, "dial" if origin == "menu" else "boot", kind="setup")
+
+    def _wifi_left(self):
+        """The saved network was tried again after Stop, a retry or a refusal: the Dial, for a setup started from the
+        menu. During a notice, or "Joined ...", it waits for the end of that screen."""
+        s = self._setup
+        if s is None or s.origin != "menu":
+            return
+        if self.state == "setup" and s.view != "joined":
+            self._setup = None
+            self._show_state("dial", self.clock())
+        elif self.state == "notice" and self._notice.kind == "setup":
+            s.left = True
+
+    def _setup_stop(self, e, now):
+        """Stop on the code or on "Pick your Wi-Fi": leave setup. Only a setup started from the menu has an input."""
+        if self._setup.origin == "menu" and self._wifi_in("qr", "phone"):
+            self._emit("wifi", "stop", counted=False)
+            self._setup_view("leaving")
+
+    def _setup_begin(self, now):
+        """The WI-FI confirm: the music stops as Stop stops it, then the setup worker starts."""
+        self.play_state, self.track, self._pos = "stop", 0, 0.0
+        self._burst, self._verify_at = None, None
+        self._emit("wifi", "menu", counted=False)
+        self._setup = _Setup("menu")
+        self._enter("setup")
+        self._post_setup()
+
+    def _setup_notice_end(self, n, now):
+        """A refusal or a failure has been shown for its time. A Loading waited for at boot comes first; a `left`
+        that came during the notice, or a refusal, leads to the Dial; a failed join leads back to the code."""
+        s, left = self._setup, n.left
+        if s is not None and s.origin == "boot" and s.ip_ready:
+            self._start_loading()
+            return
+        if s is not None and s.left:
+            left = "dial"
+        if left != "setup":
+            self._setup = None
+        self._return(left, now)
+
+    def _step_setup(self, now):
+        s = self._setup
+        if s is None:
+            return
+        if s.view == "qr" and now - s.swap_at >= SETUP_SWAP:
+            s.text, s.swap_at = not s.text, now
+            self._post_setup()
+        elif s.view == "joined" and now >= s.until:
+            if s.origin == "menu":
+                self._setup = None
+                self._show_state("dial", now)
+            elif s.ip_ready:
+                self._start_loading()
 
     # ---- The menu (S10) and the levels under it
 
@@ -1108,6 +1303,9 @@ class Controller:
     def _row_shutdown(self, e, now):
         self._confirm_open("shutdown")
 
+    def _row_wifi(self, e, now):
+        self._confirm_open("wifi")
+
     def _row_back(self, e, now):
         self._menu_close(e, now)
 
@@ -1194,9 +1392,15 @@ class Controller:
         if self.menus.at("confirm") == 0:
             self._menu_back(e, now)
             return
-        what, self._confirm = self._confirm, None
+        what = self._confirm
+        if what not in ("restart", "shutdown", "wifi"):
+            return
+        self._confirm = None
         self._emit("save", counted=False)
         self._emit("halt", counted=False)
+        if what == "wifi":
+            self._setup_begin(now)
+            return
         self._enter("power")
         if what == "restart":
             # Not crossfaded from the menu, and the reboot waits until the screen is on the panel (see _step_screens)
@@ -1251,6 +1455,8 @@ class Controller:
                 self._menu_close(None, now)
         elif self.state == "info" and now - max(self._touched, self._entered) >= INFO_SHOWN:
             self._info_close(None, now)
+        elif self.state == "setup":
+            self._step_setup(now)
         elif self.state == "power" and self._power_at is not None and now >= self._power_at:
             if self._restart is None:
                 self._power_at = None
@@ -1302,6 +1508,7 @@ Controller.PRESS = {
     "confirm": {**_MUSIC, **_choosing("_confirm_choose"), "month": "_menu_back", "stop": "_menu_close"},
     "info": {c: "_info_close" for c in CONTROLS},
     "update": {c: "_update_control" for c in CONTROLS}, "switching": {}, "power": {},
+    "setup": {"stop": "_setup_stop"},  # no input exists at boot; from the menu only Stop leaves, and only on the code
 }
 _HOLDS = {"ffwd": "_seek", "rewind": "_seek", "select": "_hold_select", "play_pause": "_hold_play",
           "day": "_hold_day"}

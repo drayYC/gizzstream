@@ -6,13 +6,14 @@
 #   source ~/tm-env/bin/activate
 #   ~/gizzstream/timemachine/bin/trixie/install_service.sh
 #
-# It installs /etc/sudoers.d/gizzstream first, then the two units, and enables
-# timemachine.service. Start it yourself with
+# It installs /etc/sudoers.d/gizzstream first, then the Wi-Fi setup files (dnsmasq-base, a polkit
+# rule, a dnsmasq file), then the two units, and enables timemachine.service. Start it yourself with
 #   sudo systemctl start timemachine
 #
 # The rule lets your user run exactly five commands as root without a password: start the update,
 # restart the program (two spellings), power off and restart the box. Nothing else. Run this
-# script once on every existing box; an update never touches /etc.
+# script once on every existing box, and again on every box after the Wi-Fi setup release;
+# an update never touches /etc.
 set -e
 
 if [ -z "$VIRTUAL_ENV" ]; then
@@ -69,6 +70,76 @@ if ! write_rule; then
     exit 1
 fi
 echo "Wrote $RULE for user $USER"
+
+# Wi-Fi setup needs dnsmasq (NetworkManager starts it for the hotspot), a polkit rule so the
+# program may drive NetworkManager, and a dnsmasq file that answers every name with the box.
+# The package comes first, so a failure there changes nothing more.
+if dpkg -s dnsmasq-base > /dev/null 2>&1; then
+    echo "dnsmasq-base is already installed"
+elif sudo apt-get install -y dnsmasq-base; then
+    echo "Installed dnsmasq-base"
+else
+    echo "dnsmasq-base is not installed and could not be installed. Run 'sudo apt-get install dnsmasq-base', then run this script again."
+    exit 1
+fi
+
+POLKIT_DIR=/etc/polkit-1/rules.d
+POLKIT_NAME=50-gizzstream.rules
+DNSMASQ_DIR=/etc/NetworkManager/dnsmasq-shared.d
+DNSMASQ_NAME=gizzstream.conf
+
+# Your user only, and exactly these five actions. The name passed plain_user_name, so it
+# cannot break out of the string.
+polkit_text() {
+    cat <<EOF
+// Lets $USER set up Wi-Fi through NetworkManager (written by install_service.sh)
+polkit.addRule(function(action, subject) {
+    var allowed = [
+        "org.freedesktop.NetworkManager.network-control",
+        "org.freedesktop.NetworkManager.settings.modify.system",
+        "org.freedesktop.NetworkManager.wifi.share.open",
+        "org.freedesktop.NetworkManager.wifi.scan",
+        "org.freedesktop.NetworkManager.enable-disable-wifi"
+    ];
+    if (subject.user == "$USER" && allowed.indexOf(action.id) >= 0) {
+        return polkit.Result.YES;
+    }
+});
+EOF
+}
+
+dnsmasq_text() {
+    echo "address=/#/10.42.0.1"
+}
+
+# Each file is written under a name with a leading dot and renamed in one step: polkit reads only
+# *.rules and dnsmasq skips dot files, so a half-written file is never read.
+write_file() {
+    local dir="$1" name="$2" text="$3"
+    sudo mkdir -p "$dir" &&
+        "$text" | sudo tee "$dir/.$name.new" > /dev/null &&
+        sudo chmod 0644 "$dir/.$name.new" &&
+        sudo mv -f "$dir/.$name.new" "$dir/$name"
+}
+write_wifi_files() {
+    write_file "$POLKIT_DIR" "$POLKIT_NAME" polkit_text &&
+        write_file "$DNSMASQ_DIR" "$DNSMASQ_NAME" dnsmasq_text
+}
+if ! write_wifi_files; then
+    sudo rm -f "$POLKIT_DIR/.$POLKIT_NAME.new" "$DNSMASQ_DIR/.$DNSMASQ_NAME.new" || true
+    echo "The Wi-Fi setup files were not installed and the units were not changed."
+    exit 1
+fi
+echo "Wrote $POLKIT_DIR/$POLKIT_NAME and $DNSMASQ_DIR/$DNSMASQ_NAME for user $USER"
+
+# Information only: the Wi-Fi country decides which channels the hotspot may use. A missing
+# iw or head, or a failure of either, never stops the install.
+if command -v iw > /dev/null 2>&1; then
+    echo "Wi-Fi country (should name yours, not 00):"
+    iw reg get 2>&1 | head -3 || true
+else
+    echo "iw not found, so the Wi-Fi country was not checked"
+fi
 
 install_unit() {
     local target="/etc/systemd/system/$1"

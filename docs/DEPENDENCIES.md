@@ -24,6 +24,7 @@ Style: flat lists, direct dependencies only, current state. `any` means no versi
 | pulsectl | any | missing | `serve_options.py` |
 | python-mpv | >=1.0 | any | `GD.py` |
 | requests | any | any | `Archivary.py`, `sonos.py` |
+| segno | ==1.6.6 | ==1.6.6 | `wifi/qr.py` |
 | setuptools | <81 | missing | `pkg_resources` in `Archivary.py`, `controls.py`, `utils.py` |
 | soco | ==0.33.0 | ==0.33.0 | `sonos.py` (imported when needed) |
 | tenacity | any | any | most modules that use the network or hardware |
@@ -34,6 +35,8 @@ Style: flat lists, direct dependencies only, current state. `any` means no versi
 
 From apt: `git`, `mpv`, `libmpv-dev`, `python3-venv`, `python3-dev`, `python3-libgpiod`, `python3-lgpio`,
 `python3-gpiozero`, `python3-pil`, `python3-numpy`.
+
+Also from apt, by `install_service.sh`: `dnsmasq-base`, which NetworkManager runs for the Wi-Fi setup hotspot. Used but not installed by this repo: `network-manager` (`nmcli`), `polkit`, and `iw` (read only, to print the Wi-Fi country).
 
 ## cloud_server
 

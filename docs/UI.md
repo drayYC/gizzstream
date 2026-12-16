@@ -255,10 +255,12 @@ states and its reference pictures.
 | Artist and Speaker lists | `list_menu` | `S11a-artist`, `S11b-artist-scrolled`, `S16a-speaker-searching`, `S16b-speaker`, `S16c-speaker-none` |
 | Switching band | `switching` | `S11c-switching` |
 | Info | `info` | `S12-info` |
-| Shut down? and Restart? | `confirm` | `S13a-confirm-shutdown`, `S13b-confirm-restart` |
+| Shut down?, Restart? and Set up Wi-Fi? | `confirm` | `S13a-confirm-shutdown`, `S13b-confirm-restart`, `S13e-confirm-wifi` |
 | Short messages | `notice` | `S16d-speaker-set`, `S17-sonos-missing`, `S18-fetch-failed`, `S19-no-wifi` |
+| Wi-Fi setup: QR and name | `setup_qr`, `setup_text` | `S21a-setup-qr`, `S21b-setup-text`, `S21c-setup-qr-menu` |
+| Wi-Fi setup: status | `boot`, `notice` | `S21d-setup-phone`, `S21e-setup-joining`, `S21f-setup-joined`, `S21g-setup-failed`, `S21h-setup-refused`, `S21i-setup-leaving`, `S21j-setup-trying`, `S21k-setup-cable` |
 
-Two more strips are drawn by functions above: `A1-record-spin` by `playing`, and `A12-reel-roll` by `dial`. That is 46
+Two more strips are drawn by functions above: `A1-record-spin` by `playing`, and `A12-reel-roll` by `dial`. That is 58
 pictures and 6 strips.
 
 ### The two views
@@ -607,7 +609,7 @@ token is old is dropped.
 
 | State | Shows | Goes on to |
 | --- | --- | --- |
-| Boot | `Boot`: Connecting to Wi-Fi; after 60 s Still looking for Wi-Fi | Loading, once the box has an address |
+| Boot | `Boot`: Connecting to Wi-Fi; after 60 s Still looking for Wi-Fi | Loading, once the box has an address; Setup if none comes (about 90 s) |
 | Loading | `Boot`: Loading shows | Collecting when a download starts, else the Dial |
 | Collecting | `Collecting`: the collections, with done and count | the Dial |
 | Dial | `Dial`: the reels, venue, year bars or the now-playing footer | Travel (Select), Tapes, Random, Sleep, a notice |
@@ -619,6 +621,7 @@ token is old is dropped.
 | Random | `RandomTrip`, then as Travel | as Travel |
 | Sleep | `renderer.sleep()` | the screen it left, on any control, which does nothing else |
 | Ambient | `Opening`, then `Ambient`; `Closing` to leave | Playing, the Dial on a date knob |
+| Setup | `Static`: the join QR (S21a/S21c) alternating every 6 s with the network name (S21b); then S21d-S21j as the setup goes | the Dial (menu origin) or Loading (boot origin) |
 | Notices | `Static` with `screens.notice`, in amber | see below |
 
 - The Dial: the venue shows 250 ms after the last detent. The first-run hint shows until the first Select that starts a
@@ -674,6 +677,7 @@ handler returns in a few milliseconds even when the player is stuck.
 | `ui-loader` | Waits for an address, loads the archive with a progress callback, builds the Dial snapshot and the date model, wires the knobs and input, starts the updater, then ends |
 | `ui-renderer` | The renderer. `on_slow_scene` only puts a message in the inbox |
 | `ui-prebuild` | Builds the pre-built frames, one at a time |
+| `wifi-setup`, `wifi-web` | The Wi-Fi setup machine (menu start; at boot it runs on `ui-loader`) and the phone page's server. They post `("wifi", ...)` messages and never draw; see "The phone page: adding a page" |
 | `ui-input-tick` | The input model's timer |
 
 The updater gets `archive_lock` (wrapped in `OwnedLock`, so its release after a timed-out acquire leaves another
@@ -747,12 +751,13 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
 
 | State | Screen | Opened by | Goes on to |
 | --- | --- | --- | --- |
-| `menu` | S10 main menu: ARTIST, SPEAKER, RANDOM SHOW, TAPES, VISUALS, INFO, UPDATE, RESTART, SHUT DOWN, BACK | Month | the rows below; Month or Stop closes |
+| `menu` | S10 main menu: ARTIST, SPEAKER, RANDOM SHOW, TAPES, VISUALS, INFO, WI-FI, UPDATE, RESTART, SHUT DOWN, BACK | Month | the rows below; Month or Stop closes |
 | `artist` | S11 band list: ALL BANDS, the installed bands, BACK | ARTIST | the current band closes the menu; another switches |
 | `switching` | S11c, the new band's record spinning | a band | the program restarts |
 | `speaker` | S16: THIS BOX, the rooms, SEARCH AGAIN, BACK | SPEAKER | the current output closes the menu; another switches in place |
 | `info` | S12: Wi-Fi, IP, Version, MAC | INFO | S10, on any control or after 60 s |
-| `confirm` | S13 with CANCEL selected | RESTART, SHUT DOWN | S10 (cancel) or `power` |
+| `confirm` | S13 with CANCEL selected | RESTART, SHUT DOWN, WI-FI | S10 (cancel), `power`, or `setup` |
+| `setup` | S21a-S21k, see "The phone page: adding a page" | WI-FI, through its confirm (S13e); also entered at boot | the Dial after Stop, a join or a refusal; at boot, Loading |
 | `update` | the boot layout, record spinning | UPDATE | S10, on any control once a final status shows |
 | `power` | Restart or Shut down screen | a confirm | the box goes down; on a refusal a notice, then S10 |
 
@@ -790,10 +795,47 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
   slows and the light fades) and then runs `sudo -n poweroff`, both as argument lists with no shell. A refusal shows
   `Couldn't restart` or `Couldn't shut down` with the hint `Run install_service.sh once`, then S10; the player is left
   stopped at the first track.
+- **Wi-Fi.** WI-FI asks "Set up Wi-Fi?" (S13e, CANCEL first). Confirming saves state, stops the player, and starts
+  setup on its own thread (the music stops, unlike the other rows). It is refused with S21k while an Ethernet cable has
+  an address. Stop on the code (S21b, S21c) or phone (S21d) screen of a menu start leaves setup and reconnects the saved network
+  (S21i); a setup that began at boot has no Stop.
 - **Saving.** `optionsfile.update_options` changes only the keys it is given, keeps every other key and its type, and
   writes a temp file, `fsync`, then `os.replace`. `adapters.save_state` writes the same way.
 
 The speaker switch, the skip rule and the pre-built frames are also described in `docs/ARCHITECTURE.md`.
+
+## The phone page: adding a page
+
+The Wi-Fi setup hotspot serves small web pages from `timemachine/wifi/web/`. The box's own screen stays the main
+control; a page exists only while setup runs. Plain HTML and inline CSS (colours equal to `theme.py`'s, a test holds
+them equal), no framework, no outside address, touch targets of 44 px or more. Playback controls on a page are out of
+scope.
+
+**Files to add.** One module `timemachine/wifi/web/<name>.py` with `register(router, machine)`, and its name in
+`PAGES` in `timemachine/wifi/web/__init__.py`. Build the HTML with `layout.page(title, body_html)`. List the module
+in `setup.py`'s `packages` only if it is a new folder.
+
+**`register(router, machine)`.** Add handlers with `router.add(method, path, handler)`. A handler is
+`handler(request, bound) -> Response`; `request` has `method`, `path`, `host` and `form`, and `bound` is the box's
+address (`10.42.0.1`, with `:port` when not 80). Pass `any_host=True` only for a captive-portal probe path; every other
+route answers only a Host that names the box, and anything unknown gets `302` to `http://<bound>/`. A form action is
+the absolute `http://<bound>/<path>`, so it works on a probe page fetched under another Host.
+
+**The seam.** A page asks the machine, never NetworkManager, and never imports `Setup`. Its methods:
+
+| Method | Gives |
+| --- | --- |
+| `networks()` | the list found when setup began (or at the last retry): `Network(ssid, signal, security)`, strongest first |
+| `status()` | `Status(state, network)`; `state` is `ready`, `joining` or `failed` |
+| `seen()` | call on a page fetch; the first one of a session shows S21d |
+| `join(ssid, password, hidden)` | `"ok"`, `"busy"` or `"invalid"`; the box takes the join at its next pass |
+
+`test/wifi_fakes.py` has `FakeMachine` with the same four methods for page tests; a real `PageServer` on
+`127.0.0.1:0` with `http.client` tests the rest.
+
+**What must not change.** Escape every SSID with `html.escape`. Never echo, log or store a password in a page. Check the
+Host on any `POST`. Keep a body under 4096 bytes. `join` runs on `POST` only. The list is not refreshed by the page
+("Scan again" is out: scanning drops the phone while the box is the access point).
 
 ## Timing the engine with `tools/pi_bench.py`
 

@@ -16,4 +16,5 @@ gpiozero
 tenacity
 pre-commit
 soco==0.33.0
+segno==1.6.6
 wheel

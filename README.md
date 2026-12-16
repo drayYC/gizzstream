@@ -97,6 +97,8 @@ Exits when finished.
 runs after calibrate.service, when the WiFi radio is on.
 Checks if connected to the internet and if not, allows the user to select WiFi and enter passkey.
 Exits with a status when finished.
+
+On Trixie gizz the box makes a setup hotspot instead; see `docs/Trixie Setup.md`.
 ### timemachine.service 
 runs upon successful completion of connect_network.service.
 This is the main program to play shows. This should run as long as the machine is up, or until it is restarted.

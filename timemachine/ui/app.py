@@ -33,6 +33,7 @@ from timemachine.ui.anim import Ambient, Boot, Opening
 from timemachine.ui.input import GpioInput
 from timemachine.ui.prebuild import Builder, Prebuilt
 from timemachine.ui.states import COUNTED, Controller, Tape
+from timemachine.wifi import setup as wifi_setup
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ HEALTH_SCENES = ("Dial", "Spin")  # a frame of one of these is a screen the box 
 FACTS_KEPT = 2000  # dates whose venue and tape names are kept
 INBOX_ROUND = 200  # messages one round of ui-app takes at most
 OFFLINE_REQUESTS = ("ConnectionError", "Timeout", "ConnectTimeout", "ReadTimeout")
-MENU_COMMANDS = ("visuals", "discover", "info", "update")  # the controller's commands that run on ui-menu
+MENU_COMMANDS = ("visuals", "discover", "info", "update", "wifi")  # the controller's commands that run on ui-menu
 UNKNOWN = "unknown"  # an Info value that could not be read
 INFO_LIMIT = 5.0  # seconds one Info reader has before its value reads "unknown"
 IP_WAIT, IP_POLL = 10.0, 1.0  # Update waits this long for an address, trying this often
@@ -169,7 +170,8 @@ class App:
     object with `returncode`; `info_readers` has `wifi()`, `ip()`, `version()` and `mac()` (each limited to
     `info_limit` seconds); `follow(show, clock=, sleep=)` is `updater.follow_update` and `sleep` waits for an address;
     `find_rooms(on_found=)` is `sonos.find_rooms`, `make_room(speaker)` builds the player of a found room and
-    `make_jack()` the one jack player (made at most once, and only when the program did not start on it).
+    `make_jack()` the one jack player (made at most once, and only when the program did not start on it);
+    `make_wifi(post, clock)` returns the Wi-Fi setup (or None, which keeps the plain wait for an address).
     """
 
     def __init__(self, renderer, clock, settings, *, board, builder, get_ip, load_archive, make_player,
@@ -177,7 +179,7 @@ class App:
                  update_now=False, record_health=release.record_health,
                  rollback_notice=release.take_rollback_notice, restart=exec_self, run=run_argv,
                  info_readers=None, info_limit=INFO_LIMIT, follow=release.follow_update, sleep=time.sleep,
-                 find_rooms=None, make_room=None, make_jack=None):
+                 find_rooms=None, make_room=None, make_jack=None, make_wifi=None):
         self.renderer, self.clock, self.settings = renderer, clock, settings
         self.board, self.builder = board, builder
         self._get_ip, self._load_archive, self._make_player = get_ip, load_archive, make_player
@@ -190,6 +192,7 @@ class App:
         self._info_limit, self._follow, self._sleep = info_limit, follow, sleep
         self._find_rooms, self._make_room, self._make_jack = (find_rooms or default_find_rooms,
                                                               make_room or default_room, make_jack or default_jack)
+        self._wifi = make_wifi(self._post, clock) if make_wifi else None
         self.installed = ()  # the installed collections; read by ui-loader before the archive is shown
         self.archive_lock = threading.Lock()  # for the archive's readers and the updater; ui-app never takes it
         self.inbox = queue.Queue()  # what the workers report to ui-app
@@ -378,6 +381,8 @@ class App:
             c.on_slow_scene(*a)
         elif kind == "shown":
             c.on_shown(*a)
+        elif kind == "wifi":
+            c.on_wifi(*a)
 
     def _dispatch(self):
         """The controller's commands go to ui-player, or to ui-menu for the slow work of the menus. A play also
@@ -455,16 +460,8 @@ class App:
         try:
             if self._rollback_notice():
                 self._post(("rolled_back",))
-            while not self._stop.is_set():
-                try:
-                    ip = self._get_ip()
-                except Exception as e:
-                    logger.info("no address yet: %s", type(e).__name__)
-                    ip = ""
-                if ip:
-                    break
-                self._stop.wait(IP_RETRY)
-            else:
+            ip = self._wifi.boot(self._stop) if self._wifi else self._wait_boot_ip()
+            if not ip:
                 return
             self._post(("ip", ip))
             archive = self._load_archive(lambda done, total, count: self._post(("collecting", done, count)))
@@ -483,6 +480,19 @@ class App:
             self._start_updater(archive)
         except Exception as e:
             self._die("ui-loader", e)
+
+    def _wait_boot_ip(self):
+        """The box's address, tried every IP_RETRY seconds until there is one; "" when the program stops first."""
+        while not self._stop.is_set():
+            try:
+                ip = self._get_ip()
+            except Exception as e:
+                logger.info("no address yet: %s", type(e).__name__)
+                ip = ""
+            if ip:
+                return ip
+            self._stop.wait(IP_RETRY)
+        return ""
 
     def _first_date(self, model):
         """The saved show's date, else 8/13/1975 for a Grateful Dead archive, else the first show."""
@@ -832,6 +842,16 @@ class App:
         names = order + [name for name, _ in found if name not in order]
         self._post(("rooms", search, tuple(names), True))
 
+    def _do_wifi(self, action):
+        """The Wi-Fi row: "menu" starts setup (its own thread does the work), "stop" ends it. With no setup built the
+        box says it cannot, as a refused install."""
+        if self._wifi is None:
+            self._post(("wifi", "refused", "menu", "install"))
+        elif action == "menu":
+            self._wifi.start_from_menu()
+        elif action == "stop":
+            self._wifi.leave()
+
     def _do_info(self):
         """Read the four Info values, each on a thread of its own so that one slow reader holds up no other. A value is
         posted as it arrives; one that raises, is empty or is still missing after `info_limit` reads "unknown". Only
@@ -887,7 +907,7 @@ class App:
         end = self.clock() + IP_WAIT
         for _ in range(int(IP_WAIT / IP_POLL) + 1):  # the count bounds the loop whatever the clock does
             try:
-                found = (self._get_ip() or "").strip()
+                found = ((self._wifi.address() if self._wifi else self._get_ip()) or "").strip()
             except Exception as e:
                 logger.info("no address yet: %s", type(e).__name__)
                 found = ""
@@ -916,6 +936,8 @@ class App:
         """End the threads and let the input and the builder go."""
         self._stop.set()
         self._wake.set()
+        if self._wifi is not None:
+            self._wifi.close()  # first: its hotspot comes down before the joins
         self.work.put(None)
         self.menu_work.put(None)
         for thread in self._threads:
@@ -1006,7 +1028,8 @@ def main(parms):
                         on_shown=lambda request: made[0].on_shown(request) if made else None)
     app = App(renderer, time.monotonic, settings, board=board, builder=Builder(display.rotation),
               get_ip=adapters.get_ip, load_archive=default_archive, make_player=default_player,
-              make_updater=default_updater, collections=collections, update_now=bool(config.UPDATE_COLLECTIONS))
+              make_updater=default_updater, collections=collections, update_now=bool(config.UPDATE_COLLECTIONS),
+              make_wifi=wifi_setup.make)
     made.append(app)
     renderer.start()
     app.start()
