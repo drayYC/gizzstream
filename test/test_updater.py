@@ -2352,6 +2352,7 @@ def test_units__program_unit_gains_exactly_the_recover_step_and_the_longer_start
         "Type=simple",
         "User=__USER__",
         "WorkingDirectory=__HOME__",
+        "AmbientCapabilities=CAP_NET_BIND_SERVICE",
         "Environment=PYTHONUNBUFFERED=1",
         "ExecStartPre=-__VENV__/bin/gizzstream-update --recover",
         "TimeoutStartSec=300",
@@ -2369,7 +2370,7 @@ def test_units__program_unit_gains_exactly_the_recover_step_and_the_longer_start
 
 def test_units__each_new_setting_has_a_comment_that_says_why():
     for line, previous in unit_sections(PROGRAM_UNIT)["[Service]"]:
-        if line.startswith(("ExecStartPre=", "TimeoutStartSec=")):
+        if line.startswith(("ExecStartPre=", "TimeoutStartSec=", "AmbientCapabilities=")):
             assert previous.startswith("#"), line
     text = unit_text(PROGRAM_UNIT)
     assert "-__VENV__/bin/gizzstream-update --recover" in text  # the "-" lets a failed recovery still start the program
@@ -2407,21 +2408,47 @@ RULE_STEPS = [
     "visudo -cf /etc/sudoers.d/gizzstream.new",
     "mv -f /etc/sudoers.d/gizzstream.new /etc/sudoers.d/gizzstream",
 ]
+POLKIT_DIR = "/etc/polkit-1/rules.d"
+DNSMASQ_DIR = "/etc/NetworkManager/dnsmasq-shared.d"
+DNSMASQ_BASE_CHECK = "dpkg -s dnsmasq-base"
+APT_INSTALL = "apt-get install -y dnsmasq-base"
+# Then the Wi-Fi setup files: each folder made, the file written under a dotted name, then renamed.
+WIFI_STEPS = [
+    f"mkdir -p {POLKIT_DIR}",
+    f"tee {POLKIT_DIR}/.50-gizzstream.rules.new",
+    f"chmod 0644 {POLKIT_DIR}/.50-gizzstream.rules.new",
+    f"mv -f {POLKIT_DIR}/.50-gizzstream.rules.new {POLKIT_DIR}/50-gizzstream.rules",
+    f"mkdir -p {DNSMASQ_DIR}",
+    f"tee {DNSMASQ_DIR}/.gizzstream.conf.new",
+    f"chmod 0644 {DNSMASQ_DIR}/.gizzstream.conf.new",
+    f"mv -f {DNSMASQ_DIR}/.gizzstream.conf.new {DNSMASQ_DIR}/gizzstream.conf",
+]
+UNIT_STEPS = [
+    "tee /etc/systemd/system/timemachine.service",
+    "tee /etc/systemd/system/gizzstream-update.service",
+    "systemctl daemon-reload",
+    "systemctl enable timemachine.service",
+]
+FAKE_REGISTRY = ["global", "country GB: DFS-UNSET", "\t(2402 - 2482 @ 40), (N/A, 20)", "\t(5170 - 5250 @ 80), (N/A, 20)", "\t(5250 - 5330 @ 80), (N/A, 20)"]
 
 
 class Install:
     """Runs the real install_service.sh with a fake `sudo` as the only one on PATH.
 
-    PATH holds one folder: symlinks to the few tools the script needs and the fake `sudo`.
-    The real `sudo` and `systemctl` cannot be found, and the fake writes only into `etc/`
-    below the test's folder. Nothing is inherited from the environment but what is passed.
+    PATH holds one folder: symlinks to the few tools the script needs (`sed`, `dirname`, `cat`,
+    `head`), fake `dpkg` and `iw`, and the fake `sudo`. The real `sudo`, `systemctl` and `apt-get`
+    cannot be found, and the fake writes only below the test's folder. Nothing is inherited from
+    the environment but what is passed.
     """
 
-    # The rule goes into $FAKE_SUDOERS, the units into $FAKE_ETC. $FAKE_FAIL names a call
-    # (its start, as sudo got it) that exits 1 without doing anything. The few tools the fake
-    # itself needs are called by full path, so the script's own PATH stays three tools and sudo.
+    # The rule goes into $FAKE_SUDOERS, the Wi-Fi files into $FAKE_POLKIT and $FAKE_DNSMASQ, the
+    # units into $FAKE_ETC. $FAKE_FAIL names a call (its start, as sudo got it) that exits 1
+    # without doing anything. The few tools the fake itself needs are called by full path, so the
+    # script's own PATH stays its few tools and sudo. $FAKE_EVENTS gets every sudo, dpkg and iw call
+    # in order.
     FAKE_SUDO = """#!/bin/bash
 echo "$*" >> "$FAKE_LOG"
+echo "sudo $*" >> "$FAKE_EVENTS"
 if [ -n "$FAKE_FAIL" ] && [[ "$*" == "$FAKE_FAIL"* ]]; then
     echo "fake sudo: failing: $*" >&2
     exit 1
@@ -2434,41 +2461,79 @@ case "$*" in
     "visudo -cf /etc/sudoers.d/gizzstream.new") /bin/cp -f "$FAKE_SUDOERS/gizzstream.new" "$FAKE_CHECKED" ;;
     "mv -f /etc/sudoers.d/gizzstream.new /etc/sudoers.d/gizzstream") /bin/mv -f "$FAKE_SUDOERS/gizzstream.new" "$FAKE_SUDOERS/gizzstream" ;;
     "rm -f /etc/sudoers.d/gizzstream.new") /bin/rm -f "$FAKE_SUDOERS/gizzstream.new" ;;
+    "mkdir -p /etc/polkit-1/rules.d") /bin/mkdir -p "$FAKE_POLKIT" ;;
+    "tee /etc/polkit-1/rules.d/.50-gizzstream.rules.new") cat > "$FAKE_POLKIT/.50-gizzstream.rules.new" ;;
+    "chmod 0644 /etc/polkit-1/rules.d/.50-gizzstream.rules.new") /bin/chmod 0644 "$FAKE_POLKIT/.50-gizzstream.rules.new" ;;
+    "mv -f /etc/polkit-1/rules.d/.50-gizzstream.rules.new /etc/polkit-1/rules.d/50-gizzstream.rules") /bin/mv -f "$FAKE_POLKIT/.50-gizzstream.rules.new" "$FAKE_POLKIT/50-gizzstream.rules" ;;
+    "mkdir -p /etc/NetworkManager/dnsmasq-shared.d") /bin/mkdir -p "$FAKE_DNSMASQ" ;;
+    "tee /etc/NetworkManager/dnsmasq-shared.d/.gizzstream.conf.new") cat > "$FAKE_DNSMASQ/.gizzstream.conf.new" ;;
+    "chmod 0644 /etc/NetworkManager/dnsmasq-shared.d/.gizzstream.conf.new") /bin/chmod 0644 "$FAKE_DNSMASQ/.gizzstream.conf.new" ;;
+    "mv -f /etc/NetworkManager/dnsmasq-shared.d/.gizzstream.conf.new /etc/NetworkManager/dnsmasq-shared.d/gizzstream.conf") /bin/mv -f "$FAKE_DNSMASQ/.gizzstream.conf.new" "$FAKE_DNSMASQ/gizzstream.conf" ;;
+    "rm -f /etc/polkit-1/rules.d/.50-gizzstream.rules.new /etc/NetworkManager/dnsmasq-shared.d/.gizzstream.conf.new")
+        /bin/rm -f "$FAKE_POLKIT/.50-gizzstream.rules.new" "$FAKE_DNSMASQ/.gizzstream.conf.new" ;;
+    "apt-get install -y dnsmasq-base") ;;
     "systemctl daemon-reload" | "systemctl enable timemachine.service") ;;
     *) echo "fake sudo: unexpected: $*" >&2; exit 97 ;;
 esac
+"""
+
+    # `dpkg -s` fails when $FAKE_DPKG_MISSING is set; `iw reg get` prints the registry text and
+    # exits with $FAKE_IW_EXIT. Both note the call in $FAKE_EVENTS.
+    FAKE_DPKG = """#!/bin/bash
+echo "dpkg $*" >> "$FAKE_EVENTS"
+[ -z "$FAKE_DPKG_MISSING" ]
+"""
+    FAKE_IW = """#!/bin/bash
+echo "iw $*" >> "$FAKE_EVENTS"
+while IFS= read -r line; do echo "$line"; done < "$FAKE_REGISTRY"
+exit "$FAKE_IW_EXIT"
 """
 
     def __init__(self, tmp_path, venv_name="venv", home_name="home"):
         self.tools = tmp_path / "tools"
         self.etc = tmp_path / "etc"
         self.sudoers = tmp_path / "sudoers.d"
+        self.polkit = tmp_path / "polkit"  # made by the fake's `mkdir -p`, not here
+        self.dnsmasq = tmp_path / "dnsmasq"
         self.checked = tmp_path / "checked-by-visudo"
         self.log = tmp_path / "sudo.log"
+        self.events = tmp_path / "events.log"
+        self.registry = tmp_path / "registry.txt"
+        self.registry.write_text("\n".join(FAKE_REGISTRY) + "\n")
         self.home = tmp_path / home_name
         self.venv = tmp_path / venv_name
         for folder in (self.tools, self.etc, self.sudoers, self.home, self.venv / "bin"):
             folder.mkdir(parents=True)
-        for tool in ("sed", "dirname", "cat"):
+        for tool in ("sed", "dirname", "cat", "head"):
             (self.tools / tool).symlink_to(shutil.which(tool))
-        (self.tools / "sudo").write_text(self.FAKE_SUDO)
-        (self.tools / "sudo").chmod(0o755)
+        for name, text in (("sudo", self.FAKE_SUDO), ("dpkg", self.FAKE_DPKG), ("iw", self.FAKE_IW)):
+            (self.tools / name).write_text(text)
+            (self.tools / name).chmod(0o755)
+
+    def remove_tool(self, name):
+        (self.tools / name).unlink()
 
     def make_commands(self, *names):
         for name in names:
             (self.venv / "bin" / name).write_text("#!/bin/sh\n")
             (self.venv / "bin" / name).chmod(0o755)
 
-    def run(self, virtual_env="default", user="tester", fail=""):
+    def run(self, virtual_env="default", user="tester", fail="", dpkg_missing=False, iw_exit=0):
         env = {
             "PATH": str(self.tools),
             "HOME": str(self.home),
             "USER": user,
             "FAKE_LOG": str(self.log),
+            "FAKE_EVENTS": str(self.events),
             "FAKE_ETC": str(self.etc),
             "FAKE_SUDOERS": str(self.sudoers),
+            "FAKE_POLKIT": str(self.polkit),
+            "FAKE_DNSMASQ": str(self.dnsmasq),
             "FAKE_CHECKED": str(self.checked),
             "FAKE_FAIL": fail,
+            "FAKE_DPKG_MISSING": "1" if dpkg_missing else "",
+            "FAKE_IW_EXIT": str(iw_exit),
+            "FAKE_REGISTRY": str(self.registry),
         }
         if virtual_env == "default":
             virtual_env = str(self.venv)
@@ -2480,18 +2545,16 @@ esac
     def sudo_calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
+    def event_calls(self):
+        return self.events.read_text().splitlines() if self.events.exists() else []
+
 
 def test_install_service__installs_both_units_filled_in_and_enables_only_the_program(tmp_path):
     install = Install(tmp_path)
     install.make_commands("timemachine", "gizzstream-update")
     done = install.run()
     assert done.returncode == 0, done.stderr
-    assert install.sudo_calls() == RULE_STEPS + [
-        "tee /etc/systemd/system/timemachine.service",
-        "tee /etc/systemd/system/gizzstream-update.service",
-        "systemctl daemon-reload",
-        "systemctl enable timemachine.service",
-    ]
+    assert install.sudo_calls() == RULE_STEPS + WIFI_STEPS + UNIT_STEPS
     assert sorted(path.name for path in install.etc.iterdir()) == [UPDATE_UNIT, PROGRAM_UNIT]
     for name in (PROGRAM_UNIT, UPDATE_UNIT):
         expected = unit_text(name).replace("__USER__", "tester").replace("__HOME__", str(install.home)).replace("__VENV__", str(install.venv))
@@ -2573,17 +2636,20 @@ def test_sudo_rule_text(tmp_path):
 def test_sudo_rule_install_order(tmp_path):
     """
     Sequence: script -> sudo tee (temporary name) -> chmod 0440 -> visudo -cf -> mv -f onto the real name
+              -> dpkg -s dnsmasq-base -> polkit file -> dnsmasq file -> iw reg get
               -> units -> daemon-reload -> enable. Nothing is moved before visudo has read the file.
     """
     install, done = installed(tmp_path)
     assert done.returncode == 0, done.stderr
-    expected = RULE_STEPS + [
-        "tee /etc/systemd/system/timemachine.service",
-        "tee /etc/systemd/system/gizzstream-update.service",
-        "systemctl daemon-reload",
-        "systemctl enable timemachine.service",
-    ]
+    expected = RULE_STEPS + WIFI_STEPS + UNIT_STEPS
     assert install.sudo_calls() == expected
+    assert install.event_calls() == (
+        [f"sudo {call}" for call in RULE_STEPS]
+        + [DNSMASQ_BASE_CHECK]
+        + [f"sudo {call}" for call in WIFI_STEPS]
+        + ["iw reg get"]
+        + [f"sudo {call}" for call in UNIT_STEPS]
+    )
     final = install.sudoers / "gizzstream"
     assert install.checked.read_text() == final.read_text()  # visudo saw what was moved
     assert [p.name for p in install.sudoers.iterdir()] == ["gizzstream"]  # no temporary file is left
@@ -2626,6 +2692,117 @@ def test_sudo_rule_user_names__refused_before_any_sudo(tmp_path, user):
     assert done.returncode == 1 and "not allowed in the sudo rule" in done.stdout
     assert install.sudo_calls() == []
     assert list(install.sudoers.iterdir()) == [] and list(install.etc.iterdir()) == []
+
+
+# --- the Wi-Fi setup files: package check, polkit rule, dnsmasq file, `iw`, refusals ----------
+
+POLKIT_ACTIONS = [
+    "org.freedesktop.NetworkManager.network-control",
+    "org.freedesktop.NetworkManager.settings.modify.system",
+    "org.freedesktop.NetworkManager.wifi.share.open",
+    "org.freedesktop.NetworkManager.wifi.scan",
+    "org.freedesktop.NetworkManager.enable-disable-wifi",
+]
+WIFI_MESSAGE = "The Wi-Fi setup files were not installed and the units were not changed."
+
+
+def test_install_service__the_script_is_valid_bash():
+    done = subprocess.run(["/bin/bash", "-n", str(TRIXIE / "install_service.sh")], capture_output=True, text=True, timeout=10)
+    assert done.returncode == 0, done.stderr
+
+
+def test_install_service__the_header_says_to_run_it_once_on_every_box_after_this_release():
+    header = "\n".join(line for line in (TRIXIE / "install_service.sh").read_text().splitlines()[:20] if line.startswith("#"))
+    assert "once on every" in header and "Wi-Fi" in header
+
+
+def test_install_service__wifi_files_are_written_under_dotted_names_then_renamed(tmp_path):
+    install, done = installed(tmp_path)
+    assert done.returncode == 0, done.stderr
+    for call in install.sudo_calls():
+        if call.startswith(("tee ", "chmod ")) and (POLKIT_DIR in call or DNSMASQ_DIR in call):
+            assert Path(call.split()[-1]).name.startswith("."), call  # polkit and dnsmasq ignore dot names
+    assert sorted(p.name for p in install.polkit.iterdir()) == ["50-gizzstream.rules"]
+    assert sorted(p.name for p in install.dnsmasq.iterdir()) == ["gizzstream.conf"]  # no temporary file is left
+    assert (install.polkit / "50-gizzstream.rules").stat().st_mode & 0o777 == 0o644
+    assert (install.dnsmasq / "gizzstream.conf").stat().st_mode & 0o777 == 0o644
+
+
+@pytest.mark.parametrize("user", ["tester", "pi_2-x"])
+def test_polkit_rule__names_the_user_and_exactly_the_five_actions(tmp_path, user):
+    install, done = installed(tmp_path, user=user)
+    assert done.returncode == 0, done.stderr
+    text = (install.polkit / "50-gizzstream.rules").read_text()
+    assert re.findall(r'"(org\.freedesktop\.[^"]*)"', text) == POLKIT_ACTIONS  # each with its full prefix
+    assert re.findall(r'subject\.user == "([^"]*)"', text) == [user]
+    assert "*" not in text and "$" not in text  # no wildcard, nothing left unexpanded
+    assert text.startswith("//") and text.endswith("});\n")
+
+
+def test_dnsmasq_file__answers_every_name_with_the_box(tmp_path):
+    install, done = installed(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert (install.dnsmasq / "gizzstream.conf").read_text() == "address=/#/10.42.0.1\n"
+
+
+def test_install_service__apt_get_runs_only_when_dpkg_says_the_package_is_missing(tmp_path):
+    install, done = installed(tmp_path)
+    assert done.returncode == 0 and APT_INSTALL not in install.sudo_calls()
+    assert "dnsmasq-base is already installed" in done.stdout
+
+    missing = tmp_path / "missing"
+    missing.mkdir()
+    install, done = installed(missing, dpkg_missing=True)
+    assert done.returncode == 0, done.stderr
+    assert install.sudo_calls() == RULE_STEPS + [APT_INSTALL] + WIFI_STEPS + UNIT_STEPS  # before any Wi-Fi file
+    assert "Installed dnsmasq-base" in done.stdout
+
+
+def test_install_service__a_failed_package_install_says_so_and_changes_nothing_more(tmp_path):
+    install, done = installed(tmp_path, dpkg_missing=True, fail=APT_INSTALL)
+    assert done.returncode == 1
+    assert done.stdout.splitlines()[-1].startswith("dnsmasq-base is not installed and could not be installed.")
+    assert "apt-get install dnsmasq-base" in done.stdout
+    assert install.sudo_calls() == RULE_STEPS + [APT_INSTALL]
+    assert not install.polkit.exists() and not install.dnsmasq.exists() and list(install.etc.iterdir()) == []
+
+
+@pytest.mark.parametrize("step", WIFI_STEPS)
+def test_install_service__a_refused_wifi_write_prints_the_plain_message_and_writes_no_unit(tmp_path, step):
+    install, done = installed(tmp_path, fail=step)
+    position = WIFI_STEPS.index(step)
+    assert done.returncode == 1
+    assert done.stdout.splitlines()[-1] == WIFI_MESSAGE
+    cleanup = f"rm -f {POLKIT_DIR}/.50-gizzstream.rules.new {DNSMASQ_DIR}/.gizzstream.conf.new"
+    assert install.sudo_calls() == RULE_STEPS + WIFI_STEPS[: position + 1] + [cleanup]  # nothing after
+    for folder in (install.polkit, install.dnsmasq):
+        assert not folder.exists() or not [p for p in folder.iterdir() if p.name.startswith(".")]  # the temp is removed
+    assert list(install.etc.iterdir()) == []  # no unit was written
+    assert "iw" not in " ".join(install.event_calls()).replace("sudo", "")
+
+
+def test_install_service__prints_the_first_three_lines_of_the_wifi_country(tmp_path):
+    install, done = installed(tmp_path)
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    assert lines[lines.index("global") :][:3] == FAKE_REGISTRY[:3]
+    assert FAKE_REGISTRY[3] not in done.stdout  # head -3
+
+
+@pytest.mark.parametrize("breakage", ["iw exits 1", "no iw", "no head"])
+def test_install_service__iw_or_head_failing_never_stops_the_install(tmp_path, breakage):
+    install = Install(tmp_path)
+    install.make_commands("timemachine", "gizzstream-update")
+    if breakage == "no iw":
+        install.remove_tool("iw")
+    if breakage == "no head":
+        install.remove_tool("head")
+    done = install.run(iw_exit=1 if breakage == "iw exits 1" else 0)
+    assert done.returncode == 0, done.stderr
+    assert install.sudo_calls() == RULE_STEPS + WIFI_STEPS + UNIT_STEPS  # the units are still written
+    assert (install.etc / PROGRAM_UNIT).exists() and "Enabled" in done.stdout
+    if breakage == "no iw":
+        assert "iw not found" in done.stdout
 
 
 # --- the sudo rule against the program's own commands ----------------------------------------

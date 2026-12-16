@@ -119,7 +119,7 @@ def th_make_app(renderer, clock, **over):
     over.setdefault("state_path", str(TH_HOME["path"] / "state.json"))
     return flow_make_app(renderer, clock, **over)
 
-TH_ROWS = ("ARTIST", "SPEAKER", "RANDOM SHOW", "TAPES", "VISUALS", "INFO", "UPDATE", "RESTART", "SHUT DOWN", "BACK")
+TH_ROWS = ("ARTIST", "SPEAKER", "RANDOM SHOW", "TAPES", "VISUALS", "INFO", "WI-FI", "UPDATE", "RESTART", "SHUT DOWN", "BACK")
 
 
 class ThreadPlayer:
@@ -282,7 +282,7 @@ from timemachine.ui.input import InputEvent  # noqa: E402
 from .ui_fakes import MENU_TWO, MenuRig  # noqa: E402
 
 NAV_CONTROLS = ("select", "play_pause", "stop", "ffwd", "rewind", "month", "day", "year")
-NAV_ROWS = ("ARTIST", "SPEAKER", "RANDOM SHOW", "TAPES", "VISUALS", "INFO", "UPDATE", "RESTART", "SHUT DOWN", "BACK")
+NAV_ROWS = ("ARTIST", "SPEAKER", "RANDOM SHOW", "TAPES", "VISUALS", "INFO", "WI-FI", "UPDATE", "RESTART", "SHUT DOWN", "BACK")
 NAV_ORIGINS = ("dial", "playing", "paused", "ambient")
 
 
@@ -639,13 +639,13 @@ def rows_drawn(rig):
 ROWS_TWO = [
     ("ARTIST", "All bands", "item"), ("SPEAKER", "This box", "item"), ("RANDOM SHOW", "Surprise me", "item"),
     ("TAPES", "2 for Mar 5 1969", "item"), ("VISUALS", "Full-screen art: On", "item"),
-    ("INFO", "Wi-Fi, IP address, version", "item"), ("UPDATE", "Get the latest version", "item"),
+    ("INFO", "Wi-Fi, IP address, version", "item"), ("WI-FI", "Set up a network", "item"), ("UPDATE", "Get the latest version", "item"),
     ("RESTART", "Restart the Time Machine", "item"), ("SHUT DOWN", "Turn off safely", "item"),
     ("BACK", "Back to the music", "back"),
 ]
 
 
-def test_rows__the_ten_rows_in_order_with_the_values_of_the_design_and_the_screen_draws_them():
+def test_rows__the_eleven_rows_in_order_with_the_values_of_the_design_and_the_screen_draws_them():
     rig = nav_open()
     assert rows_drawn(rig) == ROWS_TWO
     acc = nav_theme.band("GratefulDead")[1]
@@ -3051,3 +3051,263 @@ def test_classic__shutdown_and_restart_stop_after_the_sleep_just_before_the_comm
     logged = "\n".join(r.getMessage() for r in caplog.records if r.funcName == "run_month_menu")
     assert ("RuntimeError" in logged) == stop_raises
     assert CLASSIC_ERROR_TEXT not in logged
+
+
+# --- Wi-Fi setup: the menu row, its confirm and the setup screens -------------------------------------
+
+from . import ui_samples as wf_samples  # noqa: E402
+
+WF_NET = "HomeNet"
+WF_SSID, WF_MATRIX = wf_samples.SETUP_SSID, wf_samples.SETUP_MATRIX
+WF_SAVE_HALT_MENU = [("save",), ("halt",), ("wifi", "menu")]
+
+
+def wf_boot(status, sub):
+    return rt_anim.Boot(("WI-FI", "SETUP"), status, sub)
+
+
+def wf_same(rig, picture):
+    """True when the last post draws exactly `picture`."""
+    return isinstance(rig.last, rt_anim.Static) and rig.last.draw().tobytes() == picture.tobytes()
+
+
+def wf_qr(hint="Press Stop to go back"):
+    return nav_screens.setup_qr(WF_MATRIX, hint)
+
+
+def wf_text(hint="Press Stop to go back"):
+    return nav_screens.setup_text(WF_SSID, hint)
+
+
+def wf_notice(message, hint):
+    return nav_screens.notice("WI-FI", message, hint)
+
+
+def wf_confirm():
+    rig = nav_open()
+    nav_to(rig, "WI-FI")
+    rig.press("select")
+    assert rig.ctl.state == "confirm"
+    return rig
+
+
+def wf_menu(with_code=True):
+    """Setup started from the menu: the confirm answered, the worker's code on the screen."""
+    rig = wf_confirm()
+    rig.turn("month", 1)
+    rig.press("select")
+    assert rig.ctl.state == "setup"
+    assert rig.commands() == WF_SAVE_HALT_MENU
+    if with_code:
+        rig.ctl.on_wifi("setup", WF_SSID, WF_MATRIX, "menu")
+    return rig
+
+
+def wf_boot_rig():
+    """A box with no network at start-up whose setup began by itself."""
+    rig = MenuRig()
+    rig.ctl.on_wifi("setup", WF_SSID, WF_MATRIX, "boot")
+    assert rig.ctl.state == "setup"
+    return rig
+
+
+def test_wifi__the_menu_has_the_wifi_row_between_info_and_update_and_a_confirm_for_it():
+    rig = wf_confirm()
+    assert wf_same(rig, nav_screens.confirm("Wi-Fi", "Set up Wi-Fi?", "Music stops while you set up Wi-Fi",
+                                            "Set up", 0, nav_theme.band("GratefulDead")[1]))
+    assert rig.commands() == []  # asking is not doing
+    rig.press("select")  # CANCEL is on top
+    assert rig.ctl.state == "menu" and rig.commands() == []
+
+
+def test_wifi__yes_saves_halts_asks_the_worker_for_the_menu_setup_and_shows_starting_until_the_code_comes():
+    rig = wf_menu(with_code=False)
+    assert rig.last == wf_boot("Starting setup", "One moment")
+    rig.ctl.on_wifi("setup", WF_SSID, WF_MATRIX, "menu")
+    assert wf_same(rig, wf_qr())
+
+
+def test_wifi__the_code_and_the_name_take_turns_every_six_seconds_until_the_phone_answers():
+    rig = wf_menu()
+    rig.after(5.9)
+    assert wf_same(rig, wf_qr())
+    rig.after(0.1)
+    assert wf_same(rig, wf_text())
+    rig.after(6.0)
+    assert wf_same(rig, wf_qr())
+    rig.ctl.on_wifi("phone")
+    assert rig.last == wf_boot("Pick your Wi-Fi", "on the phone")
+    rig.after(30.0)
+    assert rig.last == wf_boot("Pick your Wi-Fi", "on the phone")
+
+
+def test_wifi__the_code_is_drawn_from_the_matrix_it_was_sent_at_three_pixels_a_module():
+    rig = wf_menu()
+    n = len(WF_MATRIX)
+    shown = rig.last.draw()
+    side = (n + 8) * nav_screens.QR_SCALE
+    left = (shown.width - side) // 2
+    assert side == (n + 8) * 3
+    for y in range(n):
+        for x in range(n):
+            px = shown.getpixel((left + (x + 4) * 3 + 1, (y + 4) * 3 + 1))
+            assert (px == (0, 0, 0)) == bool(WF_MATRIX[y][x]), (x, y)
+
+
+def test_wifi__a_matrix_of_another_size_sets_the_size_of_the_picture():
+    bigger = tuple(tuple((x + y) % 2 == 0 for x in range(25)) for y in range(25))
+    small = tuple(tuple((x * y) % 3 == 0 for x in range(21)) for y in range(21))
+    assert nav_screens.setup_qr(bigger).getpixel((80, 0)) == (255, 255, 255)
+    left_of = lambda m: (160 - (len(m) + 8) * 3) // 2  # noqa: E731
+    assert nav_screens.setup_qr(small).getpixel((left_of(small) - 1, 5)) == (0, 0, 0)
+    assert nav_screens.setup_qr(small).getpixel((left_of(small), 5)) == (255, 255, 255)
+
+
+def test_wifi__stop_on_the_menu_code_leaves_setup_and_the_dial_comes_when_the_worker_says_left():
+    rig = wf_menu()
+    rig.press("stop")
+    assert rig.commands() == [("wifi", "stop")]
+    assert rig.last == wf_boot("Reconnecting", "About 30 seconds")
+    rig.press("stop")  # a second press does not ask again
+    assert rig.commands() == []
+    rig.ctl.on_wifi("left")
+    assert rig.ctl.state == "dial"
+
+
+def test_wifi__stop_on_the_code_of_a_box_that_started_by_itself_does_nothing():
+    rig = wf_boot_rig()
+    assert wf_same(rig, wf_qr(None))
+    rig.press("stop")
+    assert rig.commands() == [] and wf_same(rig, wf_qr(None))
+    rig.ctl.on_wifi("left")  # not a menu setup: ignored
+    assert rig.ctl.state == "setup"
+
+
+def test_wifi__joined_from_the_menu_shows_the_name_for_three_seconds_then_the_dial():
+    rig = wf_menu()
+    rig.ctl.on_wifi("joining", WF_NET)
+    assert rig.last == wf_boot("Joining HomeNet", "About 30 seconds")
+    rig.ctl.on_wifi("joined", WF_NET)
+    assert rig.last == wf_boot("Joined HomeNet", "")
+    rig.after(2.9)
+    assert rig.ctl.state == "setup"
+    rig.after(0.1)
+    assert rig.ctl.state == "dial"
+
+
+def test_wifi__joined_at_start_up_goes_to_loading_after_three_seconds_even_when_the_address_came_first():
+    rig = wf_boot_rig()
+    rig.ctl.on_wifi("joining", WF_NET)
+    rig.ctl.on_wifi("joined", WF_NET)
+    rig.ctl.on_ip("192.168.1.9")
+    rig.after(2.9)
+    assert rig.ctl.state == "setup"
+    rig.after(0.1)
+    assert rig.ctl.state == "loading"
+
+
+def test_wifi__joined_at_start_up_with_the_address_after_the_three_seconds_goes_to_loading_at_once():
+    rig = wf_boot_rig()
+    rig.ctl.on_wifi("joined", WF_NET)
+    rig.after(3.0)
+    assert rig.ctl.state == "setup"  # nothing to load yet
+    rig.ctl.on_ip("192.168.1.9")
+    assert rig.ctl.state == "loading"
+
+
+def test_wifi__a_cable_at_start_up_leaves_setup_for_loading():
+    rig = wf_boot_rig()
+    rig.ctl.on_ip("192.168.1.9")
+    assert rig.ctl.state == "loading"
+
+
+def test_wifi__a_failed_join_shows_its_notice_for_four_seconds_then_the_code_again():
+    rig = wf_menu()
+    rig.ctl.on_wifi("joining", WF_NET)
+    rig.ctl.on_wifi("failed", WF_NET)
+    notice = wf_notice("Couldn't join HomeNet", "Check the password on your phone")
+    assert wf_same(rig, notice)
+    rig.after(3.9)
+    assert wf_same(rig, notice)
+    rig.after(0.1)
+    assert rig.ctl.state == "setup" and wf_same(rig, wf_qr())
+
+
+def test_wifi__trying_and_leaving_have_their_own_words():
+    rig = wf_menu()
+    rig.ctl.on_wifi("trying")
+    assert rig.last == wf_boot("Trying saved Wi-Fi", "About 30 seconds")
+
+
+def test_wifi__refused_at_start_up_shows_the_install_notice_then_the_slow_boot_screen():
+    rig = MenuRig()
+    rig.ctl.on_wifi("refused", "boot", "install")
+    notice = wf_notice("Couldn't start Wi-Fi setup", "Run install_service.sh once")
+    assert wf_same(rig, notice)
+    rig.after(3.9)
+    assert wf_same(rig, notice)
+    rig.after(0.1)
+    assert rig.ctl.state == "boot" and rig.ctl._slow
+    assert rig.last == rt_anim.Boot(status="Still looking for Wi-Fi", sub="Check that the router is on")
+
+
+def test_wifi__refused_for_a_cable_from_the_menu_shows_the_cable_notice_then_the_dial_and_a_late_left_is_ignored():
+    rig = wf_menu(with_code=False)
+    rig.ctl.on_wifi("refused", "menu", "cable")
+    notice = wf_notice("Couldn't start Wi-Fi setup", "Unplug the network cable first")
+    assert wf_same(rig, notice)
+    rig.after(4.0)
+    assert rig.ctl.state == "dial"
+    rig.ctl.on_wifi("left")
+    assert rig.ctl.state == "dial"
+
+
+def test_wifi__a_left_during_a_refusal_notice_does_not_cut_it_short_and_is_acted_on_when_it_ends():
+    rig = wf_menu(with_code=False)
+    rig.ctl.on_wifi("refused", "menu", "cable")
+    notice = wf_notice("Couldn't start Wi-Fi setup", "Unplug the network cable first")
+    rig.after(0.1)
+    rig.ctl.on_wifi("left")
+    rig.after(3.8)  # 3.9 s in
+    assert rig.ctl.state == "notice" and wf_same(rig, notice)
+    rig.after(0.1)  # 4.0 s
+    assert rig.ctl.state == "dial"
+
+
+def test_wifi__a_left_during_a_failed_join_notice_ends_at_the_dial_not_at_the_code():
+    rig = wf_menu()
+    rig.ctl.on_wifi("joining", WF_NET)
+    rig.ctl.on_wifi("failed", WF_NET)
+    rig.ctl.on_wifi("left")
+    rig.after(3.9)
+    assert rig.ctl.state == "notice"
+    rig.after(0.1)
+    assert rig.ctl.state == "dial"
+
+
+def test_wifi__a_message_that_does_not_fit_the_screen_is_dropped():
+    rig = MenuRig().dial()
+    for message in (("phone",), ("joining", WF_NET), ("joined", WF_NET), ("failed", WF_NET), ("trying",), ("left",),
+                    ("unknown",)):
+        rig.ctl.on_wifi(*message)
+        assert rig.ctl.state == "dial", message
+    assert rig.commands() == []
+
+
+def test_wifi__a_confirm_for_something_unknown_does_nothing():
+    rig = wf_confirm()
+    rig.turn("month", 1)  # onto "Set up"
+    rig.ctl._confirm = "bogus"
+    rig.press("select")
+    assert rig.ctl.state == "confirm" and rig.commands() == []
+
+
+def test_wifi__the_controller_modules_do_not_import_the_wifi_package():
+    for name in ("states.py", "menus.py", "screens.py"):
+        tree = ast.parse((UI_DIR / name).read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                assert not (node.module or "").startswith("timemachine.wifi"), name
+                assert not (node.module == "timemachine" and any(a.name == "wifi" for a in node.names)), name
+            elif isinstance(node, ast.Import):
+                assert not any(a.name.startswith("timemachine.wifi") for a in node.names), name

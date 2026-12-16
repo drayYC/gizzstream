@@ -1,0 +1,83 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "wifi-setup",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: test/test_wifi_setup.py, test/test_wifi_nm.py, test/test_wifi_web.py and test/test_wifi_packaging.py each have a passing test, none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/wifi-setup/validation/v1-wifi-setup-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test passed from test/test_wifi_setup.py" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/wifi-setup/validation/v1-wifi-setup-tests-pass.py", "--xml", "plans/wifi-setup/validation/v1-planted-pass.xml"],
+        "from": "base-output"
+      },
+      "timeout_s": 640
+    },
+    {
+      "id": "H1",
+      "title": "Deploy the build branch; once the box loads shows, its Wi-Fi backup file exists and only you can read it",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1 (Wi-Fi \"This One\", Sonos room \"Office\"), on the build branch, once the pull request for build/wifi-setup is open and before you merge it. Run the checks in order, H1 to H7; H1 puts the build branch on the box. Record each result in the build session. If a command reports an error, stop and report what it says. Keep the Ethernet cable unplugged. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi (prompt `drayensor@timemachine1`) run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/wifi-setup && ~/tm-env/bin/pip install -e . -q && source ~/tm-env/bin/activate && timemachine/bin/trixie/install_service.sh && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/wifi-setup\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. The installer may ask for your password. (3) Wait until the box has loaded shows. (4) On the Pi run `ls -l ~/.gizzstream/wifi-backup.json`.",
+        "pass_when": "The line that ls prints begins with -rw------- (only you can read and write the file)."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "A deleted Wi-Fi profile comes back from the backup at restart, with no phone",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1 (the box runs build/wifi-setup). Record the result in the build session. If a command reports an error, stop and report what it says. Keep the Ethernet cable unplugged. Use Menu > Restart, never pull the power. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `sudo nmcli connection delete \"This One\" && sync`. The box has no network now, so the SSH session stops answering; close that Terminal window. (3) At the box, Menu > Restart, then watch the box. (4) Once the box has loaded shows, on the Mac run `ssh drayensor@timemachine1.local`, then on the Pi run `nmcli connection show`.",
+        "pass_when": "The box loads shows on its own, with nothing done on a phone, and nmcli connection show lists \"This One\" again."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "An empty Wi-Fi profile file (the Dec 14 failure) is repaired from the backup at restart",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2. Record the result in the build session. If a command reports an error, stop and report what it says. Keep the Ethernet cable unplugged. Use Menu > Restart, never pull the power. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `f=\"$(nmcli -t -f NAME,FILENAME connection show --active | sed -n 's/^This One://p' | head -n 1)\" && echo \"$f\" && test -n \"$f\" && sudo truncate -s 0 \"$f\" && sudo nmcli connection reload && sync`. It prints the file of the \"This One\" profile, then empties it. If it prints an empty line and stops, \"This One\" is not the active connection: stop and report it. The SSH session may stop answering; close that Terminal window. (3) At the box, Menu > Restart, then watch the box. (4) Once the box has loaded shows, on the Mac run `ssh drayensor@timemachine1.local`, then on the Pi run `nmcli connection show`.",
+        "pass_when": "The box loads shows on its own, with nothing done on a phone, and nmcli connection show lists \"This One\"."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "With no backup and no profile, the box starts setup and an iPhone sets up Wi-Fi from the QR code; a wrong password is reported and setup comes back",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H3, with an iPhone. Record the result in the build session. If a command reports an error, stop and report what it says. Keep the Ethernet cable unplugged. Use Menu > Restart, never pull the power. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `mv ~/.gizzstream/wifi-backup.json ~/wifi-backup.saved && sudo nmcli connection delete \"This One\" && sync`. The SSH session stops answering; close that Terminal window. (3) At the box, Menu > Restart. (4) When the box shows a QR code, scan it with the iPhone camera and join the network it offers. (5) On the page, pick \"This One\", type a wrong password of at least 8 characters, for example wrongpass1, and press Join. Watch the box. (6) When the phone is back on the box's Wi-Fi (its name starts with TimeMachine-; join it again from the phone's Wi-Fi settings if needed), look at the page, pick \"This One\", type the right password and press Join. Watch the box. (7) Once the box has loaded shows, on the Mac run `ssh drayensor@timemachine1.local`, then on the Pi run `ls -l ~/.gizzstream/wifi-backup.json && rm ~/wifi-backup.saved`.",
+        "pass_when": "The box shows a QR code. The phone joins the Wi-Fi whose name starts with TimeMachine- and the setup page opens by itself. After the wrong password the box says \"Couldn't join\", the setup screen comes back, and the page says it couldn't join. After the right password the box shows Joining, then Connected, then loads shows. The last command lists the backup file and prints no error."
+      }
+    },
+    {
+      "id": "H5",
+      "title": "With a saved profile whose password no longer works, setup starts about 30 s after Still looking and the phone fixes it",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H4, with an iPhone. Record the result in the build session. If a command reports an error, stop and report what it says. Keep the Ethernet cable unplugged. Use Menu > Restart, never pull the power. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `sudo nmcli connection modify \"This One\" wifi-sec.psk wrongpass1 && sync`. (3) At the box, Menu > Restart. The SSH session stops answering; close that Terminal window. Watch the box and note when it shows \"Still looking\": the QR code should follow about 30 seconds later (90 seconds after the program starts, which itself comes after a wait of about a minute). (4) When the box shows a QR code, scan it with the iPhone camera and join the network it offers. On the page, pick \"This One\", type the right password and press Join. Watch the box.",
+        "pass_when": "The QR code appears about 30 seconds after \"Still looking\" appears (90 seconds after the program starts, which itself comes after a wait of about a minute), with nothing done by you. After the right password the box shows Joining, then Connected, then loads shows."
+      }
+    },
+    {
+      "id": "H6",
+      "title": "From the menu while a show plays: WI-FI asks first, the music stops for setup, and Stop brings the box back to Dial on This One",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H5, at the box only (no commands). The box must be on Wi-Fi only: keep the Ethernet cable unplugged, because setup from the menu is refused while a cable is in. Record the result in the build session. (1) Play a show. (2) While it plays, open the menu and pick WI-FI. (3) On the confirm screen, choose Set up. (4) When the setup screen shows the QR code, press Stop. (5) When the box is back on Dial, play a show.",
+        "pass_when": "WI-FI opens a confirm screen with CANCEL selected. After Set up the music stops and the setup screen shows the QR code with \"Press Stop to go back\". Stop shows \"Reconnecting\", then the box is back on Dial, and the show you then pick plays."
+      }
+    },
+    {
+      "id": "H7",
+      "title": "Update right after a restart says No network or Up to date, never Update failed",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H6, at the box only (no commands; the Ethernet cable may be plugged in or not). Record the result in the build session. Use Menu > Restart, never pull the power. (1) Menu > Restart. (2) As soon as the box is back, open the menu and pick Update.",
+        "pass_when": "Update says \"No network\" or \"Up to date\". It never says \"Update failed\"."
+      }
+    }
+  ]
+}

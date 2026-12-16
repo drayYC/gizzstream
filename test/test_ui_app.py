@@ -3640,3 +3640,122 @@ def test_import_bound__init_is_one_docstring_and_never_names_the_input_module_pa
     assert doc and "ui.input" not in source  # test_ui_input.py pins that text out of this file
     for word in ("app.py", "states.py", "adapters.py", "settings.py", "prebuild.py", "input.py", "display.py"):
         assert word in doc
+
+
+# ---------------------------------------------------------------------- the Wi-Fi setup seam
+
+
+class FakeWifi:
+    """What `make_wifi` builds in these tests: the calls it gets, and the address `boot` and `address` answer."""
+
+    def __init__(self, post, clock, boot_ip="10.0.0.9", address=""):
+        self.post, self.clock = post, clock
+        self.boot_ip, self.now = boot_ip, address
+        self.calls = []
+
+    def boot(self, stop):
+        self.calls.append(("boot", stop))
+        return self.boot_ip
+
+    def address(self):
+        self.calls.append(("address",))
+        return self.now
+
+    def start_from_menu(self):
+        self.calls.append(("menu",))
+
+    def leave(self):
+        self.calls.append(("leave",))
+
+    def close(self):
+        self.calls.append(("close",))
+
+
+def wifi_app(fake=None, **over):
+    made = []
+
+    def factory(post, clock):
+        made.append(FakeWifi(post, clock, **(fake or {})))
+        return made[0]
+
+    app = make_app(RecordingRenderer(), AppClock(), make_wifi=factory, **over)
+    return app, made[0]
+
+
+def test_wifi__the_factory_gets_the_post_and_the_clock_and_none_keeps_the_plain_app():
+    app, wifi = wifi_app()
+    assert wifi.post == app._post and wifi.clock is app.clock
+    assert make_app(RecordingRenderer(), AppClock())._wifi is None
+
+
+def test_wifi__load_posts_the_address_boot_returns_and_never_asks_get_ip(tmp_path):
+    asked = []
+    app, wifi = wifi_app(fake={"boot_ip": "10.1.2.3"}, board=SavedBoard(), state_path=str(tmp_path / "s.json"),
+                         get_ip=lambda: asked.append(1) or "9.9.9.9", load_archive=lambda progress: saved_archive(),
+                         make_input=lambda board, label, screen: types.SimpleNamespace(events=saved_queue.Queue(),
+                                                                                     close=lambda: None))
+    app._load()
+    assert wifi.calls == [("boot", app._stop)] and asked == []
+    assert app.inbox.get_nowait() == ("ip", "10.1.2.3")
+
+
+def test_wifi__a_boot_that_gives_no_address_ends_the_loader_before_the_archive():
+    loaded = []
+    app, wifi = wifi_app(fake={"boot_ip": ""}, load_archive=lambda progress: loaded.append(1))
+    app._load()
+    assert loaded == [] and app.inbox.empty()
+
+
+def test_wifi__update_waits_on_the_setups_address_and_says_no_network_after_10_s():
+    app, wifi = wifi_app(fake={"address": ""}, get_ip=lambda: "10.0.0.2")  # get_ip is not the source
+    app._sleep = app.clock.sleep
+    started = app.clock()
+    assert app._wait_ip() == "" and ("address",) in wifi.calls
+    assert 10 <= app.clock() - started <= 11
+    wifi.now = "192.168.1.5"
+    assert app._wait_ip() == "192.168.1.5"
+
+
+def test_wifi__a_wifi_message_reaches_the_controller():
+    app, _ = wifi_app()
+    seen = []
+    app.controller.on_wifi = lambda *a: seen.append(a)
+    app._post(("wifi", "joined", "HomeNet"))
+    app.tick()
+    assert seen == [("joined", "HomeNet")]
+
+
+@pytest.mark.parametrize("action, call", [("menu", ("menu",)), ("stop", ("leave",))])
+def test_wifi__the_menu_commands_run_on_ui_menu_and_reach_the_setup(action, call):
+    app, wifi = wifi_app()
+    assert "wifi" in app_mod.MENU_COMMANDS
+    app.controller._emit("wifi", action, counted=False)
+    app._dispatch()
+    assert app.work.empty() and app.menu_work.get_nowait() == ("wifi", action)
+    app.execute(("wifi", action))
+    assert wifi.calls == [call]
+
+
+def test_wifi__with_no_setup_the_menu_command_posts_a_refusal():
+    app = make_app(RecordingRenderer(), AppClock())
+    app.execute(("wifi", "menu"))
+    assert app.inbox.get_nowait() == ("wifi", "refused", "menu", "install")
+
+
+def test_wifi__stop_closes_the_setup_before_the_threads_are_joined():
+    app, wifi = wifi_app()
+    order = []
+    wifi.close = lambda: order.append("close")
+    app._threads.append(types.SimpleNamespace(join=lambda timeout: order.append("join")))
+    app.stop()
+    assert order == ["close", "join"]
+    assert app._stop.is_set()
+
+
+def test_wifi__main_builds_the_real_setup_factory():
+    assert app_mod.wifi_setup.make.__name__ == "make"
+    main = next(n for n in ast.parse(Path(app_mod.__file__).read_text()).body
+                if isinstance(n, ast.FunctionDef) and n.name == "main")
+    passed = [kw.value for call in ast.walk(main) if isinstance(call, ast.Call)
+              and getattr(call.func, "id", "") == "App" for kw in call.keywords if kw.arg == "make_wifi"]
+    assert [ast.unparse(value) for value in passed] == ["wifi_setup.make"]

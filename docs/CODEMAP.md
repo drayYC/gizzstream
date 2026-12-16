@@ -3,7 +3,7 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (395) root
+## . (422) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
@@ -15,7 +15,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (70) the device program
+## timemachine/ (80) the device program
 
 - `main.py`: command entry; loads options, picks the app module and, for `livemusic`, the screen (`config.pick_ui`)
 - `livemusic.py`: the main app; buttons, menus, event loop
@@ -28,7 +28,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `utils.py`: OS, board, network and USB helpers
 - `updater.py`: updates the box from the `stable` branch, goes back if the new version fails; standard library only
 - `calibrate.py`: first-boot knob, screen and sound setup
-- `connect_network.py`: on-device Wi-Fi setup
+- `connect_network.py`: upstream on-device Wi-Fi setup, not adapted for Trixie (the new screen uses `wifi/`)
 - `serve_options.py`: options web page, port 9090
 - `bluetoothctl.py`: wrapper around `bluetoothctl`
 - `testcontrols.py`, `testplayer.py`, `test78.py`: manual hardware scripts, not pytest
@@ -56,6 +56,22 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `prebuild.py`: the transitions built ahead as panel bytes, on their own thread
 - `__init__.py`: docstring only
 
+### timemachine/wifi/ (5) Wi-Fi setup for the new screen; the UI imports it only in `ui/app.py`
+
+- `nm.py`: the `nmcli` adapter (`Nmcli`, `NmError`, the profile, saved and network records, `valid_ssid`)
+- `backup.py`: `wifi-backup.json`, up to 5 networks, written atomically with mode 0600
+- `qr.py`: the join text and the QR matrix; the only `segno` import
+- `setup.py`: the setup machine (`Setup`): health check, restore, 90 s wait, hotspot, join, retry, leave; its own thread
+- `__init__.py`: docstring only
+
+#### timemachine/wifi/web/ (5) the phone pages served over the setup hotspot
+
+- `router.py`: paths to handlers; anything else redirects to the box
+- `layout.py`: one HTML document with inline CSS; the screen's colours
+- `server.py`: `PageServer`, a threaded HTTP server with a size cap and a socket timeout
+- `setup.py`: the Wi-Fi setup page (`register(router, machine)`); `PAGES` in `__init__.py` lists the pages
+- `__init__.py`: `PAGES` and `make_server`
+
 ### timemachine/bin/ (14) services and device scripts
 
 - `timemachine.service`, `calibrate.service`, `connect_network.service`, `serve_options.service`, `update.service`, `pulseaudio.service`: upstream systemd units
@@ -67,8 +83,8 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 
 #### timemachine/bin/trixie/ (3) the services used on Trixie
 
-- `install_service.sh`: writes the password-free sudo rule, fills in user and venv, installs both units
-- `timemachine.service`: unit template
+- `install_service.sh`: writes the password-free sudo rule, installs `dnsmasq-base` and the Wi-Fi polkit and dnsmasq files, fills in user and venv, installs both units
+- `timemachine.service`: unit template (with `AmbientCapabilities=CAP_NET_BIND_SERVICE` for the setup page on port 80)
 - `gizzstream-update.service`: unit template for the update; never enabled
 
 ### timemachine/fonts/ (11)
@@ -85,7 +101,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (72)
+## test/ (77)
 
 - `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -101,9 +117,14 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_ui_app.py`: the app, the switch, the Sonos skip window, settings, pre-built frames and the import bound
 - `test_ui_menus.py`: the menus (navigation, speaker switch, artist, info, update, power), saving, the default, skips, pre-built transitions and the classic menu
 - `ui_fakes.py`: shared fakes (board and `Gpio`, recording renderer, blocking player, app clock, the menu rig); not a test file
+- `test_wifi_nm.py`: the `nmcli` adapter, the backup file and the QR
+- `test_wifi_web.py`: the phone page and its server, on `127.0.0.1:0`
+- `test_wifi_setup.py`: the setup machine on a fake `nmcli` and a fake clock; secrets never leak
+- `test_wifi_packaging.py`: `setup.py` packages, the `segno` pin, and the Wi-Fi doc strings
+- `wifi_fakes.py`: `FakeNmcli` and `FakeMachine`; not a test file
 - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
 - `fixtures/`: stored UI frames and the script that makes them
-- `reference/ui/` (52): reference pictures of the new screens, `screens/` (46 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
+- `reference/ui/` (64): reference pictures of the new screens, `screens/` (58 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
 
 ## tools/ (4)
 

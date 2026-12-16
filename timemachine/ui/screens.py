@@ -479,9 +479,11 @@ def closing(s, i, rot, last_ambient):
 
 def boot(rot, title=("TIME", "MACHINE"), status="Connecting to Wi-Fi", sub="This can take a minute",
          tex=None, ring=AMBER, title_color=INK):
-    """S01 Starting up, S02 Loading, S13 Shutting down and Restarting: a turning record and two lines of text.
+    """S01 Starting up, S02 Loading, S13 Shutting down and Restarting, S21 Wi-Fi setup: a turning record and two
+    lines of text.
 
-    References: S01-boot-wifi, S01b-boot-wifi-slow, S02-loading, S13c-shutting-down, S13d-restarting.
+    References: S01-boot-wifi, S01b-boot-wifi-slow, S02-loading, S13c-shutting-down, S13d-restarting,
+    S21d-setup-phone, S21e-setup-joining, S21f-setup-joined, S21i-setup-leaving, S21j-setup-trying.
     """
     im = Image.new("RGB", (W, H), BLACK)
     rc = record(tex if tex is not None else neutral_art(), REC_R, rot, ring=ring)
@@ -651,9 +653,9 @@ def list_menu(title, rows, sel, acc, current=None, rot=0.0):
 
 
 def confirm(title, question, note, yes, sel, acc):
-    """S13 Shut down? and Restart?: a question and two buttons. sel 0 = Cancel (the default), 1 = yes.
+    """S13 Shut down?, Restart? and Set up Wi-Fi?: a question and two buttons. sel 0 = Cancel (the default), 1 = yes.
 
-    References: S13a-confirm-shutdown, S13b-confirm-restart.
+    References: S13a-confirm-shutdown, S13b-confirm-restart, S13e-confirm-wifi.
     """
     # The title ends left of the black box at x 120, which hides the counter.
     im, d = _menu_frame(title, 0, 1, room=109)
@@ -661,7 +663,11 @@ def confirm(title, question, note, yes, sel, acc):
     question = one_line(question).upper()
     f = shrink(d, question, (40, 34, 30), W - 10)
     _put(d, (5, 50), question, f, INK, W - 10, anchor="ls")
-    _put(d, (5, 56), note, TEXT(12, "Medium"), MUTE, 155)
+    if d.textlength(one_line(note), font=TEXT(12, "Medium")) <= 155:
+        _put(d, (5, 56), note, TEXT(12, "Medium"), MUTE, 155)
+    else:  # a long note takes two lines in a smaller size, above the buttons
+        for i, line in enumerate(wrap(d, note, TEXT(10, "Medium"), 150, 2)):
+            d.text((5, 53 + 10 * i), line, font=TEXT(10, "Medium"), fill=MUTE)
     for i, t in enumerate(("Cancel", yes)):
         y = 76 + i * 26
         on = sel == i
@@ -689,10 +695,12 @@ def info(pairs):
 
 
 def notice(title, message, hint=None, color=AMBER):
-    """S16 Speaker changed, S17 Sonos missing, S18 Couldn't play, S19 No Wi-Fi: a short-lived full-screen message.
+    """S16 Speaker changed, S17 Sonos missing, S18 Couldn't play, S19 No Wi-Fi, S21 Wi-Fi setup refused or failed:
+    a short-lived full-screen message.
 
     The title is in `color`, the message in League Gothic, the hint 12 px muted.
-    References: S16d-speaker-set, S17-sonos-missing, S18-fetch-failed, S19-no-wifi.
+    References: S16d-speaker-set, S17-sonos-missing, S18-fetch-failed, S19-no-wifi, S21g-setup-failed,
+    S21h-setup-refused, S21k-setup-cable.
     """
     im = Image.new("RGB", (W, H), BLACK)
     d = ImageDraw.Draw(im)
@@ -718,3 +726,40 @@ def tape_list(identifiers, sel, acc, playing_index=None):
     rows = [RowView(src, rest) for src, rest in map(tape_row, identifiers)]
     rows.append(RowView("Back", "Keep the current tape", kind="back"))
     return main_menu(rows, sel, acc, title="Tapes", current=playing_index)
+
+
+# ================================================================= S21 Wi-Fi setup
+
+QR_SCALE, QR_QUIET = 3, 4  # pixels per module, and modules of white around the code
+
+
+def setup_qr(matrix, hint=None):
+    """S21a, S21c Wi-Fi setup: the code that joins the open hotspot, black on white, with its quiet zone.
+
+    matrix: rows of 0/1 bytes (1 is dark) without the quiet zone. The size follows `len(matrix)`: nothing here
+    assumes a version. The code is centred at the top; `hint`, when given, is the muted line under it.
+    References: S21a-setup-qr, S21c-setup-qr-menu.
+    """
+    modules = np.array([list(row) for row in matrix], dtype=bool)
+    padded = np.pad(modules, QR_QUIET)
+    code = Image.fromarray(np.where(padded, 0, 255).astype(np.uint8)).convert("RGB")
+    code = code.resize((code.width * QR_SCALE, code.height * QR_SCALE), Image.NEAREST)
+    im = Image.new("RGB", (W, H), BLACK)
+    im.paste(code, ((W - code.width) // 2, 0))
+    if hint:
+        _put(ImageDraw.Draw(im), (W // 2, H - 3), hint, TEXT(12, "Medium"), MUTE, W - 5, anchor="ms")
+    return im
+
+
+def setup_text(ssid, hint=None):
+    """S21b Wi-Fi setup, the words for the code: what to do and the name of the hotspot. Reference: S21b-setup-text."""
+    im = Image.new("RGB", (W, H), BLACK)
+    d = ImageDraw.Draw(im)
+    label(d, (5, 1), "WI-FI SETUP", AMBER)
+    for i, line in enumerate(wrap(d, "On your phone, join Wi-Fi", TEXT(14), W - 10, 2)):
+        d.text((5, 20 + 18 * i), line, font=TEXT(14), fill=INK)
+    name = one_line(ssid).upper()
+    _put(d, (5, 84), name, shrink(d, name, (30, 24, 21), W - 10), INK, W - 10, anchor="ls")
+    if hint:
+        _put(d, (5, 96), hint, TEXT(12, "Medium"), MUTE, W - 10)
+    return im

@@ -13,6 +13,7 @@ from PIL import Image, features
 
 from timemachine.ui import screens, viz
 from timemachine.ui.theme import BANDS, MON, NEUTRAL, band
+from timemachine.wifi import qr
 
 RAQM_MESSAGE = (
     "raqm text layout is off, so text spacing cannot match the references. "
@@ -99,7 +100,10 @@ Row = screens.RowView
 MAIN_ROWS = [Row(*r) for r in [
     ("Artist", "Grateful Dead"), ("Speaker", "Living Room + Kitchen"), ("Random show", "Surprise me"),
     ("Tapes", "9 for May 8 1977"), ("Visuals", "Full-screen art: On"), ("Info", "Wi-Fi, IP address, version"),
-    ("Restart", "Restart the Time Machine"), ("Shut down", "Turn off safely"), ("Back", "Back to the music")]]
+    ("Wi-Fi", "Set up a network"), ("Restart", "Restart the Time Machine"), ("Shut down", "Turn off safely"), ("Back", "Back to the music")]]
+SETUP_SSID = "TimeMachine-AB12"
+SETUP_MATRIX = qr.matrix(qr.join_text(SETUP_SSID))  # made by the code the box uses, never typed in
+SETUP_TITLE = ("WI-FI", "SETUP")
 ARTISTS = ([Row("All bands", collection="TimeMachine", palette=NEUTRAL, scene="swirl")]
            + [Row(band(c)[0], collection=c) for c in ALL] + [Row("Back", kind="back")])
 SPEAKERS_SEARCH = [Row("This box"), Row("Living Room"), Row("Looking", kind="searching"), Row("Back", kind="back")]
@@ -155,7 +159,7 @@ SCREENS = {
     "S08-tape-list": lambda: screens.tape_list(TAPES, 2, GD_ACC, playing_index=0),
     "S10a-menu": lambda: screens.main_menu(MAIN_ROWS, 0, GD_ACC),
     "S10b-menu-scrolled": lambda: screens.main_menu(MAIN_ROWS, 3, GD_ACC),
-    "S10c-menu-end": lambda: screens.main_menu(MAIN_ROWS, 7, GD_ACC),
+    "S10c-menu-end": lambda: screens.main_menu(MAIN_ROWS, 8, GD_ACC),
     "S11a-artist": lambda: screens.list_menu("Artist", ARTISTS, 1, GD_ACC, current="Grateful Dead"),
     "S11b-artist-scrolled": lambda: screens.list_menu("Artist", ARTISTS, 7, GD_ACC, current="Grateful Dead"),
     "S11c-switching": lambda: screens.switching("KingGizzardAndTheLizardWizard", 0.7),
@@ -175,6 +179,20 @@ SCREENS = {
         0.2, title=("SEE YOU", "SOON"), status="Shutting down", sub="Unplug when it goes dark"),
     "S13d-restarting": lambda: screens.boot(
         0.9, title=("BE RIGHT", "BACK"), status="Restarting", sub="Back in about a minute"),
+    "S13e-confirm-wifi": lambda: screens.confirm(
+        "Wi-Fi", "Set up Wi-Fi?", "Music stops while you set up Wi-Fi", "Set up", 0, GD_ACC),
+    "S21a-setup-qr": lambda: screens.setup_qr(SETUP_MATRIX),
+    "S21b-setup-text": lambda: screens.setup_text(SETUP_SSID),
+    "S21c-setup-qr-menu": lambda: screens.setup_qr(SETUP_MATRIX, "Press Stop to go back"),
+    "S21d-setup-phone": lambda: screens.boot(0.6, SETUP_TITLE, "Pick your Wi-Fi", "on the phone"),
+    "S21e-setup-joining": lambda: screens.boot(1.1, SETUP_TITLE, "Joining HomeNet", "About 30 seconds"),
+    "S21f-setup-joined": lambda: screens.boot(1.6, SETUP_TITLE, "Joined HomeNet", ""),
+    "S21g-setup-failed": lambda: screens.notice("Wi-Fi", "Couldn't join HomeNet", "Check the password on your phone"),
+    "S21h-setup-refused": lambda: screens.notice("Wi-Fi", "Couldn't start Wi-Fi setup", "Run install_service.sh once"),
+    "S21i-setup-leaving": lambda: screens.boot(0.3, SETUP_TITLE, "Reconnecting", "About 30 seconds"),
+    "S21j-setup-trying": lambda: screens.boot(2.4, SETUP_TITLE, "Trying saved Wi-Fi", "About 30 seconds"),
+    "S21k-setup-cable": lambda: screens.notice(
+        "Wi-Fi", "Couldn't start Wi-Fi setup", "Unplug the network cable first"),
 }
 
 # ---------------------------------------------------------------- the frames behind each strip

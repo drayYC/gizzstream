@@ -113,7 +113,8 @@ Pi's 3.5mm jack, a USB DAC, or Sonos instead.
    (the process replaces itself, so systemd sees the same program keep running).
 
 Not yet adapted for Trixie: `connect_network`, `serve_options` and `calibrate`
-services. The menu's **Update code** works: see Updates below.
+services. The menu's **Update code** works: see Updates below. Wi-Fi setup works
+on the new screen: see **Wi-Fi setup** below.
 
 ## Updates
 
@@ -209,10 +210,15 @@ The installer works in this order. It checks that a venv is active and that
 name: lower-case letters, digits, `_` and `-`, and not `root`. It writes the
 rule to `/etc/sudoers.d/gizzstream.new` (sudo ignores a name with a dot, so a
 half-written file is never read), sets mode 0440, checks it with
-`visudo -cf`, and only then renames it to `/etc/sudoers.d/gizzstream`. After that
-it writes the two units, runs `daemon-reload` and enables `timemachine.service`.
-If any step of the rule fails, it removes the new file, says so, and exits 1; an
-earlier rule file stays as it was.
+`visudo -cf`, and only then renames it to `/etc/sudoers.d/gizzstream`. Then it
+does the Wi-Fi setup steps: it installs `dnsmasq-base` if `dpkg -s` says it is
+missing, writes the polkit rule and the dnsmasq file (each as a dotted `.new`
+file, then `mv -f`), and prints the Wi-Fi country from `iw reg get` (information
+only; a missing or failing `iw` never stops the install). After that it writes
+the two units, runs `daemon-reload` and enables `timemachine.service`. If any
+step of the rule fails, it removes the new file, says so, and exits 1; an earlier
+rule file stays as it was. A failure of the Wi-Fi files does the same and
+leaves the units unchanged.
 
 What it prints, word for word:
 ```
@@ -221,12 +227,17 @@ $VIRTUAL_ENV/bin/timemachine not found. Run 'pip install -e .' in the repo first
 $VIRTUAL_ENV/bin/gizzstream-update not found. Run 'pip install -e .' in the repo first.
 The user name <name> is not allowed in the sudo rule: use lower-case letters, digits, _ and -, and not root.
 The sudo rule was not installed and nothing else was changed.
+dnsmasq-base is not installed and could not be installed. Run 'sudo apt-get install dnsmasq-base', then run this script again.
+The Wi-Fi setup files were not installed and the units were not changed.
 Wrote /etc/sudoers.d/gizzstream for user <user>
+dnsmasq-base is already installed        (or: Installed dnsmasq-base)
+Wrote /etc/polkit-1/rules.d/50-gizzstream.rules and /etc/NetworkManager/dnsmasq-shared.d/gizzstream.conf for user <user>
+Wi-Fi country (should name yours, not 00):        (then up to three lines from iw; or: iw not found, so the Wi-Fi country was not checked)
 Wrote /etc/systemd/system/<unit> for user <user>, venv <venv>
 Enabled: it will start at every boot. Start it now with: sudo systemctl start timemachine
 ```
-The first five are the refusals and the failure. The `Wrote` lines and
-`Enabled` are the good run.
+The first five and the two after them are the refusals and the failures. The
+`Wrote` lines and `Enabled` are the good run.
 
 **The first update to this version.** The old updater on the box has no rule to
 check, so it is the one that does this update. Start it over SSH, then run the
@@ -358,6 +369,44 @@ What to expect:
   The screen says `No Audio` and goes back to the show that was loaded before.
   They still play on the box's own audio output.
 
+## Wi-Fi setup
+
+With `UI` `gizz`, a box with no network makes its own Wi-Fi so you can give it one from a phone. The classic
+screen has none of this: `connect_network` is still not adapted, and a `classic` box does nothing.
+
+**Once per box.** Run `install_service.sh` after the release that brings this. It installs `dnsmasq-base` (which
+NetworkManager uses for the hotspot), a polkit rule so the program may drive NetworkManager (your user only, five
+exact actions), and a dnsmasq file; see **The password-free rule** for the order and the printed text. It also
+prints the Wi-Fi country from `iw reg get`: it must name yours, not `00`, or the hotspot may not start. An update
+never touches `/etc`, so this is by hand, and until it is run the screen says `Run install_service.sh once`
+when setup is refused. Then restart `timemachine`; the unit now also lets the program use port 80.
+
+**At power-on with no network.**
+1. The box checks its saved Wi-Fi profiles. If none is usable it puts back the networks it remembers in
+   `~/.gizzstream/wifi-backup.json` (the last five, with passwords; a file only you can read).
+2. It waits 90 s for an address. With the network-online wait this is about 2.5 minutes from power-on.
+3. Then the screen shows a QR code and, every 6 s, the name `TimeMachine-XXXX` in text. This is an open Wi-Fi
+   network. Join it from a phone (scan the QR, or pick the name).
+4. The phone opens the setup page by itself, or open `http://10.42.0.1`. Pick your network, type its password, press
+   Join. The phone leaves the box's Wi-Fi; watch the box's screen: `Joining`, then `Joined`, then it loads.
+5. A wrong password shows `Couldn't join` on the box and the page again. The box forgets the failed network.
+6. While waiting, every 5 minutes the box drops the hotspot for up to about 30 s to try its saved network, unless someone
+   opened the page in that time.
+
+**From the menu.** WI-FI (after INFO) asks `Set up Wi-Fi?`. Music stops. Stop on the code screen goes back to the
+Dial and reconnects the saved network (about 30 s). Setup from the menu is refused (`Unplug the network cable first`)
+while an Ethernet cable has an address.
+
+**No setup beside a cable.** The hotspot shares the box's connection with phones that join it, so setup never runs
+while Ethernet is up: an Ethernet address ends a boot setup and stops a menu one. Test setup with Ethernet unplugged.
+
+**Things to know.**
+- The hotspot is open (no password) and the page is plain HTTP, so someone in radio range during setup could see
+  the password you type or join the box to their own network. Setup is on only when there is no network or you ask.
+- The list of networks is from when setup began (and each 5-minute retry); the page has no "Scan again".
+- WEP and company (802.1X) networks are not listed; this page cannot join them.
+- The box never changes the files in `/etc/netplan`. A 0-byte one is only logged by name.
+
 ## The new screen and the classic screen
 
 The screen is chosen by the option `UI` in `~/.timemachine_options.txt`. The new screen
@@ -387,8 +436,8 @@ writes the key; the screen changes at the next start. If it says the restart was
 What to expect on `gizz`:
 
 - The box boots, browses, plays, pauses, skips and sleeps on the new screens. The Month knob press
-  opens the menu: Artist, Speaker, Random show, Tapes, Visuals, Info, Update, Restart and Shut
-  down. Music keeps playing while it is open. Month goes back, Stop closes it, and so does 30 s
+  opens the menu: Artist, Speaker, Random show, Tapes, Visuals, Info, Wi-Fi, Update, Restart and
+  Shut down. Music keeps playing while it is open. Month goes back, Stop closes it, and so does 30 s
   with no input.
 - Speaker switches live: the music carries on in the new room or on the box's jack at the same
   track, with no restart. Artist still restarts the program.

@@ -15,6 +15,10 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
 
+### 2026-12-16 wifi-setup
+
+Added Wi-Fi setup for the new screen (`timemachine/wifi/`, `segno==1.6.6`): with no network after 90 s the box makes an open hotspot `TimeMachine-XXXX` with a QR code and a phone page; every 5 minutes it quietly tries its saved network; networks are backed up in `~/.gizzstream/wifi-backup.json` and put back if NetworkManager loses them. A WI-FI menu row (after INFO) starts it by hand. Setup never runs beside an Ethernet cable. `install_service.sh` must be run once more on every box (`dnsmasq-base`, a polkit rule, a dnsmasq file); the unit gains `CAP_NET_BIND_SERVICE`. The classic screen has none. The owner's H1-H7 checks on a real box are still to do. Details: `plans/wifi-setup/`.
+
 ### 2026-12-15 ui-menus
 
 Added the new screen's menus (`timemachine/ui/menus.py`, a `ui-menu` worker, `optionsfile.py` for saving options): Artist, Speaker (switched live, no restart), Random show, Tapes, Visuals, Info, Update, Restart, Shut down. Music keeps playing in a menu. **Both boxes now run the new screen by default** (no `UI` key means `gizz`; `classic` stays a choice), and **classic no longer pauses** while its menu is open and its Speaker and Artist choices survive a failing `stop()`. Quick skips use a 0.6 s coalesce and a 4 s window; transitions are built ahead at the Dial and at Playing start; options and saved state are written by temp file and rename. The owner's checks on a real box are still to do.

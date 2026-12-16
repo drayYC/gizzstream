@@ -25,7 +25,7 @@ Style: technical only, short bullets, function names over line numbers. Files ar
 With `UI` `gizz`, step 3 imports `ui/app.py` instead, and `app.main(parms)` runs the program. Importing it builds nothing.
 
 1. Read `ui.json`, hand the band overrides to `theme`, build the board with `mdy_bounds=None` and `with_screen=False`, build `Display` (brightness from the settings), `Renderer` and `Builder`. Start the renderer, then the app threads. The boot screen shows.
-2. `ui-loader` waits for an address, loads `Archivary` with a progress callback, builds the Dial snapshot, calls `setup_knobs`, then builds `GpioInput` (so the controls are dead until then), starts `Archivary_Updater` if enabled, and ends.
+2. `ui-loader` waits for an address (`Setup.boot`, see "Wi-Fi setup"; plain polling when no setup is wired), loads `Archivary` with a progress callback, builds the Dial snapshot, calls `setup_knobs`, then builds `GpioInput` (so the controls are dead until then), starts `Archivary_Updater` if enabled, and ends.
 3. `ui-app` opens the Dial at the saved show (nothing plays by itself). `updater.record_health()` runs once, after the first Dial or Spin frame is drawn, and the rollback notice is read.
 4. The main thread joins `ui-app`. An error in it logs one line and calls `os._exit(1)`, as `run_event_loop` does.
 
@@ -36,6 +36,7 @@ Classic: changing artist or speaker saves the options and replaces the process w
 - `config` and `utils` import each other. Import `config` first; `utils` first fails.
 - `controls` imports `Archivary` and `config`. `sonos` imports `Archivary` and `GD`. `livemusic` imports them all.
 - `ui` modules import nothing from the rest of the package, except `ui/app.py` and `ui/adapters.py`: they import `config`, `sonos`, `updater` and, inside functions, `controls`, `GD` and `Archivary`. A test (`import_bound`) checks module-level imports in every `ui` file. Nothing in `ui` imports `livemusic`. `viz` imports `scenes` inside functions to avoid a circle.
+- `timemachine/wifi/` imports the standard library, `segno` (only in `qr.py`) and its own modules, never `timemachine.ui`. Only `ui/app.py` imports it; `states`, `menus` and `screens` get setup facts, even the QR, as data.
 - `menus` imports the standard library and `timemachine.ui` only, and never `states` at module level. `optionsfile` imports the standard library only; `config` re-exports it, and `tools/ui_switch.py` loads it by file path.
 - Inside `ui`, `anim` imports `screens`, `viz`, `records`, `text`, `theme` and `display` (for `pack565`). `render` imports `anim`, `screens`, `viz` and `display`. `display` imports only the standard library at the top. `states` imports `screens`, `theme` and `anim` only, so it is pure. `prebuild` imports `display` and `screens`. `settings` imports `scenes` and `theme`.
 - `adapters` does not import `controls`: it repeats the date logic of `date_knob_reader` (`DateModel`), and a parity test keeps them equal.
@@ -59,6 +60,8 @@ Classic: changing artist or speaker saves the options and replaces the process w
 | `ui-loader` | `UI` `gizz` only: address, archive, knobs, input, updater; then it ends |
 | `ui-menu` | `UI` `gizz` only: the menus' slow work in its own queue: speaker discovery, Info reads, the update check and follow, the Visuals save. Never the player |
 | `ui-prebuild` | `UI` `gizz` only: builds the pre-built transition frames, one at a time, at lower priority |
+| `wifi-setup` | `UI` `gizz` only: the Wi-Fi setup machine when the menu starts it (at boot it runs on `ui-loader`). Posts `("wifi", ...)` messages; never draws |
+| `wifi-web` | the setup page's server on 10.42.0.1:80 (`PageServer`, daemon request threads); runs only while the hotspot is up |
 | `ui-input-tick` | the input model's timer, started by `GpioInput` |
 
 - All the `ui-` threads (`ui-menu` included) are daemons. With `UI` `gizz` the main thread joins `ui-app`, and `Archivary_Updater` is started as a daemon with no screen.
@@ -93,6 +96,7 @@ Classic: changing artist or speaker saves the options and replaces the process w
 | `~/.knob_sense`, `~/.screen_desc` | knob direction; screen quirks (`bgr`, `psychedelic_row`) |
 | `~/.phishinkey` | phish.in API key |
 | `~/archive` | shows stored on the box |
+| `~/.gizzstream/wifi-backup.json` | up to 5 Wi-Fi networks with their passwords, newest first, file mode 0600 (the folder is 0700 only when the backup creates it); written by temp file, `fsync`, `os.replace`; read only to put a lost profile back. Never log it or paste it |
 | `~/.gizzstream/update.json` | progress of the last update: `state`, `from`, `to`, `time`, `message` |
 | `~/.gizzstream/healthy` | the commit the running program started on, or `unknown` |
 | `~/.gizzstream/update.lock` | held with `flock` while an update or a recovery runs |
@@ -114,7 +118,7 @@ Code: `timemachine/updater.py`, console command `gizzstream-update`. Not `Archiv
 - **Restore.** `git read-tree <new>`, then `git checkout -f --detach <old>`. The first step makes git treat the new version's added files as its own, so the second deletes them. Ignored and untracked files are never touched. `git clean` is never run.
 - **Journal.** `update-in-progress.json` is written just before the files change and removed only when the update is confirmed or undone. It means "half done". The kernel lock `update.lock` means "running now", and a dead process cannot leave it behind.
 - **Recovery.** With a journal and a free lock, `--recover` restores the files before the program starts, so a power cut mid-update does not leave a mixed tree. With no journal it does nothing and runs no command. After three failed tries it gives up and removes the journal.
-- **Password-free restart.** The updater runs `sudo` with no terminal, so each of its calls uses `sudo -n`; the Stop hold and Menu > Update code start the update through it. The classic menu's Shutdown and Restart (in `livemusic.py`) run `sudo poweroff` and `sudo reboot` without `-n`, and the rule is what lets them through. The new screen runs `sudo -n poweroff` and `sudo -n reboot` as argument lists, no shell; a refusal shows a notice that names the installer. `/etc/sudoers.d/gizzstream` allows exactly five commands: start `gizzstream-update` with `--no-block`, restart `timemachine.service` (with and without `--no-block`), `poweroff` and `reboot` with no argument. `install_service.sh` writes it, and must be run once on each box. An update never touches `/etc`.
+- **Password-free restart.** The updater runs `sudo` with no terminal, so each of its calls uses `sudo -n`; the Stop hold and Menu > Update code start the update through it. The classic menu's Shutdown and Restart (in `livemusic.py`) run `sudo poweroff` and `sudo reboot` without `-n`, and the rule is what lets them through. The new screen runs `sudo -n poweroff` and `sudo -n reboot` as argument lists, no shell; a refusal shows a notice that names the installer. `/etc/sudoers.d/gizzstream` allows exactly five commands: start `gizzstream-update` with `--no-block`, restart `timemachine.service` (with and without `--no-block`), `poweroff` and `reboot` with no argument. `install_service.sh` writes it, and must be run once on each box. An update never touches `/etc`. The Wi-Fi setup release adds files there too (a polkit rule, a dnsmasq file, `dnsmasq-base`), so every box runs the installer again after it.
 - **Early rule check.** After `available` and before anything moves, `_require_restart_rule` runs `sudo -n -l systemctl restart timemachine.service`. If that fails the update ends `failed` with a message that names the installer. A pass does not prove the rule, because `sudo -l` also passes after a recent password or any other password-free entry. It does not run when the box is up to date, nor when an earlier cut update is put back.
 - **Keep recovery small.** `updater.py` is replaced by git while it runs, and recovery must work when the rest of the package does not import. Imports stay at the top of the file, standard library only, nothing from the package. A mistake in this one file can disable updates and recovery.
 
@@ -182,8 +186,19 @@ Built and tested. With `UI` `gizz` (the default) the box runs it through `ui/app
 - **Nothing blocks `ui-app`.** A menu handler only posts and emits commands. Discovery, Info reads, the update and the Visuals save run on `ui-menu`; the speaker switch, the artist change and the power commands run on `ui-player`, queued after `("save",)`, so state is saved first. Results come back to the controller as inbox messages (`rooms`, `info`, `update`, `switched`, `power`, `output`).
 - **Speaker switch (no restart).** On `ui-player`: stop the old player (an error is logged by type and never stops the switch), get the new one, load the same tape, restore the track and position (a room restores by `jump_to`, `play`, then a relative seek, as Sonos has no absolute seek) and the play state, close the old `SonosPlayer` so late reports post nothing, save `SONOS_SPEAKER`. One jack `GDPlayer` per process, reused. If the new output fails, the old player is restored, nothing is saved, and the screen says so. Rooms are listed as `sonos.find_rooms(on_found=...)` reads their names; a superseded search is dropped.
 - **Artist change.** Save state, save `COLLECTIONS`, a guarded `stop()`, then the app's `restart` hook (`os.execv`). A failed `stop()` or save is logged and the restart still goes.
-- **Restart / Shut down.** Confirm saves state and stops the player. Restart runs `["sudo", "-n", "reboot"]` at once; Shut down shows `ShutDown` and runs `["sudo", "-n", "poweroff"]` after a 2.6 s timer. On a refusal the player counts as stopped at track 1 and the origin is drawn Paused.
+- **Restart / Shut down.** Confirm saves state and stops the player. Restart runs `["sudo", "-n", "reboot"]` after the Restart screen is on the panel (at most 5 s); Shut down shows `ShutDown` and runs `["sudo", "-n", "poweroff"]` after a 2.6 s timer. On a refusal the player counts as stopped at track 1 and the origin is drawn Paused.
+- **Wi-Fi.** The WI-FI row (after INFO) asks a confirm, then saves state, stops the player and emits `("wifi", "menu")`; Stop on the setup screen emits `("wifi", "stop")`. The `setup` state has no other control and no idle or sleep timer.
 - **Classic menu no longer pauses.** `run_month_menu` sends no `pause` or `play` on open or close. Its Speaker and Artist branches wrap `player.stop()` so a failing stop (a room that is off) cannot keep them from saving and restarting; Shutdown and Restart do the same just before `os.system`.
+
+## Wi-Fi setup (`timemachine/wifi/`, `UI` `gizz` only)
+
+- **Parts.** `nm.py` runs `nmcli` (argument list, no shell, `LC_ALL=C`, 60 s timeout; errors are `NmError(step, code)` with no argv or output). `backup.py` keeps `wifi-backup.json`. `qr.py` makes the join QR (the only `segno` import). `setup.py` is the machine (`Setup`). `web/` is the phone page: `router`, `layout`, `server`, and the page module `setup.py`.
+- **Boot.** `App._load` hands the network wait to `Setup.boot(stop)` on `ui-loader`: health check of the Wi-Fi profiles, restore from the backup if none is good (a failed profile list never restores: it is asked again every 2 s during the wait), wait 90 s for an address, then the open hotspot `TimeMachine-XXXX` (fixed profile `gizzstream-setup`, 10.42.0.1) and the page. Every 300 s with a saved network and no page hit, the hotspot drops and the saved network is tried once. "Has a network" comes from NetworkManager (a non-hotspot device with an address), never `hostname -I`.
+- **Menu.** `start_from_menu()` runs the same machine on thread `wifi-setup`; `leave()` (Stop) reconnects the saved network and ends it. `close()` ends it at once on shutdown.
+- **Cable check.** Setup would share an uplink with the hotspot's clients, so it never runs beside Ethernet. On every entry to `starting`, an Ethernet address ends boot setup (online) and refuses a menu start (`refused("menu", "cable")`, S21k). Menu setup also ends if Ethernet comes up. A second Wi-Fi device never counts as a cable.
+- **Messages.** The machine posts `("wifi", event, *args)` into the app inbox (`setup`, `phone`, `joining`, `joined`, `failed`, `trying`, `refused`, `left`); `Controller.on_wifi` turns them into screens S21a-S21k. A `refused` or `failed` notice holds the screen for 4 s; a `left` that arrives during the hold is acted on when it ends.
+- **Page seam.** The page calls only `Setup.networks()`, `status()`, `seen()` and `join(ssid, password, hidden)`; see `docs/UI.md`, "The phone page: adding a page".
+- **Secrets.** A password lives in the backup file, in `nmcli` argv for a moment, and in memory. It is in no log line, no error text, no page and no other file.
 
 ## Testing
 
