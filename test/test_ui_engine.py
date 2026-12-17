@@ -320,6 +320,9 @@ def test_parity_band():
     stored = golden().meta["bands"]
     assert len(stored) == 11
     for collection, expected in stored.items():
+        if collection in CHANGED_BANDS:
+            assert expected != CHANGED_BANDS[collection]  # the fixture still holds the old look
+            expected = CHANGED_BANDS[collection]
         assert as_plain(theme.band(collection)) == expected, parity_message("band", collection, "-")
 
 
@@ -453,6 +456,48 @@ def test_fonts_load__missing_weight_or_file_raises(tmp_path, monkeypatch):
 # --- scenes: helpers --------------------------------------------------------------------------
 
 SCENE_NAMES = list(scenes.SCENES)
+# The golden data holds only these scenes, so the golden and digest tests run over them and nothing later joins in.
+SHIPPED_NAMES = ["swirl", "sunburst", "plasma", "oil", "kaleido", "nonagon", "ripple", "tunnel", "trails"]
+ALL_NAMES = SHIPPED_NAMES + [
+    "liquid", "milk", "scope", "stars", "fire", "drip", "storm", "aurora", "dvd",
+    "lino", "rings", "scales", "fuzz", "tiedye", "roses", "flash", "strings", "infinity", "fuse",
+]
+# Scene lists as written in the design's tables, for the bands and the general list that changed.
+GENERAL_LIST = [
+    "swirl", "sunburst", "plasma", "oil", "kaleido", "ripple", "tunnel", "trails",
+    "liquid", "milk", "scope", "stars", "fire", "drip", "storm", "aurora", "dvd",
+]
+DEAD_LIST = ["tiedye", "roses", "storm", "liquid", "swirl", "trails", "drip", "dvd"]
+PHISH_LIST = ["rings", "lino", "liquid", "aurora", "plasma", "stars", "drip", "dvd"]
+CHANGED_LISTS = {
+    "GratefulDead": DEAD_LIST,
+    "KingGizzardAndTheLizardWizard": ["nonagon", "scales", "fuzz", "storm", "fire", "tunnel", "infinity", "milk", "dvd"],
+    "Phish": PHISH_LIST,
+    "BillyStrings": ["flash", "sunburst", "strings", "liquid", "trails", "scope", "dvd"],
+    "WidespreadPanic": ["fuse", "liquid", "fire", "plasma", "drip", "sunburst", "aurora", "dvd"],
+    "LittleFeat": GENERAL_LIST,
+    "Osees": GENERAL_LIST,
+    "TheStringCheeseIncident": GENERAL_LIST,
+}
+# The home scene of the fixture's three dates for each changed band: the seed picks among the names that are not in
+# scenes.NOT_HOME. Worked out with viz.seed from the lists above, not read back from show_scenes.
+CHANGED_HOMES = {
+    "BillyStrings": {"0-0-0": "sunburst", "5-8-1977": "liquid", "9-14-2024": "flash"},
+    "GratefulDead": {"0-0-0": "swirl", "5-8-1977": "tiedye", "9-14-2024": "roses"},
+    "KingGizzardAndTheLizardWizard": {"0-0-0": "tunnel", "5-8-1977": "tunnel", "9-14-2024": "fuzz"},
+    "LittleFeat": {"0-0-0": "kaleido", "5-8-1977": "kaleido", "9-14-2024": "trails"},
+    "Osees": {"0-0-0": "sunburst", "5-8-1977": "milk", "9-14-2024": "swirl"},
+    "Phish": {"0-0-0": "lino", "5-8-1977": "liquid", "9-14-2024": "liquid"},
+    "TheStringCheeseIncident": {"0-0-0": "oil", "5-8-1977": "oil", "9-14-2024": "tunnel"},
+    "WidespreadPanic": {"0-0-0": "liquid", "5-8-1977": "liquid", "9-14-2024": "plasma"},
+}
+# The two fixture shows, which changed their lists: Dead on 5/8/1977 and Osees on 6/2/2019.
+FIXTURE_HOMES = {"gd": "tiedye", "osees": "milk"}
+# Billy Strings and Widespread Panic as the table now has them; every other band is still as the fixture stored it.
+CHANGED_BANDS = {
+    "BillyStrings": ["Billy Strings", [242, 84, 48], [[214, 44, 40], [236, 176, 44], [40, 130, 112], [22, 16, 20]]],
+    "WidespreadPanic": ["Widespread Panic", [255, 104, 40], [[255, 150, 30], [204, 62, 28], [250, 225, 180], [6, 44, 54]]],
+}
 TIMES = {"t0": 0.0, "t1": 1.0, "t7p3": 7.3}
 CURVE_TIMES = {"t0": 0.0, "t7p3": 7.3, "t1234p5": 1234.5}
 SEQ_A = [0, 1.0, 7.3]
@@ -478,6 +523,12 @@ def stored_digest(group, key, show=None):
     return digests[key] if show is None else digests[key][show]
 
 
+def rotated(names, home):
+    """A scene list turned so that `home` leads, the rest following in order."""
+    i = names.index(home)
+    return names[i:] + names[:i]
+
+
 def test_shows_stored_in_fixture_match_test_dates():
     for show, meta in golden().meta["shows"].items():
         assert tuple(meta["date"]) == DATES[show]
@@ -488,7 +539,7 @@ def test_shows_stored_in_fixture_match_test_dates():
 
 @pytest.mark.parametrize("tag", sorted(TIMES))
 @pytest.mark.parametrize("show", sorted(DATES))
-@pytest.mark.parametrize("name", SCENE_NAMES)
+@pytest.mark.parametrize("name", SHIPPED_NAMES)
 def test_parity_frames(name, show, tag):
     frame = make_show_scene(name, show).frame(TIMES[tag])
     stored = golden().frame(name, show, tag)
@@ -502,7 +553,8 @@ def test_parity_frames(name, show, tag):
 
 
 def test_parity_frames__scene_table_order():
-    assert SCENE_NAMES == ["swirl", "sunburst", "plasma", "oil", "kaleido", "nonagon", "ripple", "tunnel", "trails"]
+    assert SCENE_NAMES == ALL_NAMES
+    assert len(set(SCENE_NAMES)) == 28
     for name, cls in scenes.SCENES.items():
         assert cls.name == name
 
@@ -619,15 +671,21 @@ def test_parity_show_scenes():
     for collection, by_date in stored.items():
         assert len(by_date) == 3
         for key, expected in by_date.items():
+            if collection in CHANGED_LISTS:
+                # The list changed and the home is drawn from fewer names: the stored order no longer applies.
+                expected = rotated(CHANGED_LISTS[collection], CHANGED_HOMES[collection][key])
             date = tuple(int(part) for part in key.split("-"))
             running = viz.show_scenes(collection, date)
             assert running == expected, parity_message("show_scenes", collection, key)
+    unchanged = set(stored) - set(CHANGED_LISTS)
+    assert unchanged == {"DarkStarOrchestra", "DeadAndCompany", "JoeRussosAlmostDead"}
 
 
 def test_parity_show_scenes__shows_of_the_fixture():
+    lists = {"gd": DEAD_LIST, "osees": GENERAL_LIST}
     for show, meta in golden().meta["shows"].items():
         running = viz.show_scenes(meta["collection"], tuple(meta["date"]))
-        assert running == meta["scenes"], parity_message("show_scenes", show, "-")
+        assert running == rotated(lists[show], FIXTURE_HOMES[show]), parity_message("show_scenes", show, "-")
         assert isinstance(running, list)
 
 
@@ -646,7 +704,7 @@ def test_parity_texture(show):
 
 
 @pytest.mark.parametrize("show", sorted(DATES))
-@pytest.mark.parametrize("name", SCENE_NAMES)
+@pytest.mark.parametrize("name", SHIPPED_NAMES)
 def test_parity_digests__frames_and_panels(name, show):
     key = f"{name}|{show}"
     square = make_show_scene(name, show, viz.Geom.square(200)).frame(7.3)
@@ -729,8 +787,22 @@ def test_deterministic__track_changes_the_art():
     assert not np.array_equal(base, other)
 
 
-# Trails writes into these on every tick; they and its image are scratch, not tables.
-SCRATCH = {"trails": {"rad", "turned", "px", "py"}}
+# Each of these scenes writes into the arrays named on every call; they are scratch, not tables. `view` is the
+# part of `pad` the picture shows, so it changes when `pad` does.
+_PLOT = {"pad", "view", "px", "py"}
+SCRATCH = {
+    "trails": {"rad", "turned", "px", "py"},
+    "scope": _PLOT | {"b1", "b2", "b3"},
+    "strings": _PLOT | {"b1", "b2", "b3"},
+    "infinity": _PLOT | {"b1", "b2", "b3"},
+    "stars": _PLOT | {"z", "a", "b", "lev"},
+    "fire": {"buf", "acc", "out"},
+    "dvd": _PLOT,
+    "fuse": _PLOT,
+    "drip": {"canvas"},
+    "rings": {"u", "v", "w"},
+    "scales": {"u", "v", "w"},
+}
 
 
 def table_copies(scene):
@@ -859,10 +931,10 @@ def test_overrides_win__scenes_field():
 def test_overrides_win__result_is_a_copy():
     result = scenes.band_scenes("Phish")
     result.append("swirl")
-    assert scenes.band_scenes("Phish") == ["ripple", "kaleido", "plasma", "tunnel"]
+    assert scenes.band_scenes("Phish") == PHISH_LIST
     general = scenes.band_scenes("Osees")
     general.clear()
-    assert len(scenes.GENERAL) == 8
+    assert scenes.GENERAL == GENERAL_LIST
     mine = ["plasma"]
     scenes.band_scenes("Osees", {"Osees": {"scenes": mine}}).append("oil")
     assert mine == ["plasma"]
@@ -877,13 +949,14 @@ def test_overrides_win__show_scenes_rotation():
     assert sorted(expected) == sorted(names)
     assert names == ["plasma", "oil", "tunnel"]
     # Without the override the table's own rotation is used.
-    assert viz.show_scenes("GratefulDead", (5, 8, 1977)) == golden().meta["shows"]["gd"]["scenes"]
-    assert viz.show_scenes("GratefulDead", (5, 8, 1977), {}) == golden().meta["shows"]["gd"]["scenes"]
+    table_rotation = rotated(DEAD_LIST, FIXTURE_HOMES["gd"])
+    assert viz.show_scenes("GratefulDead", (5, 8, 1977)) == table_rotation
+    assert viz.show_scenes("GratefulDead", (5, 8, 1977), {}) == table_rotation
 
 
 def test_overrides_win__empty_scenes_list_keeps_table():
     overrides = {"GratefulDead": {"scenes": []}, "Osees": {"scenes": []}}
-    assert viz.show_scenes("GratefulDead", (5, 8, 1977), overrides) == golden().meta["shows"]["gd"]["scenes"]
+    assert viz.show_scenes("GratefulDead", (5, 8, 1977), overrides) == rotated(DEAD_LIST, FIXTURE_HOMES["gd"])
     assert viz.show_scenes("Osees", (6, 2, 2019), overrides) == viz.show_scenes("Osees", (6, 2, 2019))
 
 
@@ -1186,6 +1259,11 @@ def accent_of(show):
     return tuple(golden().meta["bands"][SHOW_COLLECTION[show]][1])
 
 
+def stored_home(show):
+    """The scene a stored show was drawn with when the fixture was made."""
+    return golden().meta["shows"][show]["scenes"][0]
+
+
 def worst_level_difference(running, stored):
     """The largest per-channel difference between two uint8 images."""
     assert running.shape == stored.shape
@@ -1205,7 +1283,8 @@ def assert_record_matches(image, stored_name, show, detail):
 @pytest.mark.parametrize("show", sorted(DATES))
 def test_parity_record(show, fresh_art_cache):
     collection = SHOW_COLLECTION[show]
-    tex = records.art(collection, DATES[show])
+    # The scene is the one the fixture was made with: the home scenes have changed since, the pixels have not.
+    tex = records.art(collection, DATES[show], scene=stored_home(show))
     image = records.record(tex, 50, 0.4, ring=accent_of(show))
     assert image.mode == "RGBA"
     assert image.size == (100, 100)
@@ -1213,14 +1292,14 @@ def test_parity_record(show, fresh_art_cache):
 
 
 def test_parity_record__small_ring_record(fresh_art_cache):
-    tex = records.art("GratefulDead", DATES["gd"])
+    tex = records.art("GratefulDead", DATES["gd"], scene=stored_home("gd"))
     image = records.record(tex, 16, ring=accent_of("gd"))
     assert image.size == (32, 32)
     assert_record_matches(image, "record16ring__gd", "gd", "R=16 with ring")
 
 
 def test_parity_record__mini_record(fresh_art_cache):
-    image = records.mini_record("GratefulDead")
+    image = records.mini_record("GratefulDead", scene=stored_home("gd"))
     assert image.mode == "RGBA"
     assert image.size == (16, 16)
     assert_record_matches(image, "mini_record__gd", "gd", "mini_record")
@@ -1343,6 +1422,16 @@ def test_art_cache__date_zero_uses_the_first_scene_of_the_band(collection, fresh
     assert records.art(collection, (0, 0, 0)) is default  # the default date is (0, 0, 0)
 
 
+def test_art_cache__home_scenes_of_changed_bands(fresh_art_cache):
+    # Dead on 5/8/1977 draws tiedye in its era's colors. A band on its own skips a first scene that cannot be a
+    # home: Widespread Panic lists fuse first and so draws liquid.
+    dated = viz.texture("tiedye", "GratefulDead", DATES["gd"], theme.show_colors("GratefulDead", DATES["gd"]))
+    assert np.array_equal(np.asarray(records.art("GratefulDead", DATES["gd"])), np.asarray(dated))
+    assert scenes.band_scenes("WidespreadPanic")[0] == "fuse"
+    alone = viz.texture("liquid", "WidespreadPanic", (0, 0, 0), theme.band("WidespreadPanic")[2])
+    assert np.array_equal(np.asarray(records.art("WidespreadPanic")), np.asarray(alone))
+
+
 def test_art_cache__any_non_zero_part_of_the_date_counts_as_a_show(fresh_art_cache):
     date = (0, 0, 1977)
     home = viz.show_scenes("GratefulDead", date)[0]
@@ -1398,7 +1487,7 @@ print("ok")
 """
 
 
-@pytest.mark.parametrize("module", ["viz", "theme", "scenes", "records"])
+@pytest.mark.parametrize("module", ["viz", "theme", "scenes", "records", "artpack"])
 def test_import_order(module, tmp_path):
     env = {"PYTHONPATH": str(ROOT), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PYTHONDONTWRITEBYTECODE": "1"}
     result = subprocess.run(
@@ -1546,7 +1635,7 @@ def test_pi_bench_screen_on_fakes(monkeypatch, tmp_path, capsys):
             assert {len(data) for _, data in pushes} == {40960}, label
             expected_bytes, expected_image = bench_expected_swirl(rotation)
             assert pushes[0][1] == expected_bytes, label
-            # Every scene is played: the direct push timing, then at least one frame of each of the nine.
+            # Every scene is played: the direct push timing, then at least one frame of each scene.
             assert len(pushes) >= 40 + len(scenes.SCENES), label
 
             last = disp.images[-1]

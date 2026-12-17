@@ -114,3 +114,45 @@ until it merges. The spec's route-backs RB1 to RB7 are open to the owner; their 
   asserted. Reason: a real-time limit fails on a busy Mac, and says nothing about the box (H1, H2).
 - D-585 (finding 6). Opening ambient counts as a melt: the last melt's time starts at `now`. Reason: one rule for every
   melt, and the first step cannot come in the middle of the Opening's hand-over.
+
+## Decisions made (Phase 5, engineers)
+- D-586 (T1). The OKLab helpers and the six styles are module functions of `viz.py`, not `Palette` methods. Reason: `Palette.glow` exists and must not change.
+- D-587 (T3). A dtype used inside `frame()` is stored in `setup()` (`self.byte`, `self.index`). Reason: the engine test's float-allocation spy replaces `np` while `frame()` runs, and a dtype named through it fails.
+- D-588 (T3). The reference's `home = False` class attributes are dropped. Reason: nothing reads them; `NOT_HOME` is the rule.
+- D-589 (T10). `SceneWarm.take()` gives `None` after a cancel even if a scene is held, and `build` stores no scene once cancelled. Reason: no gap in which a cancelled holder hands out or keeps a scene.
+- D-590 (T2). Pack files are opened non-blocking, checked with `fstat`, then read up to the limit; PNG size comes from the header before any decode. Reason: a link to a pipe or device cannot hang the box, and a bomb is refused before it is unpacked.
+- D-591 (T2). A value that is not a finite number takes the default and logs one "bad number" line; a finite one outside its limits is clamped with no line. Reason: the first is a mistake in the file, the second is what the reference does.
+- D-592 (T2). Only the first 8 raw entries of each list in a `pack.json` are read, with no line for the rest. Reason: as in the reference.
+- D-593 (T2). `replace` counts only as `true` in a `pack.json` that is an object with `"pack": 1`. Reason: a file that is not a pack rules nothing.
+- D-594 (T2). `icon_mask` decodes only the one image it needs and keeps the scaled mask per box size. Reason: `dvd` must not pay for converting sprites.
+- D-595 (T5). `Lino.stencil_shift` and an unused grid line in `TieDye.setup` are dropped. Reason: nothing reads them and neither draws a random number.
+- D-596 (T6). `_Wallpaper.art` is `""` on the base class; the reference's unused `stencil` and `order` are dropped, and `bisect` is imported at the top. Reason: only `Roses` and `Flash` name a set, and the same motif comes up at the same place.
+- D-597 (T7). `cue_for` cleans cue words again when it matches, and an empty word matches nothing. Reason: a raw word and a stored one then behave the same, and an empty one would match every title.
+- D-598 (T7). `next_scene` and `other_scene` do not guard against an empty list of names. Reason: `band_scenes` never returns one.
+- D-599 (T9). A dropped `eras` or `cues` uses the existing log line unchanged: `ui.json: bands field <band>.<field> is not valid; dropped`. The spec's "(band, field, type name)" describes it wrongly: it has never held a type name. Reason: the spec asks for the existing line; tests check band and field only.
+- D-600 (T9). A bare string where a cue row's list of words belongs is refused, and repeated words or rows are allowed. Reason: a string would be read as its letters; a repeat does no harm.
+- D-601 (T8). A year before the first row of an owner's `eras` gives the band palette, not the built-in `ERAS`. Reason: the owner's table replaces the built-in one, and D-561 covers years before a table.
+- D-602 (T11). Coming back to ambient from a menu or sleep counts as a melt for the 1.0 s gap. Reason: the cut is drawn by the renderer, and a melt right on top of it would cut it short.
+- D-603 (T11). When a 3-minute step has no other scene to go to, no step is taken and the 180 s start again. Reason: `other_scene` returns None and a melt to the same scene would restart it.
+- D-604 (T11). With no `warm_for`, `closing` is asked for before the melt is posted in the same tick. Reason: both orders draw the same; this one needs no second path.
+- D-605 (T12). The stored record pictures are drawn with the scene they were stored with, passed as `scene=`; the new home scenes have pins and one new test of their own. Reason: the old pixels go on proving the record drawing after a home scene moves.
+- D-606 (T12). `view` is named in each scratch set that has `pad`. Reason: it is a view of `pad`, which the spec's list leaves out.
+- D-607 (T13). No test needed to wait for the builder: no existing test of the real `App` expects a melt at a track change. The checks of `eras` and `cues` went into the existing band tests. Reason: no separate field-list test exists.
+- D-608 (T13). 20 reference pictures were rewritten, each named and explained. Rulings 4 to 6 explain them together with ruling 3 (the new scene lists), which ruling 6 draws the home scene from. Reason: a home scene is picked from the list, so the two cannot be told apart.
+- D-609 (T14). `docs/UI.md` gains a table of the 28 scenes, which the spec names but the file did not have. `README.md` is unchanged.
+- D-610 (orchestrator). T15, the first task of Phase 9, starts while the code review of Phase 6 reads. Reason: the Phase 5 check asks for `test/test_viz_scenes.py`, which PLAN writes in Phase 9, and the two touch different files. The phases are logged in their order; tests for code that the fix round changes are run again after it.
+- D-611 (T15). The frame-time test keeps the quietest of 4 rounds of medians. Reason: a busy machine only slows a round, and a scene that is truly over twice the time is over it in every round. The limit is unchanged.
+- D-612 (T15). "Any Geom" is tested down to 61x41. Reason: the reference's `dvd` cannot fit its 46x30 icon box into a smaller one either, and the box draws only 160x128 and the 200 square.
+- D-613 (Phase 6 fix round). A PNG's size is checked again on the opened image, before any pixel is decoded. Reason: Pillow takes the size from the last IHDR chunk; a crafted 79 KB file took 769 MB.
+- D-614 (orchestrator). A sprite is at most 120 px wide: wider art, such as a band's name, is shrunk to fit and is not dropped. Reason: a wallpaper tile is 124 px wide; a wide logo is sensible owner art, and dropping it would only leave a log line.
+- D-615 (orchestrator). The art pack lock stays as it is: one lock, held while a pack is read. Reason: a pack is read once per start; the scenes of ambient melts are made on `ui-prebuild`. The built-in packs take 4 to 50 ms on the Mac and the largest the limits allow about 0.55 s. If the first record of a `roses` or `flash` show is drawn before anything was pre-built, the screen waits that long, once.
+- D-616 (T16). An era year such as `1990.0` is refused. Reason: "whole years" is read as JSON integers, as `years` already is.
+- D-617 (orchestrator). T18 runs before T17. Reason: both write the same file, and `artpack.py`, which T17 tests, is still in the fix round.
+- D-618 (T18). The holder tests call `App.warm_scene` with a stand-in that has only a builder. Reason: the real code runs without starting a whole app.
+- D-619 (T18). The controller tests without a builder thread use a holder whose event fails the test if it is waited on. Reason: a controller that blocks then fails at once and does not hang.
+- D-620 (T18). Sleep and pause are entered directly in the exit tests. Reason: no public input leads from ambient to sleep in one step.
+- D-621 (T18). The time limit of R17 is asserted on the fake clock; the Mac's real time is only printed. Reason: real time depends on what else the computer is doing.
+- D-622 (T17). The sizes of the built-in sprites are a fixed table in the tests, measured from the shipped files. Reason: a changed art file then fails a test.
+- D-623 (T17). The packaging test reads `package_data` from the text of `setup.py` and does not run it. Reason: no install and no side effects in a test.
+- D-624 (Phase 10 fixes). The test of a track index outside the titles checks the name against `scenes.SCENES`. Reason: that is the one table of scenes.
+- D-625 (owner, after Close parked `size-guard`). `A13-opening-strip.png` may be over 512000 bytes: one `size-ok:` line is added to the spec, which changes its sha256 from 70df2865 to 57f842e8 and needs a new approval. Nothing else in the spec changed.

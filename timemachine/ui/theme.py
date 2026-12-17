@@ -109,14 +109,15 @@ BANDS = {
     ),
     "BillyStrings": (
         "Billy Strings",
-        (255, 100, 210),
-        [(255, 90, 200), (80, 230, 255), (250, 230, 80), (30, 10, 50)],
+        (242, 84, 48),
+        [(214, 44, 40), (236, 176, 44), (40, 130, 112), (22, 16, 20)],
         (2012, 2026),
     ),
     "WidespreadPanic": (
         "Widespread Panic",
-        (255, 150, 30),
-        [(255, 150, 30), (170, 40, 30), (250, 225, 180), (40, 12, 8)],
+        # Red-orange, so the accent stays clear of AMBER, which means "what you're turning".
+        (255, 104, 40),
+        [(255, 150, 30), (204, 62, 28), (250, 225, 180), (6, 44, 54)],
         (1986, 2026),
     ),
     "Phish": (
@@ -127,6 +128,26 @@ BANDS = {
     ),
 }
 NEUTRAL = [(255, 190, 40), (244, 244, 236), (96, 96, 120), (18, 18, 26)]  # boot, "All bands"
+
+# Palettes by era for the bands whose look changed over the years: (first year, four colors), in year order.
+# A show takes the last row whose first year is not after its own. Accents never change by era.
+ERAS = {
+    "GratefulDead": [
+        (1965, [(255, 120, 20), (235, 40, 150), (120, 215, 60), (40, 10, 70)]),
+        (1972, [(235, 35, 60), (255, 236, 214), (40, 90, 235), (14, 16, 70)]),
+        (1980, [(255, 70, 60), (255, 205, 40), (30, 190, 160), (60, 30, 140)]),
+    ],
+    "KingGizzardAndTheLizardWizard": [
+        (2010, [(240, 190, 40), (40, 160, 150), (200, 70, 40), (40, 20, 30)]),
+        (2016, [(255, 60, 20), (255, 215, 0), (150, 20, 60), (16, 6, 10)]),
+        (2017, [(255, 225, 30), (60, 190, 90), (40, 130, 255), (20, 30, 60)]),
+        (2019, [(255, 110, 20), (190, 255, 40), (96, 120, 30), (18, 12, 10)]),
+        (2021, [(255, 90, 200), (255, 220, 60), (70, 220, 235), (50, 20, 90)]),
+        (2022, [(196, 255, 30), (255, 110, 0), (130, 20, 210), (14, 8, 40)]),
+        (2023, [(255, 80, 0), (255, 200, 40), (150, 30, 200), (24, 6, 30)]),
+        (2024, [(60, 170, 255), (255, 215, 60), (235, 60, 40), (16, 30, 70)]),
+    ],
+}
 
 
 def _hsv(h, s, v):
@@ -199,6 +220,22 @@ def band(collection, overrides=None):
     if over_palette is not None:
         pal = _colors(over_palette)
     return name, acc, pal
+
+
+def show_colors(collection, date, overrides=None):
+    """The four colors of one show, as tuples. First match wins: an override palette, an override `eras` table,
+    ERAS, the band's palette. `date` is (month, day, year); no year, or one before the first era, gives the band's
+    palette. With overrides=None the ones set by set_overrides are used, as in band()."""
+    if _override(overrides, collection, "palette") is None:
+        rows = _override(overrides, collection, "eras") or ERAS.get(collection)
+        year = date[2] if len(date) > 2 else 0
+        colors = None
+        for first, row in rows or ():
+            if first <= year:
+                colors = row
+        if year and colors is not None:
+            return [tuple(c) for c in colors]
+    return band(collection, overrides)[2]
 
 
 def year_range(collection, overrides=None):

@@ -15,6 +15,10 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
 
+### 2026-12-17 viz-scenes
+
+Added 19 art scenes to the new screen (28 in all; the original nine are untouched), new scene lists for five bands, new Billy Strings and Widespread Panic colors, and a palette for each era of the Grateful Dead and King Gizzard (`timemachine/ui/scenes.py`, `viz.py`, `theme.py`, `records.py`, `screens.py`, `settings.py`). A show's home scene is never a mostly-black one. Ambient now picks its next scene by track title, track position and a deep list after 9 minutes, and never melts to the scene on screen; `ui.json` bands gain `eras` and `cues`. The next scene is made ahead on `ui-prebuild` (`SceneWarm`), so no render frame pays for it (`anim.py`, `prebuild.py`, `app.py`, `states.py`). New `artpack.py` and `timemachine/ui/art/` give `roses`, `flash` and `dvd` the band's own art: the owner's, read only from `~/.gizzstream/art`, then built-in original drawings. Several record and ambient pictures change by design. The owner's checks on a real box are still to do. Details: `plans/viz-scenes/` (decisions GZ-D-030 to GZ-D-042).
+
 ### 2026-12-17 this-day
 
 Added three rows to the new screen's menu (`timemachine/ui/menus.py`, `states.py`, `screens.py`, `adapters.py`, `app.py`, `settings.py`): THIS DAY lists the shows on today's month and day (S22) and plays the one chosen; TOUR MODE (`ui.json` `tour`, default off) plays the band's next show when one ends; VOLUME (S23, jack only) sets the jack's mpv volume from `ui-menu` and saves `VOLUME` in `etree_state.json`. `save_state` now holds the new `STATE_LOCK`. New references `S22a`, `S22b`, `S23a`, `S23b`; `S10a`-`S10c` regenerated (14 rows). The owner's checks on a real box are still to do. Details: `plans/this-day/` (decisions GZ-D-028, D-442 to D-505).

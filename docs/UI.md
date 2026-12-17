@@ -8,15 +8,17 @@ a generated "record" picture. The picture can also fill the screen as moving art
 **The box runs it by default: when the option `UI` is `gizz` or the key is missing.** A file that says `classic` keeps
 the classic screen. The classic screen uses only the press guard from `input.py`, which ignores a second press of one
 button that comes too soon after the first, and the screen flags from `display.py`. The package holds colors, bands,
-fonts, nine art scenes, record art, the dithering that turns pictures into what the panel can show, the input model,
+fonts, 28 art scenes, record art, the dithering that turns pictures into what the panel can show, the input model,
 text helpers, every screen as a function, the renderer that shows them with their motion, the app that joins them to
 the board, the archive and the players, and the menus. Two classic files changed without changing what the box shows.
 In `timemachine/controls.py`, `_getfontsize` can now measure text that has a line break, where a newer `raqm` text
 layout refused to, and the panel flags come from `screen_flags` in `display.py`. Fonts, sizes and drawing are the same.
-The new UI landed as six builds (GZ-D-021); the sixth added the menus and made `gizz` the default.
+The new UI landed as six builds (GZ-D-021); the sixth added the menus and made `gizz` the default. A later build added
+19 scenes, colors by era and a smarter choice of the next ambient scene.
 
 Everything is a pixel-exact port of the design package in `plans/ui-engine/design/` (`gizz_viz.py` and part of
-`gizz_ui.py`). Where code and the design differ on a pixel, the design wins (GZ-D-025).
+`gizz_ui.py`). Where code and the design differ on a pixel, the design wins (GZ-D-025). The 19 later scenes are a port
+of `plans/viz-scenes/design/` in the same way.
 
 numpy is required. On the Pi it comes from apt (`python3-numpy`).
 
@@ -27,9 +29,10 @@ The package is `timemachine/ui/` (GZ-D-022).
 | Module | Holds | State |
 | --- | --- | --- |
 | `__init__.py` | A docstring only. It imports nothing. | exists |
-| `theme.py` | Colors, bands and their overrides, date format, fonts. | exists |
-| `viz.py` | The engine core: random stream, palettes, geometry, `Scene` base class, panel conversion. | exists |
-| `scenes.py` | The nine art scenes and which scenes each band uses. | exists |
+| `theme.py` | Colors, bands, their era palettes and overrides, date format, fonts. | exists |
+| `viz.py` | The engine core: random stream, palettes and color styles, geometry, `Scene` base class, panel conversion. | exists |
+| `scenes.py` | The 28 art scenes, which scenes each band uses, and which one ambient melts to next. | exists |
+| `artpack.py` | Reads the band art (the owner's, then the built-in) for `roses`, `flash` and `dvd`. Read only. | exists |
 | `records.py` | Record art, the round record and the cached art of a show. | exists |
 | `input.py` | Dial and button input. | exists |
 | `text.py` | Text drawing helpers, title cleaning and tape rows. | exists |
@@ -41,18 +44,22 @@ The package is `timemachine/ui/` (GZ-D-022).
 | `states.py` | The screen state machine, pure: events and a clock in, requests out. | exists |
 | `adapters.py` | Links to the rest of the program: archive, players, network, date logic. | exists |
 | `settings.py` | Reading and saving `~/.gizzstream/ui.json` (GZ-D-024). | exists |
-| `prebuild.py` | The transitions built ahead as panel bytes, on a thread of their own. | exists |
+| `prebuild.py` | The transitions built ahead as panel bytes, and the next ambient scene made ahead, on a thread of their own. | exists |
 | `menus.py` | The menus, pure: rows, moving between rows, and what each row emits. | exists |
 | `optionsfile.py` | Changing keys in the options file and keeping the rest. Standard library only. | exists |
 
 The option `UI` (`"classic"` or `"gizz"`) chooses the screen (GZ-D-023). See "The app" below.
 
-Each module except `app.py` and `adapters.py` can be imported on its own. Importing draws nothing, reads no font and
-touches no hardware. `display.py` loads only the standard library on import; numpy, `viz`, the board libraries and
+The folder `timemachine/ui/art/` holds the built-in band drawings: one folder for each of five bands, with PNG files and
+a `pack.json`. It has no Python in it. `setup.py` lists every file, so an install carries them.
+
+Each module except `app.py` and `adapters.py` can be imported on its own. Importing draws nothing, reads no font, reads
+no art file and touches no hardware. `display.py` loads only the standard library on import; numpy, `viz`, the board libraries and
 `gpiozero` load on first use. `app.py` and `adapters.py` are the only two that import outside `timemachine.ui`
 (`config`, the players, the updater), so importing them loads `mpv` and the archive code. `controls` and the panel
 libraries load when `main` runs. Nothing in the package imports `livemusic`, which builds the classic screen on import.
 The one link back from `viz` to `scenes` is made inside `show_scenes` and `make_scene`, so there is no import circle.
+`scenes` imports `artpack` inside the methods that need it, so importing `scenes` opens no image.
 
 ## Bands
 
@@ -66,8 +73,8 @@ range of years. The table is `theme.BANDS`.
 | `JoeRussosAlmostDead` | JRAD | 60, 220, 200 | 2013 to 2026 |
 | `DarkStarOrchestra` | DSO | 160, 130, 255 | 1997 to 2026 |
 | `KingGizzardAndTheLizardWizard` | King Gizzard | 196, 255, 40 | 2010 to 2026 |
-| `BillyStrings` | Billy Strings | 255, 100, 210 | 2012 to 2026 |
-| `WidespreadPanic` | Widespread Panic | 255, 150, 30 | 1986 to 2026 |
+| `BillyStrings` | Billy Strings | 242, 84, 48 | 2012 to 2026 |
+| `WidespreadPanic` | Widespread Panic | 255, 104, 40 | 1986 to 2026 |
 | `Phish` | Phish | 60, 160, 255 | 1983 to 2026 |
 
 Any other collection still works. Its accent and palette come from its name, so they stay the same on every machine.
@@ -75,7 +82,103 @@ The screen name is the collection name with a space before each capital after th
 near the amber used for "what you are turning" (GZ-D-007). `theme.NEUTRAL` holds the four colors used at boot and for
 "All bands".
 
+Billy Strings and Widespread Panic have new looks. Billy Strings is red, gold and teal on near black. Panic is orange,
+red and cream on deep teal. Both accents moved off the old pink and orange, so no band accent sits within 40 degrees of
+hue of amber (GZ-D-032).
+
 Each band also has a list of scenes (`scenes.BAND_SCENES`). A band that is not in the table uses `scenes.GENERAL`.
+Dead & Co, JRAD and DSO keep their lists of four. The other five bands have longer lists, and `GENERAL` has 17 names.
+The first name on a show's list is its home scene. It draws the show's record and is the first scene ambient shows.
+
+### The scenes
+
+The 28 scenes are in `scenes.SCENES`. The first nine are the original ones, and their drawing code is untouched. A scene
+marked "no" under Home is never a show's home scene, because it is mostly black, only looks right upright or is a
+picture still being drawn. It still runs in ambient. They are the ten in `scenes.NOT_HOME`.
+
+| Scene | Look | Home |
+| --- | --- | --- |
+| `swirl` | Tie-dye spiral arms. | yes |
+| `sunburst` | Poster rays that bend and breathe. | yes |
+| `plasma` | Slow lava-lamp color. | yes |
+| `oil` | Flat blobs with soft edges, like oil on a projector. | yes |
+| `kaleido` | Plasma folded into mirrored wedges. | yes |
+| `nonagon` | Nine-fold kaleidoscope. | yes |
+| `ripple` | Rings from drifting centers. | yes |
+| `tunnel` | A wormhole of spiral bands. | yes |
+| `trails` | A rose curve whose echoes drift outward and fade. | yes |
+| `liquid` | Two layers of flat color pushing together, with a bright rim. | yes |
+| `milk` | Each frame is the last one pulled through a changing swirl. | yes |
+| `scope` | An oscilloscope beam on a graticule. | no |
+| `stars` | A starfield you fly through. | no |
+| `fire` | Tongues of fire rising from the bottom. | no |
+| `drip` | Poured lines and splats on raw canvas. | no |
+| `storm` | Clouds and forked lightning. | no |
+| `aurora` | Northern lights over dark pines. | no |
+| `dvd` | The bouncing-logo screensaver, bouncing the band's icon. | no |
+| `lino` | Bold linocut lines over two flat colors. | yes |
+| `rings` | A field of ring donuts. | yes |
+| `scales` | Rows of overlapping reptile scales. | yes |
+| `fuzz` | Op-art moire from two sets of fine rings. | yes |
+| `tiedye` | A spiral tie-dye, white where the ties held. | yes |
+| `roses` | A sheet of the band's wallpaper art, drifting. Built-in set: roses, bolts and turtles. | yes |
+| `flash` | A sheet of tattoo flash. Built-in set: Billy Strings. | yes |
+| `strings` | The scope, leaning on plucked-string traces. | no |
+| `infinity` | The scope, leaning on the figure eight. | no |
+| `fuse` | Fireworks: a rocket, a burst, then the next. | no |
+
+Five scenes build on their earlier frames at every time: `trails`, `milk`, `fire`, `storm` and `fuse`. Three more
+(`scope`, `strings` and `infinity`) do so only in their first two seconds, until their glow has settled. The other 20 give
+the same picture at time t whether the scene is new or has been stepped there.
+
+### Colors by era
+
+Some bands looked different over the years. `theme.ERAS` holds a palette for each era of the Grateful Dead and of King
+Gizzard. A row is a first year and four colors. A show takes the last row whose first year is not after the show's year.
+A show with no year, or a year before the first row, takes the band's palette.
+
+| Collection | First years of its eras |
+| --- | --- |
+| `GratefulDead` | 1965, 1972 (red, white and blue), 1980 |
+| `KingGizzardAndTheLizardWizard` | 2010, 2016, 2017, 2019, 2021, 2022, 2023, 2024 |
+
+`theme.show_colors(collection, date, overrides)` gives the four colors of one show. First match wins: a `palette` in
+`ui.json`, an `eras` table in `ui.json`, `ERAS`, the band's palette. The record art and the ambient scene both ask it,
+so they never disagree (GZ-D-033). The accent does not change by era. The Travel tunnel keeps the band's own palette.
+Every other band has no eras and uses its palette as before. A band's picture with no date (the artist list) draws the
+first scene of its list that is not in `NOT_HOME`, in the band's palette.
+
+`eras` in `ui.json` replaces the built-in table for that band. It is 1 to 32 rows of a whole year (1 to 9999) and four
+colors, with no year twice. This one gives Phish a new palette from 2009:
+
+```json
+{
+  "Phish": {
+    "eras": [
+      [1983, [[255, 120, 20], [40, 160, 255], [250, 250, 250], [8, 20, 60]]],
+      [2009, [[60, 200, 120], [255, 220, 60], [240, 240, 240], [10, 30, 30]]]
+    ]
+  }
+}
+```
+
+`cues` in `ui.json` adds words that send ambient to a scene when a track title holds them. It is 1 to 64 rows. A row is
+1 to 32 words, or phrases, and a scene name. The words are compared as a title is: lower case, with anything but letters
+and digits as one space, so `"St. Stephen"` matches. A word matches only whole, so `rose` does not match `rosebud`. The
+owner's rows are tried before the built-in `scenes.CUES`. This one sends two Phish songs to scenes:
+
+```json
+{
+  "Phish": {
+    "cues": [
+      [["harry hood", "fluffhead"], "rings"],
+      [["tweezer"], "stars"]
+    ]
+  }
+}
+```
+
+One bad row drops the whole field with one log line, and the band's other fields stay.
 
 ### Overrides
 
@@ -93,12 +196,14 @@ An override replaces a band's values, field by field. It is a mapping keyed by c
 }
 ```
 
-- Every field is optional. A field that is left out, `None` or empty keeps its normal value.
+- Every field is optional. A field that is left out, `None` or empty keeps its normal value. `eras` and `cues` are
+  two more fields; see "Colors by era" above.
 - It works for known bands and for unknown ones.
 - Colors may be lists; they come back as tuples. The mapping and the built-in table are never changed.
 - Functions that take it: `theme.band(collection, overrides)` for name, accent and palette;
-  `theme.year_range(collection, overrides)` for years; `scenes.band_scenes(collection, overrides)` and
-  `viz.show_scenes(collection, date, overrides)` for scenes.
+  `theme.year_range(collection, overrides)` for years; `theme.show_colors(collection, date, overrides)` for the colors
+  of one show; `scenes.band_scenes(collection, overrides)` and `viz.show_scenes(collection, date, overrides)` for
+  scenes. The controller passes the band's `cues` to `scenes.next_scene`.
 - A scene name in an override is not checked when `theme` reads it. `viz.make_scene` raises `KeyError` for a name that
   does not exist. `settings.py` checks the names (and the colors) before they get there; see "The app".
 
@@ -111,7 +216,8 @@ A scene is a class that draws one picture per frame, from the time in seconds.
 
 - A scene returns an 8-bit **index** image: which of 256 palette entries each pixel shows.
 - `setup()` runs once. It builds the tables: angles, distances, sine tables. `self.g` is the pixel grid and `self.rng`
-  is a random stream seeded from the show.
+  is a random stream seeded from the show. `self.collection` is the show's band (for example `Phish`), set before
+  `setup()` runs, so a scene can look up that band's art. It is `""` when a scene is made with no band (GZ-D-042).
 - `frame(t)` runs on every frame. It does a few whole-array adds and table lookups, then returns a `uint8` array of
   shape `(h, w)`.
 - The palette is `self.pal`. One lookup turns indexes into the dithered colors the panel shows.
@@ -122,6 +228,21 @@ The helpers you need are public in `timemachine.ui.viz`:
 - `phase(a)` turns radians into 0..255.
 - `sin_lut(amp)` is a 256-entry sine table of `uint8` offsets.
 - `time_phase(t, rate)` turns time into a phase step.
+
+The palette comes from the show's four colors. `Palette.bands(colors)` and the other `Palette` methods are the original
+ones. The newer scenes use color styles, plain functions in `viz` that mix in OKLab, so a ramp keeps an even lightness
+and does not go muddy. Each takes the four colors and gives a `Palette`:
+
+- `flow(colors)`: a smooth ramp that wraps round.
+- `flats(colors)`: flat bands with soft edges.
+- `heat(colors)`: black, then the colors from dark to light, then near white. For a value that fades.
+- `glow(colors)`: black to the two lightest colors to white. For line art.
+- `tints(colors, bands=4)`: `bands` blocks, each running from black up to one color and on to near white. For particles
+  that keep their own color while they fade.
+- `two_layer(a, b, rim)`: flat bands of the colors `a` in the first half and of `b` in the second, with the `rim` color
+  at the join of each.
+
+`viz.glow` is a function. `Palette.glow` is a method of the original scenes, and it has not changed.
 
 Here is a complete scene. Save it as a module and it runs as it is.
 
@@ -157,6 +278,10 @@ list in `BAND_SCENES`, both in `timemachine/ui/scenes.py`:
 SCENES["checker"] = Checker
 ```
 
+If the scene is mostly black, only looks right upright or is a picture still being drawn, also add its name to
+`NOT_HOME`. Then it still runs in ambient but is never a show's home scene or a record. A band's list may hold the name
+anywhere, because the home scene is picked only from the names not in `NOT_HOME`.
+
 Rules for a scene:
 
 1. No per-pixel Python loops.
@@ -164,8 +289,33 @@ Rules for a scene:
    `setup()`.
 3. It must work for any `Geom`: the full screen (`Geom()`, 160 by 128) and the square texture
    (`Geom.square(200)`, used for record art).
+4. A scene that reads band art imports `timemachine.ui.artpack` inside `setup()`, never at the top of the file, so
+   importing `scenes` reads no image.
 
 Draw random numbers only in `setup()`. Their order fixes every later value, so moving one changes the art of every show.
+
+### What the scenes build decided
+
+- **GZ-D-030.** There are 19 new scenes next to the original nine. The nine are not edited. Each new one is ported from
+  the design package and matches its frames.
+- **GZ-D-031.** Grateful Dead, King Gizzard, Billy Strings, Widespread Panic and Phish have new lists, and `GENERAL` is
+  longer. Dead & Co, JRAD and DSO are as before.
+- **GZ-D-032.** The new color styles are in OKLab, and Billy Strings and Panic have new palettes and accents.
+- **GZ-D-033.** The Grateful Dead and King Gizzard have a palette for each era. Accents stay. `ui.json` can replace the
+  table.
+- **GZ-D-034.** A show's home scene is never one of the ten in `NOT_HOME`.
+- **GZ-D-035.** `scenes.next_scene` picks what ambient melts to, and `cues` in `ui.json` add words for it.
+- **GZ-D-036.** The owner's own art stays on the card, in `~/.gizzstream/art`. The repo holds original drawings only: no
+  band's logo, mascot or album art.
+- **GZ-D-039.** Band art is a folder `<Collection>/` with a `pack.json` (format 1) and the PNG files it names. The box
+  reads `~/.gizzstream/art` first, then the built-in `timemachine/ui/art`, once, on first use. A change shows after a
+  restart. Nothing is ever written there. `roses` and `flash` draw the show's band's sprites and fall back to their
+  own set. `dvd` bounces the band's icon, else a stencil, else a small record. `"replace": true` in the owner's
+  `pack.json` keeps the built-in drawings out. A bad file or entry is skipped with one log line.
+- **GZ-D-040 (in part).** `ui.json` gains the band fields `eras` and `cues`. The `art` key is not built yet.
+- **GZ-D-041.** No heavy effect and no new pre-built frames. A new scene's `frame()` may take at most twice what the
+  design's takes.
+- **GZ-D-042.** A scene knows its band: `Scene.collection`, passed on by `make_scene`.
 
 ## Input model
 
@@ -281,8 +431,10 @@ Missing or odd values do not raise. A `frac` that is `None` counts as 0. A `venu
 
 ### Scenes: make one, keep it, pass it in
 
-`scene_for` makes a new scene on every call. It keeps no cache. Eight of the nine scenes give the same picture for the
-same time either way. `trails` builds on its earlier frames, so a new scene at every frame would look wrong.
+`scene_for` makes a new scene on every call. It keeps no cache. Most scenes give the same picture for the same time
+either way. `trails`, `milk`, `fire`, `storm` and `fuse` build on their earlier frames, and `scope`, `strings` and
+`infinity` do in their first two seconds, so a new scene at every frame would look wrong. It colors the scene with `theme.show_colors`, so a show's scene has its era's colors. The
+exception is a scene asked for by name at step 0, which is the Travel tunnel: it keeps the band's own palette.
 
 So the caller makes a scene once when a screen starts, keeps it while that screen is shown, and passes it as `sc` to
 `travel`, `opening` and `ambient`. The renderer does this (see Rendering below).
@@ -417,7 +569,7 @@ A request is a frozen, cheap object. Build it on any thread. The renderer makes 
 | `Landing(show)` | The landing, 16 frames, then `Spin(show)`. It waits until a running `Travel` has run 24 frames. |
 | `Spin(show, state="play", seek=None)` | The spinning record. A still picture unless `state` is `play`. A playing `Spin` of the same show carries on the run, so the record never stops on a progress update. |
 | `Opening(show)` | The art opening, 22 frames, then `Ambient(show)`. |
-| `Ambient(show, step=0, caption=False)` | The moving art. A new `step` melts in over 20 frames. `caption=True` fades the caption in over 6 frames, holds 6 s and fades out over 6. |
+| `Ambient(show, step=0, caption=False, scene="", warm=None)` | The moving art. A new `step` melts in over 20 frames. `scene` names the scene of that step; it is `""` at step 0, the home scene. `warm` is a holder with that scene already made (see "Pre-built transitions"); it takes no part in equality. `caption=True` fades the caption in over 6 frames, holds 6 s and fades out over 6. |
 | `Closing(show)` | The art closing, 12 frames, then `Spin(show)`. |
 
 Each request names what follows it. A new post takes over on the next round. Four posts do not cut a transition short,
@@ -431,7 +583,9 @@ so that ordinary updates do not spoil it:
 The first three replace what follows the transition. The last waits.
 
 A scene is made once and kept while it is shown. The first frame, which is slow for `trails`, is made before any
-animation frame is due.
+animation frame is due. For a melt to a new ambient scene, the scene and its first frame are made ahead on `ui-prebuild`.
+The renderer takes the finished scene from the `warm` holder, once. Only if there is no holder does it make the scene
+itself, as it did before. So no render frame pays for the first frame of a new scene at a melt.
 
 ### The hold bar
 
@@ -654,7 +808,8 @@ token is old is dropped.
 - While a hold bar is up nothing else is posted. The newest wanted screen is posted when the bar ends. A second
   control's hold is ignored while a bar is up. The seek display posts again after the hold fires.
 - Ambient opens after `ambient_delay_s` with no input on Playing, with `visuals` on. A track change melts to a new
-  scene with the caption, and so does every 3 min without one. Any control closes it and also acts; a date knob goes
+  scene with the caption, and so does every 3 min without one. Which scene is in "Which scene ambient shows next"
+  below. Any control closes it and also acts; a date knob goes
   straight to the Dial. A pause, stop or end plays `Closing`, then the paused or stopped `Spin` 0.6 s later. A scene
   that runs under 12 frames a second (`on_slow_scene`) turns Ambient off until restart. Other scenes are ignored.
 - Notices:
@@ -667,6 +822,33 @@ token is old is dropped.
 | Rolled back | `UPDATE` / Rolled back / The last update was undone. | 5 s, or any control |
 
 Any other control closes a notice and does nothing else.
+
+### Which scene ambient shows next
+
+`scenes.next_scene` picks the name. The first rule that fits wins:
+
+1. The first scene after the Opening is the show's home scene.
+2. The last track of a show of more than one track, in its first 3 minutes, goes home.
+3. In the first 3 minutes of a track, a cue word in the title picks its scene. The owner's `cues` come first, then
+   `scenes.CUES`. A word counts only whole.
+4. From 9 minutes into a track, the 3-minute melts take the next scene of the band's deep list (`scenes.BAND_DEEP`, else
+   `scenes.DEEP`).
+5. Otherwise, the next name on the show's list.
+
+How long the track has run is 0 at a track change, because on the jack the position read in that moment can still be the
+old track's. At a 3-minute step it is the position read, carried forward, but only while the show plays, the position is
+known and the box is online. Otherwise it is 0, so a guess never reaches the deep list.
+
+A melt every 3 minutes never goes to the scene already on screen. `scenes.other_scene` takes the next different name on
+the list instead. This counts the home scene at the start. If the list has no other name, there is no melt and the
+scene runs on. A track change may pick the scene on screen: it melts to the same scene with the new track's seed.
+
+The controller does not wait for the new scene. It asks `ui-prebuild` to make it, keeps showing the scene on screen, and
+posts the melt when the scene is ready and at least 1.0 s has passed since the last melt, so no melt is cut short. A
+newer step cancels an older one still being made. The caption starts with the melt, which can come up to about a second
+after the track change. If the scene cannot be made, the scene on screen stays and the next step tries again. Any change
+of screen (a menu, sleep, closing) cancels the one being made. Coming back from a menu or sleep is a cut to the scene
+that was on screen.
 
 ### Players
 
@@ -690,7 +872,7 @@ handler returns in a few milliseconds even when the player is stuck.
 | `ui-loader` | Waits for an address, loads the archive with a progress callback, builds the Dial snapshot and the date model, wires the knobs and input, starts the updater and the refresh, then ends |
 | `ui-refresh` | Once after the archive loads: refreshes the downloaded show lists in the background and swaps them in while no show plays, then ends. A failure is logged and the old lists stay |
 | `ui-renderer` | The renderer. `on_slow_scene` only puts a message in the inbox |
-| `ui-prebuild` | Builds the pre-built frames, one at a time |
+| `ui-prebuild` | Builds the pre-built frames, one at a time, and makes and warms the next ambient scene |
 | `wifi-setup`, `wifi-web` | The Wi-Fi setup machine (menu start; at boot it runs on `ui-loader`) and the phone page's server. They post `("wifi", ...)` messages and never draw; see "The phone page: adding a page" |
 | `ui-input-tick` | The input model's timer |
 
@@ -721,6 +903,11 @@ frame byte for byte.
   tier skipped or an angle that does not match is drawn live.
 - `tools/ui_demo.py` builds first, as the app does. `--live` draws every frame; `--in-order` builds at the app's
   moments.
+- The next ambient scene is built here too, as a `SceneWarm` holder: `Builder` makes the scene and its first frame in one
+  step, which is the slow part. The builder thread owns the scene until it marks the holder finished. After that only
+  the renderer touches it, and it takes the scene once (`take()`). A holder that is cancelled keeps no scene, whether
+  that happens before, during or after its build. The controller asks for one when a step is wanted (`warm_for`, which
+  is `App.warm_scene`) and only polls it. A scene that fails to build is logged by type, as any step is.
 
 ### Settings
 
@@ -738,8 +925,9 @@ wrong type gets its default.
 | `bands` | `{}` | Band overrides, as in "Overrides" |
 
 Each `bands` entry is checked before it reaches drawing code: a known collection, `accent` and palette colors as three
-whole numbers from 0 to 255, four palette colors, scene names that exist, and `years` as two whole numbers. A bad field
-is dropped with one log line and the rest of the entry stays. The app saves with a temp file and `os.replace`, and the
+whole numbers from 0 to 255, four palette colors, scene names that exist, `years` as two whole numbers, `eras` as 1 to
+32 rows of a year and four colors, and `cues` as 1 to 64 rows of words and a scene name. A bad field (one bad row of
+`eras` or `cues` drops that whole field) is dropped with one log line and the rest of the entry stays. The app saves with a temp file and `os.replace`, and the
 file keeps what was written in it: unknown keys, a bad band entry and a wrong-typed value stay as they were, and only
 a key the app changed (`seen_dial_hint`, `visuals`) is rewritten. A broken file (not JSON, or not an object) is renamed to
 `ui.json.broken` by the first save, which replaces an older `.broken`, and then the defaults are written. A file that

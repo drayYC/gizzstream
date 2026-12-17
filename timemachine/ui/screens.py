@@ -28,6 +28,7 @@ from timemachine.ui.theme import (
     TEXT,
     band,
     fmt_date,
+    show_colors,
     year_range,
 )
 
@@ -250,9 +251,12 @@ def scene_for(s, step=0, name=None):
     while that screen is shown, and passes it as `sc` to `travel`, `opening` and `ambient`.
     """
     names = viz.show_scenes(s.collection, s.date)
+    named = bool(name)
     name = name or names[step % len(names)]
     track = s.n if step else 0  # step 0 matches the record art exactly
-    return viz.make_scene(name, s.collection, s.date, band(s.collection)[2], track)
+    # Travel asks for the tunnel by name at step 0 and keeps the band's own colors.
+    colors = band(s.collection)[2] if named and not step else show_colors(s.collection, s.date)
+    return viz.make_scene(name, s.collection, s.date, colors, track)
 
 
 def scene_frame(sc, t):

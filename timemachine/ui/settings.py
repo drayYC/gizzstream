@@ -20,7 +20,11 @@ logger = logging.getLogger(__name__)
 
 FOLDER = ".gizzstream"
 FILE = "ui.json"
-BAND_FIELDS = ("name", "accent", "palette", "scenes", "years")
+BAND_FIELDS = ("name", "accent", "palette", "scenes", "years", "eras", "cues")
+# Limits keep a hand-edited file cheap to check and to scan for every track title.
+MAX_ERAS = 32
+MAX_CUES = 64
+MAX_CUE_WORDS = 32
 SETTING_KEYS = ("visuals", "ambient_delay_s", "fps_cap", "seen_dial_hint", "brightness", "tour", "bands")
 
 
@@ -74,7 +78,47 @@ def _checked_field(field, value):
     if field == "years":
         ok = isinstance(value, (list, tuple)) and len(value) == 2 and all(_is_int(y) for y in value)
         return [int(y) for y in value] if ok else None
+    if field == "eras":
+        return _checked_eras(value)
+    if field == "cues":
+        return _checked_cues(value)
     return None
+
+
+def _is_list(value):
+    return isinstance(value, (list, tuple))
+
+
+def _checked_eras(value):
+    """Rows of [year, four colors] in year order, or None when the count, a year or a color is wrong."""
+    if not _is_list(value) or not 1 <= len(value) <= MAX_ERAS:
+        return None
+    rows = {}
+    for row in value:
+        if not (_is_list(row) and len(row) == 2 and _is_int(row[0]) and 1 <= row[0] <= 9999 and row[0] not in rows):
+            return None
+        colors = _checked_field("palette", row[1])
+        if colors is None:
+            return None
+        rows[row[0]] = colors
+    return [[year, rows[year]] for year in sorted(rows)]
+
+
+def _checked_cues(value):
+    """Rows of [words, scene] with the words cleaned as a title is, or None when any row is wrong."""
+    if not _is_list(value) or not 1 <= len(value) <= MAX_CUES:
+        return None
+    rows = []
+    for row in value:
+        if not (_is_list(row) and len(row) == 2 and _is_list(row[0]) and 1 <= len(row[0]) <= MAX_CUE_WORDS
+                and isinstance(row[1], str) and row[1] in scenes.SCENES):
+            return None
+        words = [scenes.cue_words(w) if isinstance(w, str) else "" for w in row[0]]
+        # A word with no letter or digit would clean to nothing and never match.
+        if not all(words):
+            return None
+        rows.append([words, row[1]])
+    return rows
 
 
 def validate_bands(bands, known=None):
@@ -83,7 +127,9 @@ def validate_bands(bands, known=None):
     A band is a non-empty string and, when `known` (the collections of the archive) is given, one of them; an
     unknown band is accepted when `known` is None, because the overrides also describe bands the tables lack.
     A field is dropped as a whole: `accent` and each palette color are 3 ints from 0 to 255, `palette` has 4
-    colors, `scenes` are names in the scene table, `years` is 2 ints, `name` is a non-empty string.
+    colors, `scenes` are names in the scene table, `years` is 2 ints, `name` is a non-empty string. `eras` is 1 to
+    32 rows of [year 1 to 9999, 4 colors] with no year twice, stored in year order; `cues` is 1 to 64 rows of
+    [1 to 32 words, scene name], the words stored as `scenes.cue_words` makes them. One bad row drops the field.
     """
     if not isinstance(bands, dict):
         logger.warning("ui.json: bands is not an object; no overrides")

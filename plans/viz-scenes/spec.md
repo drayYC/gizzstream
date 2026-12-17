@@ -20,6 +20,7 @@ release: docs/
 release: README.md
 release: agents/IMPLEMENTATION.md
 release: test/
+size-ok: test/reference/ui/anim/A13-opening-strip.png
 Ungated: none
 
 test-file: test/test_viz_scenes.py

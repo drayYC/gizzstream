@@ -126,6 +126,116 @@ class Palette:
         return cls(P[i] * (1 - f) + P[i + 1] * f)
 
 
+# ---------------------------------------------------------------- OKLab color styles
+# Ramps are mixed in OKLab, not RGB: an RGB mix of two opposite colors passes through gray-brown mud, while an
+# OKLab mix keeps its lightness even and its hue clean. The styles below are plain functions so a scene can call
+# `glow(colors)` without touching `Palette.glow`, which older scenes still use.
+_M1 = np.array([[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566],
+                [0.0883024619, 0.2817188376, 0.6299787005]])
+_M2 = np.array([[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099],
+                [0.0259040371, 0.7827717662, -0.8086757660]])
+
+
+def to_oklab(rgb):
+    """sRGB 0..255 (a color or an array of them) -> OKLab."""
+    c = np.asarray(rgb, np.float64) / 255.0
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return np.cbrt(lin @ _M1.T) @ _M2.T
+
+
+def from_oklab(lab):
+    """OKLab -> sRGB 0..255 float, clipped to the displayable range."""
+    lms = (np.asarray(lab) @ np.linalg.inv(_M2).T) ** 3
+    lin = np.clip(lms @ np.linalg.inv(_M1).T, 0, 1)
+    return np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055) * 255.0
+
+
+def hue_chroma(rgb):
+    """(hue in degrees, chroma, lightness) of a color in OKLCH."""
+    L, a, b = to_oklab(rgb)
+    return (math.degrees(math.atan2(b, a)) % 360, math.hypot(a, b), L)
+
+
+def lum(c):
+    """OKLab lightness of a color."""
+    return to_oklab(c)[0]
+
+
+def ok_ramp(colors, n=256, plateau=0.0):
+    """Cyclic ramp through `colors`, mixed in OKLab. plateau = share of each segment held flat."""
+    k = len(colors)
+    P = to_oklab(colors)
+    t = np.arange(n) / n * k
+    i = np.floor(t).astype(int)
+    f = t - i
+    if plateau > 0:
+        f = np.clip((f - plateau) / (1 - plateau), 0, 1)
+    f = f * f * (3 - 2 * f)
+    return from_oklab(P[i % k] * (1 - f[:, None]) + P[(i + 1) % k] * f[:, None])
+
+
+def ok_stops(stops, n=256, gamma=1.0):
+    """A ramp through `stops` that does not wrap, mixed in OKLab."""
+    P = to_oklab(stops)
+    t = (np.arange(n) / (n - 1.0)) ** gamma * (len(stops) - 1)
+    i = np.minimum(np.floor(t).astype(int), len(stops) - 2)
+    f = (t - i)[:, None]
+    return from_oklab(P[i] * (1 - f) + P[i + 1] * f)
+
+
+def by_light(colors):
+    """The colors from darkest to lightest."""
+    return sorted(colors, key=lum)
+
+
+def lift(c, amount):
+    """A color moved toward white (amount > 0) or black (amount < 0) in OKLab, hue kept."""
+    lab = to_oklab(c).copy()
+    lab[0] = min(1.0, max(0.0, lab[0] + amount))
+    lab[1:] *= 1 - abs(amount) * 0.6
+    return tuple(from_oklab(lab))
+
+
+def flow(colors):
+    """Smooth cyclic ramp for flowing scenes."""
+    return Palette(ok_ramp(colors))
+
+
+def flats(colors, plateau=0.72):
+    """Flat bands with soft edges."""
+    return Palette(ok_ramp(colors, plateau=plateau))
+
+
+def heat(colors):
+    """Black, then the band's colors from darkest to lightest, then near white. A value that fades walks back
+    down through band colors and never through gray (dark grays crush on this panel)."""
+    d = by_light(colors)
+    return Palette(ok_stops([(0, 0, 0), lift(d[0], -0.05), d[1], d[2], d[3], lift(d[3], 0.25)], gamma=0.85))
+
+
+def glow(colors):
+    """Black to the two brightest band colors to white: for line art."""
+    d = by_light(colors)
+    return Palette(ok_stops([(0, 0, 0), lift(d[2], -0.45), d[2], d[3], (255, 255, 255)], gamma=0.8))
+
+
+def tints(colors, bands=4):
+    """`bands` hue bands of 256/bands levels each: black up to one band color and on to near white.
+    index = band * step + level. For particles that each keep their own color while they fade."""
+    step = 256 // bands
+    d = by_light(colors)[1:] + [(255, 244, 220)]
+    out = [ok_stops([(0, 0, 0), lift(d[b % len(d)], -0.3), d[b % len(d)], lift(d[b % len(d)], 0.3)], step, 0.8)
+           for b in range(bands)]
+    return Palette(np.vstack(out))
+
+
+def two_layer(a, b, rim, plateau=0.74):
+    """Entries 0-126: flat bands of colors `a`. 128-254: flat bands of `b`. 127 and 255: the rim color."""
+    out = np.vstack([ok_ramp(a, 128, plateau), ok_ramp(b, 128, plateau)])
+    out[127] = out[255] = rim
+    return Palette(out)
+
+
 # ---------------------------------------------------------------- geometry
 class Geom:
     """Pixel grid in scene units. Full screen: Geom(). A square texture: Geom.square(n)."""
@@ -176,10 +286,11 @@ class Scene:
     name = "scene"
     fps = 20
 
-    def __init__(self, sd, colors, geom=None):
+    def __init__(self, sd, colors, geom=None, collection=""):
         self.g = geom or Geom()
         self.rng = Rand(sd)
         self.colors = list(colors)
+        self.collection = collection  # the show's band; set before setup() so a scene can read it there
         self.setup()
 
     def setup(self):
@@ -192,12 +303,17 @@ class Scene:
 
 
 def show_scenes(collection, date, overrides=None):
-    """Scene names for a show: its home scene first, then the band's others in order."""
+    """Scene names for a show: its home scene first, then the band's others in order.
+
+    The home is drawn only from scenes that make a good record (not scenes.NOT_HOME); a list with none of those
+    draws from all of them. Positions are counted, not names, so a list that repeats a name keeps its order.
+    """
     # Imported here because scenes.py imports this module at its top: a top-level import would be a circle.
     from timemachine.ui import scenes
 
     names = scenes.band_scenes(collection, overrides)
-    i = seed(collection, *date, "scene") % len(names)
+    homes = [i for i, name in enumerate(names) if name not in scenes.NOT_HOME] or range(len(names))
+    i = homes[seed(collection, *date, "scene") % len(homes)]
     return names[i:] + names[:i]
 
 
@@ -206,7 +322,7 @@ def make_scene(name, collection, date, colors, track=0, geom=None):
     # Imported here for the same reason as in show_scenes.
     from timemachine.ui import scenes
 
-    return scenes.SCENES[name](seed(collection, *date, name, track), colors, geom)
+    return scenes.SCENES[name](seed(collection, *date, name, track), colors, geom, collection)
 
 
 # ---------------------------------------------------------------- output
