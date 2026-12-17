@@ -35,13 +35,16 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - **Playing date** (or selected date): the date of the loaded show. After 20 s without a turn, the screen shows it again in place of the staged date.
 - **Today in history**: pressing the Year knob moves to today's month and day, then to the next year with a show.
 - **78 rpm mode**: upstream's second app, which plays old 78 rpm records by decade. Not maintained here.
+- **This day**: the shows any band gave on today's month and day, in any year.
+- **Tour mode**: when on, the next show of the same band plays after a show ends. When off, the box stops at the end.
 - **Jack**: the box's own sound output, as opposed to a Sonos room.
 
 ## Live now
 
 - Choosing a date, playing, skipping, seeking, and a random show (hold Play/Pause).
 - Dates with no show are skipped while turning.
-- The menu (press the Month knob). Classic: Artist, Speaker, Update code, Shutdown, Restart, Info. New screen: Artist, Speaker, Random show, Tapes, Visuals, Info, Wi-Fi, Update, Restart, Shut down.
+- The menu (press the Month knob). Classic: Artist, Speaker, Update code, Shutdown, Restart, Info. New screen: Artist, Speaker, Random show, This day, Tour mode, Tapes, Visuals, Volume, Info, Wi-Fi, Update, Restart, Shut down.
+- This day (new screen): lists the shows from today's date across the years and plays the one you pick. Tour mode keeps the music going from show to show. Volume sets the box's own output from a menu; for a Sonos room it is still set in the Sonos app.
 - "Update code" (in the menu, or hold Stop). The box follows the `stable` branch, which the owner moves forward by hand. If the new version does not start and stay up, the box goes back by itself and shows "Rolled back" once.
 - Sonos playback. It replaces that room's queue. Volume is set in the Sonos app. Plex shows and shows stored only on the box do not play there.
 - The new screen. It is the default: a box runs it when the option `UI` is `gizz` or missing. The box boots, browses, plays, pauses, skips, sleeps, shows the moving art and has the menu above. Speaker switches live, with no restart. One command switches to classic and back (`tools/ui_switch.py`). The owner has not yet checked the menus on a real box.

@@ -119,7 +119,8 @@ def th_make_app(renderer, clock, **over):
     over.setdefault("state_path", str(TH_HOME["path"] / "state.json"))
     return flow_make_app(renderer, clock, **over)
 
-TH_ROWS = ("ARTIST", "SPEAKER", "RANDOM SHOW", "TAPES", "VISUALS", "INFO", "WI-FI", "UPDATE", "RESTART", "SHUT DOWN", "BACK")
+TH_ROWS = ("ARTIST", "SPEAKER", "RANDOM SHOW", "THIS DAY", "TOUR MODE", "TAPES", "VISUALS", "VOLUME", "INFO", "WI-FI",
+           "UPDATE", "RESTART", "SHUT DOWN", "BACK")
 
 
 class ThreadPlayer:
@@ -282,8 +283,10 @@ from timemachine.ui.input import InputEvent  # noqa: E402
 from .ui_fakes import MENU_TWO, MenuRig  # noqa: E402
 
 NAV_CONTROLS = ("select", "play_pause", "stop", "ffwd", "rewind", "month", "day", "year")
-NAV_ROWS = ("ARTIST", "SPEAKER", "RANDOM SHOW", "TAPES", "VISUALS", "INFO", "WI-FI", "UPDATE", "RESTART", "SHUT DOWN", "BACK")
+NAV_ROWS = ("ARTIST", "SPEAKER", "RANDOM SHOW", "THIS DAY", "TOUR MODE", "TAPES", "VISUALS", "VOLUME", "INFO", "WI-FI",
+            "UPDATE", "RESTART", "SHUT DOWN", "BACK")
 NAV_ORIGINS = ("dial", "playing", "paused", "ambient")
+NAV_FACTS = dict(today=(5, 8), today_count=2, tour=False, jack=True, level=100)  # the facts main_rows is given
 
 
 def nav_rig(origin="dial"):
@@ -414,13 +417,13 @@ def test_nav__muted_and_searching_rows_are_stepped_over_and_the_highlight_stays_
     one = MenuRig().dial()
     one.go_to("1969-03-12")  # one tape: TAPES is muted
     one.press("month")
-    for _ in range(2):
+    for _ in range(4):
         one.turn("month", 1)
-    assert one.ctl.menus.at("menu") == 2  # RANDOM SHOW
+    assert one.ctl.menus.at("menu") == 4  # TOUR MODE
     one.turn("month", 1)
-    assert one.ctl.menus.at("menu") == 4  # VISUALS: TAPES stepped over
+    assert one.ctl.menus.at("menu") == 6  # VISUALS: TAPES stepped over
     one.turn("month", -1)
-    assert one.ctl.menus.at("menu") == 2
+    assert one.ctl.menus.at("menu") == 4
 
 
 @pytest.mark.parametrize("control", ["select", "day", "year"])
@@ -638,8 +641,9 @@ def rows_drawn(rig):
 
 ROWS_TWO = [
     ("ARTIST", "All bands", "item"), ("SPEAKER", "This box", "item"), ("RANDOM SHOW", "Surprise me", "item"),
+    ("THIS DAY", "May 8: 2 shows", "item"), ("TOUR MODE", "Off: stop at the end", "item"),
     ("TAPES", "2 for Mar 5 1969", "item"), ("VISUALS", "Full-screen art: On", "item"),
-    ("INFO", "Wi-Fi, IP address, version", "item"), ("WI-FI", "Set up a network", "item"), ("UPDATE", "Get the latest version", "item"),
+    ("VOLUME", "Headphone jack: 100", "item"), ("INFO", "Wi-Fi, IP address, version", "item"), ("WI-FI", "Set up a network", "item"), ("UPDATE", "Get the latest version", "item"),
     ("RESTART", "Restart the Time Machine", "item"), ("SHUT DOWN", "Turn off safely", "item"),
     ("BACK", "Back to the music", "back"),
 ]
@@ -655,7 +659,7 @@ def test_rows__the_eleven_rows_in_order_with_the_values_of_the_design_and_the_sc
     rig.press("month")
     nav_to(rig, "VISUALS")
     rig.press("select")
-    assert rows_drawn(rig)[4] == ("VISUALS", "Full-screen art: Off", "item")
+    assert rows_drawn(rig)[6] == ("VISUALS", "Full-screen art: Off", "item")
     rig.ctl.speaker, rig.ctl.installed, rig.ctl.chosen = "Kitchen", ("GratefulDead", "Phish"), ("Phish",)
     assert rows_drawn(rig)[:2] == [("ARTIST", "Phish", "item"), ("SPEAKER", "Kitchen", "item")]
 
@@ -663,14 +667,14 @@ def test_rows__the_eleven_rows_in_order_with_the_values_of_the_design_and_the_sc
 def test_rows__tapes_counts_the_date_of_the_dial_from_the_dial_and_the_playing_show_from_a_playing_screen():
     rig = nav_rig("playing")  # plays the two-tape date
     rig.press("month")
-    assert rows_drawn(rig)[3] == ("TAPES", "2 for Mar 5 1969", "item")
+    assert rows_drawn(rig)[5] == ("TAPES", "2 for Mar 5 1969", "item")
     rig.press("month")
     rig.turn("day", 1)  # the Dial over the show, turned to a date with one tape
     rig.go_to("1969-03-12")
     assert rig.ctl.state == "dial" and rig.ctl.tape.date.isoformat() == MENU_TWO
     rig.press("month")
     assert rig.ctl.menus.origin == "dial"
-    assert rows_drawn(rig)[3] == ("TAPES", "Only one for this date", "muted")  # the Dial's date, not the show's
+    assert rows_drawn(rig)[5] == ("TAPES", "Only one for this date", "muted")  # the Dial's date, not the show's
 
 
 def test_rows__tapes_is_muted_with_one_tape_or_none_and_a_press_on_it_does_nothing():
@@ -678,13 +682,13 @@ def test_rows__tapes_is_muted_with_one_tape_or_none_and_a_press_on_it_does_nothi
     assert nav_menus.tapes_value(1, "1969-03-05") == "Only one for this date"
     assert nav_menus.tapes_value(9, "1977-05-08") == "9 for May 8 1977"
     for count in (0, 1):
-        rows = nav_menus.main_rows("All bands", "This box", count, "1977-05-08", True)
-        assert rows[3].kind == "muted" and [r.kind for r in rows].count("muted") == 1
-    assert nav_menus.main_rows("All bands", "This box", 2, "1977-05-08", True)[3].kind == "item"
+        rows = nav_menus.main_rows("All bands", "This box", count, "1977-05-08", True, **NAV_FACTS)
+        assert rows[5].kind == "muted" and [r.kind for r in rows].count("muted") == 1
+    assert nav_menus.main_rows("All bands", "This box", 2, "1977-05-08", True, **NAV_FACTS)[5].kind == "item"
     rig = MenuRig().dial()
     rig.go_to("1969-03-12")
     rig.press("month")
-    rig.ctl.menus.sel["menu"] = 3  # the highlight cannot get here by a knob; a press on it must still do nothing
+    rig.ctl.menus.sel["menu"] = 5  # the highlight cannot get here by a knob; a press on it must still do nothing
     posted = len(rig.renderer.posts)
     rig.press("select")
     assert rig.ctl.state == "menu" and len(rig.renderer.posts) == posted
@@ -695,7 +699,7 @@ def test_rows__tapes_is_muted_with_one_tape_or_none_and_a_press_on_it_does_nothi
 
 
 def test_rows__update_reads_get_the_latest_version_and_the_back_row_says_back_to_the_music():
-    rows = nav_menus.main_rows("All bands", "This box", 2, "1977-05-08", False)
+    rows = nav_menus.main_rows("All bands", "This box", 2, "1977-05-08", False, **NAV_FACTS)
     update = next(r for r in rows if r.text == "UPDATE")
     assert update.value == "Get the latest version" and rows[-1].value == "Back to the music"
     assert next(r for r in rows if r.text == "VISUALS").value == "Full-screen art: Off"

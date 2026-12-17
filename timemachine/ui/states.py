@@ -71,6 +71,10 @@ FLASH_STEPS = (0.0, FLASH, 2 * FLASH, 3 * FLASH)  # flash_off on, off, on, off
 HOT = {"month": 0, "day": 1, "year": 2}
 PART = {"month": "m", "day": "d", "year": "y"}
 COUNTED = ("play", "stop", "pause", "resume", "jump_to", "seek", "switch")  # commands whose return the player reports
+# Screens over which a show that ends loads the next one with the screen kept (TOUR MODE); Playing, Paused and
+# Ambient tour with Travel instead. Boot, Loading, Collecting, Travel, Can't play, Update, Power, Switching and
+# Wi-Fi setup are left out on purpose: a load is already running there, or the box is stopping or not ready.
+TOUR_QUIET = ("dial", "tapes", "notice", "sleep", "menu", "artist", "speaker", "confirm", "info", "thisday", "volume")
 
 
 @dataclass(frozen=True)
@@ -100,7 +104,8 @@ class _Burst:
 
 
 # `tape` is the row picked from the tape list, or None when the artist number (`shownum`) is the whole key.
-Loading = namedtuple("Loading", "iso shownum started tape", defaults=(None,))
+# `quiet` is a TOUR MODE load that keeps the screen it started on (no Travel).
+Loading = namedtuple("Loading", "iso shownum started tape quiet", defaults=(None, False))
 Notice = namedtuple("Notice", "kind left until")  # the screen it came from, and when it ends (None: never)
 TapeList = namedtuple("TapeList", "iso ids sel left playing rows", defaults=(None,))
 SETUP_TITLE = ("WI-FI", "SETUP")  # the title of the Wi-Fi setup screens that turn the record
@@ -150,6 +155,10 @@ class Controller:
         self._restart_shown = False  # the renderer reported that screen on the panel
         self.hint = bool(settings is not None and not settings.seen_dial_hint)
         self.visuals = getattr(settings, "visuals", True)
+        self.tour = bool(getattr(settings, "tour", False))
+        self.volume = 100  # the jack's level; `on_loaded` brings the saved one
+        self._this_day = ()  # the THIS DAY list as it was when the level opened
+        self._count_key, self._count = None, 0  # `_today_count`'s memo: (snapshot, month, day) and its count
         self.ambient_delay = getattr(settings, "ambient_delay_s", 45.0)
         self.bands = getattr(settings, "bands", None)
         self.tapes_of, self.rng = tapes_of, rng or random.Random()
@@ -235,7 +244,9 @@ class Controller:
 
     def on_no_wifi(self):
         """A load found no network: S19 over the load, which is tried again every 10 s."""
-        if self.state == "travel" and self.loading:
+        if self.loading and self.loading.quiet:
+            self._give_up_tour()
+        elif self.state == "travel" and self.loading:
             self._show_notice("nowifi", self.clock(), left="dial")
             self._retry_at = self.clock() + RETRY_EVERY
 
@@ -269,9 +280,12 @@ class Controller:
                 self._enter("collecting")
             self._post(Collecting(tuple(collections), done, count))
 
-    def on_loaded(self, model, saved_date=None):
-        """The archive is ready. The Dial opens on the saved show's date, and nothing plays."""
+    def on_loaded(self, model, saved_date=None, volume=None):
+        """The archive is ready. The Dial opens on the saved show's date, and nothing plays. `volume` is the saved
+        jack level, shown on VOLUME."""
         self.model = model
+        if volume is not None:
+            self.volume = _clamp_volume(round(volume))
         self._year_counts = model.snap.year_counts()
         if saved_date is not None:
             model.set_date(saved_date)
@@ -299,11 +313,14 @@ class Controller:
         if not self._is_current_load(tape):
             return
         now = self.clock()
+        quiet = self.loading.quiet
         self.loading = None
         self.tape, self.play_state = tape, "play"
         self.track, self._pos, self._dur, self._read_at = track, 0.0, None, now
         self._reset_stall(now)
         self._next_save = now + SAVE_EVERY
+        if quiet and not self._dial_home():
+            self.model.set_date(tape.date, tape.shownum)  # the Dial the owner left stays where it is
         if self._arriving():
             self._retry_at, self._notice = None, None
             self.model.set_date(tape.date, tape.shownum)  # a tape picked from the list may be another artist's
@@ -316,6 +333,10 @@ class Controller:
             self._last_post = now
         elif self.state == "dial":
             self._post_dial(settled=self._settled, hot=self._hot)
+        elif quiet and self.state in ("playing", "paused", "ambient"):  # the menu closed before the load arrived
+            self._close_ambient(now)
+            self._enter("playing")
+            self._post_play(now, bump=True)
 
     def on_position(self, pos, dur, read_at, track=None):
         """A reading of the player; `pos` None when it could not be read."""
@@ -340,13 +361,75 @@ class Controller:
         self._player_track = index
 
     def on_ended(self):
-        if self.tape and self.state in ("playing", "paused", "ambient"):
+        now = self.clock()
+        nxt = self._tour_pick()
+        if nxt is not None:
+            iso, shownum = nxt
+            logger.info("tour: next show %s %s", iso, self.tape.collection)
+            if self.state in TOUR_QUIET:
+                self._tour_quiet(iso, shownum, now)
+            else:
+                self._tour_next(iso, shownum, now)
+        elif self.tape and self.state in ("playing", "paused", "ambient"):
             self._close_ambient(self.clock())
             self.play_state = "ended"
             self._enter("paused")
             self._post_play(self.clock(), bump=True)
         elif self.tape and self.state in menus.LEVELS:
             self.play_state = "ended"  # the origin is drawn from this when the menu closes
+
+    def _tour_pick(self):
+        """`(iso, shownum)` of the show TOUR MODE plays now that the show ended, or None. Only a show that ended by
+        itself counts (not Stop or a pause), with no load running and the box not stopping."""
+        if not (self.tour and self.tape and self.play_state == "play" and self.loading is None
+                and not self._player_stopping()):
+            return None
+        if self.state not in TOUR_QUIET + ("playing", "paused", "ambient"):
+            return None
+        if self.state == "notice" and self._notice.kind == "setup":
+            return None
+        return self.model.snap.next_show(self.tape.collection, self.tape.date.isoformat())
+
+    def _tour_next(self, iso, shownum, now):
+        """From Playing, Paused or Ambient: Travel to the next show, as a Select on the Dial would."""
+        self._close_ambient(now)
+        self.play_state = "ended"
+        self.model.set_date(datetime.date.fromisoformat(iso), shownum)
+        self._start_travel(iso, shownum, now)
+
+    def _tour_quiet(self, iso, shownum, now):
+        """From any other screen: the load runs and no screen changes. `on_playing` or `_give_up_tour` ends it."""
+        self.play_state = "ended"
+        self.loading = Loading(iso, shownum, now, None, True)
+        self._emit_play()
+
+    def _dial_home(self):
+        """True when the Dial is shown or is the screen this one returns to: a quiet load must not move its date."""
+        s = self.state
+        if s == "sleep":
+            s = self._sleeping_from
+        elif s == "notice":
+            s = self._notice.left
+        elif s == "tapes":
+            s = self._tapes.left
+        if s in menus.LEVELS:
+            s = self.menus.origin
+        return s == "dial"
+
+    def _give_up_tour(self, stop=True):
+        """Drop a quiet load without a word: the box stays Ended. `cancel_play` skips plays still queued; one already
+        on ui-player (`_pending`) still runs, so `stop` follows it on the same FIFO. A caller that stops anyway
+        passes `stop=False`. A no-op when no quiet load runs."""
+        if self.loading is None or not self.loading.quiet:
+            return
+        reached = bool(self._pending.get("play"))
+        self.loading = None
+        self._emit("cancel_play", counted=False)
+        if reached and stop:
+            self._emit("stop")
+        if self.state == "dial":
+            self._labels = self._labels_for("dial")
+            self._post_dial(hot=self._hot, settled=self._settled)
 
     def on_external_pause(self, paused):
         """The room was paused or resumed from outside (the Sonos app)."""
@@ -359,7 +442,9 @@ class Controller:
                 self._post_play(self.clock(), bump=True)
 
     def on_player_error(self):
-        if self.state == "travel":
+        if self.loading and self.loading.quiet:
+            self._give_up_tour()
+        elif self.state == "travel":
             self._cant_play(self.clock())
 
     def call_done(self, name):
@@ -418,7 +503,9 @@ class Controller:
         self._step_dial(now)
         self._step_play(now)
         self._step_screens(now)
-        if self.loading and self.state in ("travel", "dial") and now - self.loading.started >= NO_AUDIO:
+        if self.loading and self.loading.quiet and now - self.loading.started >= NO_AUDIO:
+            self._give_up_tour()
+        elif self.loading and self.state in ("travel", "dial") and now - self.loading.started >= NO_AUDIO:
             if self.state == "travel":
                 self._cant_play(now)
             else:
@@ -574,6 +661,7 @@ class Controller:
         self._post_dial(settled=True)
 
     def _dial_stop(self, e, now):
+        self._give_up_tour(stop=False)  # the stop below follows the in-flight play on ui-player
         if self.tape:
             self._emit("stop")
             self.play_state = "stop"
@@ -598,7 +686,15 @@ class Controller:
         show = ShowView(collection, (date.month, date.day, date.year), venue, tapes=m.snap.tapes.get(iso, 1))
         from_year = self.tape.date.year if self.tape else m.first_year
         trip = Travel(show, from_year) if years is None else RandomTrip(show, years)
-        old, self.loading = self.loading, Loading(iso, shownum, now, tape)
+        old = self.loading
+        if old is not None and old.quiet and (old.iso, old.shownum, old.tape) == (iso, shownum, tape):
+            # The owner chose the show a tour is already loading: that play is the one Travel waits for. A second
+            # `play` would start the show twice.
+            self.loading = old._replace(quiet=False, started=now)
+            self._enter("travel")
+            self._post(trip)
+            return
+        self.loading = Loading(iso, shownum, now, tape)
         if old is not None and (old.iso, old.shownum, old.tape) != (iso, shownum, tape):
             self._emit("cancel_play", counted=False)  # the old show must not start behind the new one
         self._enter("travel")
@@ -739,6 +835,7 @@ class Controller:
     def _stop(self, e, now):
         if not self.tape:
             return
+        self._give_up_tour(stop=False)  # the stop below follows the in-flight play on ui-player
         self._emit("stop")
         self.play_state = "stop"
         self._burst = None
@@ -1149,11 +1246,27 @@ class Controller:
         iso = self._menu_iso()
         count = len(self._tapes_at(iso)) if iso in self.model.snap.tapes else 0
         band = menus.band_label(self.installed, self.chosen, self.bands)
-        return menus.main_rows(band, self.speaker, count, iso, self.visuals)
+        today = self.today()
+        month_day = (today.month, today.day)
+        return menus.main_rows(band, self.speaker, count, iso, self.visuals, today=month_day,
+                               today_count=self._today_count(*month_day), tour=self.tour,
+                               jack=self.speaker == "This box", level=self.volume)
+
+    def _today_count(self, month, day):
+        """How many shows (date x band) THIS DAY lists. Remembered per snapshot and day: S10 is drawn on every knob
+        turn, and counting scans every date of the archive."""
+        snap, key = self.model.snap, self._count_key
+        if key is None or key[0] is not snap or key[1:] != (month, day):
+            self._count_key, self._count = (snap, month, day), len(snap.shows_on(month, day))
+        return self._count
 
     def _level_rows(self, level):
         if level == "menu":
             return self._menu_facts()
+        if level == "thisday":
+            names = [theme.band(artist, self.bands)[0] for _, _, artist in self._this_day]
+            venues = [self.lookup(iso, shownum)[1] for iso, shownum, _ in self._this_day]
+            return menus.thisday_rows(self._this_day, names, venues)
         if level == "artist":
             return menus.artist_rows(self.installed, self.bands)
         if level == "speaker":
@@ -1172,9 +1285,15 @@ class Controller:
         """Draw `level` with the row it had. Info, Update and the screens after them are drawn by their own."""
         if level in ("info", "update", "switching", "power"):
             return
+        if level == "volume":
+            shown, acc = self.volume, self._level_accent()
+            self._post(Static("Volume", lambda: screens.volume(shown, acc)), knob=knob)
+            return
         rows, sel, acc = self._level_rows(level), self.menus.at(level), self._level_accent()
         if level == "menu":
             request = Static("Menu", lambda: screens.main_menu(rows, sel, acc))
+        elif level == "thisday":
+            request = Static("Menu", lambda: screens.main_menu(rows, sel, acc, "This day"))
         elif level == "confirm":
             title, question, note, yes = menus.CONFIRMS[self._confirm]
             request = Static("Confirm", lambda: screens.confirm(title, question, note, yes, sel, acc))
@@ -1266,6 +1385,59 @@ class Controller:
         self._emit("visuals", self.visuals, counted=False)
         self._post_level("menu", knob=True)
 
+    def _row_tour(self, e, now):
+        self.tour = not self.tour
+        self._emit("tour", self.tour, counted=False)
+        self._post_level("menu", knob=True)
+
+    def _row_thisday(self, e, now):
+        """The shows on today's month and day. Each date's facts are asked for by the rows (`lookup`) and arrive
+        through `on_facts`."""
+        today = self.today()
+        self._this_day = self.model.snap.shows_on(today.month, today.day)
+        self.menus.sel["thisday"] = 0
+        self._enter("thisday")
+        self._post_level("thisday")
+
+    def on_facts(self, iso):
+        """The facts of a date were read. Only THIS DAY shows venues: it redraws with the highlight where it was."""
+        if self.state == "thisday":
+            self._post_level("thisday", knob=True)
+
+    def _thisday_choose(self, e, now):
+        if self.menus.at("thisday") >= len(self._this_day):
+            self._menu_back(e, now)
+            return
+        iso, shownum, artist = self._this_day[self.menus.at("thisday")]
+        t = self.tape
+        if t and (t.date.isoformat(), t.collection) == (iso, artist) and self._playing():
+            self._back_to_playing(now)
+            return
+        self.model.set_date(datetime.date.fromisoformat(iso), shownum)
+        self._start_travel(iso, shownum, now)
+
+    def _row_volume(self, e, now):
+        if self.speaker != "This box":  # the Sonos volume is never changed from here
+            return
+        self._enter("volume")
+        self._post_level("volume")
+
+    def _volume_turn(self, e, now):
+        level = _clamp_volume(self.volume + menus.VOLUME_STEP * e.direction * max(1, e.steps))
+        if level != self.volume:
+            self.volume = level
+            self._emit("volume", level, counted=False)
+            self._post_level("volume", knob=True)
+
+    def _volume_ok(self, e, now):
+        """Select, Day, Year and Month: the level is saved and S10 is back."""
+        self._emit("volume_save", self.volume, counted=False)
+        self._menu_back(e, now)
+
+    def _volume_stop(self, e, now):
+        self._emit("volume_save", self.volume, counted=False)
+        self._menu_close(e, now)
+
     def _row_info(self, e, now):
         self._info = {}
         self._enter("info")
@@ -1283,6 +1455,7 @@ class Controller:
             self._post_info(knob=True)
 
     def _row_update(self, e, now):
+        self._give_up_tour()
         self._update_final = False
         self._enter("update")
         self._emit("update", counted=False)
@@ -1332,6 +1505,7 @@ class Controller:
     def _artist_switch(self, row):
         """Another band: the state is saved first (queued ahead of the restart), then the band is saved and the box
         starts again. S11c takes no control. ALL BANDS saves every installed collection and shows the neutral record."""
+        self._give_up_tour()
         if row.text == menus.ALL_BANDS:
             chosen = tuple(menus.installed_names(self.installed, self.bands))
             request = Boot(("ALL", "BANDS"), "Switching bands", "Back in a few seconds")
@@ -1362,6 +1536,7 @@ class Controller:
     def _speaker_switch(self, row):
         """Another output: S16 stays, the row shows LOOKING and no control does anything until `on_switched`. The
         player gets where the show is now, because the old player is stopped first and loses it."""
+        self._give_up_tour()
         target = "" if row.text == "THIS BOX" else row.text
         self._switch = target
         self._emit("switch", target, self.track, self._pos, self.play_state)
@@ -1399,6 +1574,7 @@ class Controller:
         what = self._confirm
         if what not in ("restart", "shutdown", "wifi"):
             return
+        self._give_up_tour()
         self._confirm = None
         self._emit("save", counted=False)
         self._emit("halt", counted=False)
@@ -1454,9 +1630,12 @@ class Controller:
         elif self.state == "tapes":
             if now - self._touched >= TAPES_IDLE:
                 self._tapes_close(None, now)
-        elif self.state in ("menu", "artist", "speaker", "confirm"):
+        elif self.state in ("menu", "artist", "speaker", "confirm", "thisday", "volume"):
             if now - max(self._touched, self._entered) >= MENU_IDLE:
-                self._menu_close(None, now)
+                if self.state == "volume":
+                    self._volume_ok(None, now)  # the level is saved, and S10 is back
+                else:
+                    self._menu_close(None, now)
         elif self.state == "info" and now - max(self._touched, self._entered) >= INFO_SHOWN:
             self._info_close(None, now)
         elif self.state == "setup":
@@ -1480,6 +1659,10 @@ class Controller:
         elif self._ambient_due(now):
             self._open_ambient(now)
         self._warm_opening(now)
+
+
+def _clamp_volume(level):
+    return max(0, min(100, level))
 
 
 _MUSIC = {"play_pause": "_menu_toggle", "ffwd": "_menu_skip", "rewind": "_menu_skip"}  # as on Playing, no redraw
@@ -1510,6 +1693,8 @@ Controller.PRESS = {
     "artist": {**_MUSIC, **_choosing("_artist_choose"), "month": "_menu_back", "stop": "_menu_close"},
     "speaker": {**_MUSIC, **_choosing("_speaker_choose"), "month": "_menu_back", "stop": "_menu_close"},
     "confirm": {**_MUSIC, **_choosing("_confirm_choose"), "month": "_menu_back", "stop": "_menu_close"},
+    "thisday": {**_MUSIC, **_choosing("_thisday_choose"), "month": "_menu_back", "stop": "_menu_close"},
+    "volume": {**_MUSIC, **_choosing("_volume_ok"), "month": "_volume_ok", "stop": "_volume_stop"},
     "info": {c: "_info_close" for c in CONTROLS},
     "update": {c: "_update_control" for c in CONTROLS}, "switching": {}, "power": {},
     "setup": {"stop": "_setup_stop"},  # no input exists at boot; from the menu only Stop leaves, and only on the code
@@ -1521,4 +1706,4 @@ Controller.TURN = {"dial": "_dial_turn", "travel": "_to_dial_turn", "playing": "
                    "paused": "_to_dial_turn", "cantplay": "_to_dial_turn", "ambient": "_to_dial_turn",
                    "notice": "_notice_close", "sleep": "_wake", "tapes": "_tapes_turn", "menu": "_menu_turn",
                    "artist": "_menu_turn", "speaker": "_menu_turn", "confirm": "_menu_turn", "info": "_info_close",
-                   "update": "_update_control"}
+                   "update": "_update_control", "thisday": "_menu_turn", "volume": "_volume_turn"}

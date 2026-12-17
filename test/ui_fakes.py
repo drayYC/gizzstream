@@ -249,13 +249,14 @@ class MenuRig:
 
     The date `MENU_TWO` has two tapes, the settings are the ones the controller reads, and `run` moves the
     player's position a second at a time. `settings` overrides any of them; `extra` goes to the Controller, so a
-    later task passes the seams it adds without a second rig."""
+    later task passes the seams it adds without a second rig. `today` is the day the controller reads, a date or a
+    function that returns one (a test moves the day between two reads)."""
 
-    def __init__(self, extra=None, **settings):
+    def __init__(self, extra=None, today=datetime.date(2026, 5, 8), **settings):
         values = {"seen_dial_hint": True, "visuals": True, "ambient_delay_s": 45, "bands": {}, **settings}
         self.clock, self.renderer, self.pos = AppClock(), RecordingRenderer(), 0.0
         self.ctl = states.Controller(self.renderer, self.clock, menu_lookup, types.SimpleNamespace(**values),
-                                     today=lambda: datetime.date(2026, 5, 8), tapes_of=menu_tapes_of,
+                                     today=today if callable(today) else (lambda: today), tapes_of=menu_tapes_of,
                                      **(extra or {}))
 
     @property
@@ -278,9 +279,9 @@ class MenuRig:
         self.clock.advance(seconds)
         self.ctl.step()
 
-    def dial(self, saved=None):
+    def dial(self, saved=None, snapshot=None, volume=None):
         self.ctl.on_ip("192.168.1.9")
-        self.ctl.on_loaded(adapters.DateModel(menu_snapshot()), saved)
+        self.ctl.on_loaded(adapters.DateModel(snapshot or menu_snapshot()), saved, volume)
         return self
 
     def go_to(self, iso):

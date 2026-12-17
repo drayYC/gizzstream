@@ -252,6 +252,8 @@ states and its reference pictures.
 | Ambient art, and the way in and out | `ambient`, `opening`, `closing`, `scene_for`, `scene_frame` | `S20a-ambient`, `S20b-ambient-title`, `S20c-ambient-gizz`, strips `A13-opening`, `A14-closing` |
 | Tapes of a date | `tape_list` | `S08-tape-list`, `S08b-tape-list-stars`, `S08c-tape-list-stars-5sel`, `S08d-tape-list-stars-0sel` |
 | Menu | `main_menu` | `S10a-menu`, `S10b-menu-scrolled`, `S10c-menu-end` |
+| This day list | `main_menu` (titled `This day`) | `S22a-this-day`, `S22b-this-day-scrolled` |
+| Volume | `volume` | `S23a-volume`, `S23b-volume-zero` |
 | Artist and Speaker lists | `list_menu` | `S11a-artist`, `S11b-artist-scrolled`, `S16a-speaker-searching`, `S16b-speaker`, `S16c-speaker-none` |
 | Switching band | `switching` | `S11c-switching` |
 | Info | `info` | `S12-info` |
@@ -728,6 +730,7 @@ wrong type gets its default.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `visuals` | `true` | Ambient on or off |
+| `tour` | `false` | Tour mode: when a show ends, the next show of the band plays |
 | `ambient_delay_s` | `45` | Idle seconds on Playing before Ambient |
 | `fps_cap` | `20` | Highest frame rate, 1 to 20 |
 | `seen_dial_hint` | `false` | Set to `true` after the first Select that starts a show |
@@ -763,7 +766,9 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
 
 | State | Screen | Opened by | Goes on to |
 | --- | --- | --- | --- |
-| `menu` | S10 main menu: ARTIST, SPEAKER, RANDOM SHOW, TAPES, VISUALS, INFO, WI-FI, UPDATE, RESTART, SHUT DOWN, BACK | Month | the rows below; Month or Stop closes |
+| `menu` | S10 main menu: ARTIST, SPEAKER, RANDOM SHOW, THIS DAY, TOUR MODE, TAPES, VISUALS, VOLUME, INFO, WI-FI, UPDATE, RESTART, SHUT DOWN, BACK | Month | the rows below; Month or Stop closes |
+| `thisday` | S22: the shows on today's month and day, oldest first, BACK last | THIS DAY | S10 (Month, idle), the origin (Stop), or Travel for a chosen show |
+| `volume` | S23: the level 0-100 and a bar | VOLUME | S10 (Select, Month, idle), the origin (Stop); the level is saved on any close |
 | `artist` | S11 band list: ALL BANDS, the installed bands, BACK | ARTIST | the current band closes the menu; another switches |
 | `switching` | S11c, the new band's record spinning | a band | the program restarts |
 | `speaker` | S16: THIS BOX, the rooms, SEARCH AGAIN, BACK | SPEAKER | the current output closes the menu; another switches in place |
@@ -773,12 +778,12 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
 | `update` | the boot layout, record spinning | UPDATE | S10, on any control once a final status shows |
 | `power` | Restart or Shut down screen | a confirm | the box goes down; on a refusal a notice, then S10 |
 
-- **Moving.** Any knob moves one row per detent, whatever the step count. The list stops at both ends. Muted and
+- **Moving.** Any knob moves one row per detent, whatever the step count (on VOLUME it moves the level). The list stops at both ends. Muted and
   searching rows are skipped; the highlight stays when none is left that way. Select, or a Day or Year press, chooses
   on press-down. Month goes back one level and closes from S10. Stop closes from any level. 30 s with no input closes
-  `menu`, `artist`, `speaker` and `confirm`, not Info, Update, a switch or a power screen. Closing redraws the screen the
+  `menu`, `artist`, `speaker`, `confirm`, `thisday` and `volume`, not Info, Update, a switch or a power screen. Closing redraws the screen the
   menu came from, as it is now. BACK is always last. Holds do nothing.
-- **Music keeps playing.** Opening, moving in, going back and closing send no player command. Play/Pause, FFwd and Rew
+- **Music keeps playing.** Opening, moving in, going back and closing send no player command (except a VOLUME turn, which sets the jack's level). Play/Pause, FFwd and Rew
   act as on Playing and leave the menu open. On Info they only close it. A track that ends while a menu is open shows
   when the menu closes.
 - **Rows.** RANDOM SHOW closes the menu and starts the random trip. TAPES opens the tape list with the Dial's date when
@@ -817,6 +822,15 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
 - **Tapes list (GZ-D-027).** Tapes rows name the recording kind and show 5 drawn stars with the review count. Chips are
   `SBD` or `MTX` by kind, and `FLAC` only when the Sonos room was sent FLAC. The box picks the first tape of a date by
   kind (soundboard and matrix first), then by a rating weighed against a fixed 3.5, so one lone high rating does not win.
+- **This day, Tour mode, Volume (GZ-D-028).** S10 grows from 11 to 14 rows. THIS DAY (after RANDOM SHOW) reads
+  `Dec 17: 3 shows` and is muted (`No shows on Dec 17`) when the date has none. It opens S22: one row per show on that
+  month and day across the installed bands, `<year> <band>` with the venue below (`...` until known), oldest first.
+  Select plays that show through Travel; the show already playing just returns to Playing. TOUR MODE (after THIS DAY)
+  flips at once and saves `tour` in `ui.json`: on, the next show of the same band plays when a show ends, through
+  Travel from Playing, Paused or Ambient, and as a quiet load (the screen stays) from the Dial or a menu; Stop,
+  a speaker or band change, Restart, Shut down, Wi-Fi setup or Update give a quiet load up. VOLUME (after VISUALS) opens
+  S23, a number and a bar, 5 points per detent on any knob, and is muted when the output is a Sonos room (its volume
+  is set in the Sonos app). The level is set live and saved as `VOLUME` in `etree_state.json` when S23 closes.
 
 The speaker switch, the skip rule and the pre-built frames are also described in `docs/ARCHITECTURE.md`.
 

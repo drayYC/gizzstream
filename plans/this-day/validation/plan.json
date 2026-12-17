@@ -1,0 +1,56 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "this-day",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: test/test_this_day.py has a passing test, none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/this-day/validation/v1-this-day-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test passed from test/test_this_day.py" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/this-day/validation/v1-this-day-tests-pass.py", "--xml", "plans/this-day/validation/v1-planted-pass.xml"],
+        "from": "base-output"
+      },
+      "timeout_s": 730
+    },
+    {
+      "id": "H1",
+      "title": "THIS DAY names today's date, lists today's shows oldest first with band and venue, and a picked row plays that date",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1 (Wi-Fi \"This One\", Sonos room \"Office\"), on the build branch, once the pull request for build/this-day is open and before you merge it. Run the checks in order, H1 to H4; H1 puts the build branch on the box. Record each result in the build session (`record this-day H1 pass` or `record this-day H1 fail`) or from a Terminal tab. If a command reports an error, stop and report what it says. Use Menu > Restart, never pull the power. Needs: sudo over SSH (`timedatectl`), the box. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/this-day && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/this-day\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. No installer re-run is needed (no service change). (3) On the Pi run `timedatectl | grep \"Time zone\"`. (4) At the box, once it shows the Dial, open Menu and read THIS DAY's value. (5) Select THIS DAY and read the list. (6) Pick one row.",
+        "pass_when": "`timedatectl | grep \"Time zone\"` shows the owner's zone. Menu > THIS DAY's value names today's date. The list shows today's shows oldest first, with band and venue. The picked row plays that date."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "TOUR MODE on the jack: at a show's end the box travels to the same band's next show, the setting survives a restart, and off leaves the show Ended",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1 (the box runs build/this-day). At the box, with headphones or a speaker on the jack. Record the result in the build session (`record this-day H2 pass` or `record this-day H2 fail`) or from a Terminal tab. Use Menu > Restart, never pull the power. (1) Set Speaker to THIS BOX. (2) Turn TOUR MODE on. (3) Play a show, FFwd to the last track, hold FFwd to near its end, and wait. (4) Menu > Restart; once the box shows the Dial, open Menu and read TOUR MODE's value. (5) Turn TOUR MODE off and repeat step 3.",
+        "pass_when": "With TOUR MODE on, the box Travels to the same band's next show, which plays. After Menu > Restart TOUR MODE is still On. With TOUR MODE off, the show ends and stays Ended."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "TOUR MODE on Sonos \"Office\": the next show plays in Office and the Sonos app's queue shows it",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2, with the phone's Sonos app. Record the result in the build session (`record this-day H3 pass` or `record this-day H3 fail`) or from a Terminal tab. (1) Set Speaker to Office. (2) Turn TOUR MODE on. (3) Play a show, FFwd to the last track, hold FFwd to near its end, and wait. (4) On the phone, open the Sonos app, go to \"Office\" and open its queue.",
+        "pass_when": "The box Travels to the same band's next show, which plays in Office, and the Sonos app's queue shows it."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "VOLUME on the jack changes the sound at once, 0 to 100, the set level survives a restart, and on Sonos the row is greyed out",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H3. At the box, with headphones or a speaker on the jack. Record the result in the build session (`record this-day H4 pass` or `record this-day H4 fail`) or from a Terminal tab. Use Menu > Restart, never pull the power. (1) Set Speaker to THIS BOX and play a show. (2) Menu > VOLUME: turn a knob both ways, down to 0 and up to 100, listening. (3) Set 60, Select, Menu > Restart, then play a show. (4) Switch Speaker to Office and open Menu. (5) Switch Speaker back to THIS BOX and set the level you like.",
+        "pass_when": "Turning a knob changes the sound at once and the number follows; 0 is silent and 100 is the old full level. After Menu > Restart the next show plays at 60. With Speaker on Office, VOLUME is greyed out with \"Set in the Sonos app\"."
+      }
+    }
+  ]
+}

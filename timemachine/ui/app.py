@@ -47,7 +47,8 @@ HEALTH_SCENES = ("Dial", "Spin")  # a frame of one of these is a screen the box 
 FACTS_KEPT = 2000  # dates whose venue and tape names are kept
 INBOX_ROUND = 200  # messages one round of ui-app takes at most
 OFFLINE_REQUESTS = ("ConnectionError", "Timeout", "ConnectTimeout", "ReadTimeout")
-MENU_COMMANDS = ("visuals", "discover", "info", "update", "wifi")  # the controller's commands that run on ui-menu
+# the controller's commands that run on ui-menu
+MENU_COMMANDS = ("visuals", "discover", "info", "update", "wifi", "volume", "volume_save", "tour")
 UNKNOWN = "unknown"  # an Info value that could not be read
 INFO_LIMIT = 5.0  # seconds one Info reader has before its value reads "unknown"
 IP_WAIT, IP_POLL = 10.0, 1.0  # Update waits this long for an address, trying this often
@@ -234,6 +235,8 @@ class App:
         self._refresh_thread = None
         self._playing = None  # what is loaded in the player: (tape id, venue, date), or None
         self._volume_set = False
+        self._volume_want = None  # the newest level the controller asked for; written by ui-app, read by ui-menu
+        self._volume_done = None  # the level ui-menu last put on the player; None until the first set
         self._adapter = None
         self._tape = None  # the tape object that is loaded, which a switch loads again in the new player
         self._jack = None  # the one jack player of the process; never closed
@@ -355,7 +358,9 @@ class App:
             model, date, snap, source = a
             self._snap = snap
             c.installed, c.chosen = tuple(self.installed), tuple(self.collections)
-            c.on_loaded(model, date)
+            saved = self._saved
+            # jack_volume is the saved number made safe (a hand-edited NaN or Infinity becomes 100), so round() holds.
+            c.on_loaded(model, date, volume=saved.jack_volume)
             self.input = source
             self.ready.set()
         elif kind == "snapshot":
@@ -406,6 +411,8 @@ class App:
             c.on_shown(*a)
         elif kind == "wifi":
             c.on_wifi(*a)
+        elif kind == "facts":
+            c.on_facts(*a)
 
     def _dispatch(self):
         """The controller's commands go to ui-player, or to ui-menu for the slow work of the menus. A play also
@@ -418,6 +425,9 @@ class App:
             if name == "play":
                 self._warm(*args[:3])
                 args = [args[0], args[1], self._cancelled, *args[2:]]
+            elif name == "volume":
+                self._volume_want = args[0]
+                args = []
             (self.menu_work if name in MENU_COMMANDS else self.work).put((name, *args))
 
     def on_slow_scene(self, name, fps):
@@ -846,6 +856,33 @@ class App:
         self.settings.visuals = bool(on)
         ui_settings.save(self.settings, self._settings_path)
 
+    def _do_tour(self, on):
+        """Keep the tour toggle across restarts; a save that fails is logged by `ui_settings.save`."""
+        self.settings.tour = bool(on)
+        ui_settings.save(self.settings, self._settings_path)
+
+    def _do_volume(self):
+        """Put the newest wanted level on the jack player, on ui-menu so a play that blocks ui-player cannot hold it
+        back (libmpv's client API is thread-safe: client.h, "Multithreading"). Turns that queued up behind this one
+        find their level already set. Never a Sonos call (GZ-D-004)."""
+        n = self._volume_want
+        if n is None or n == self._volume_done:
+            return
+        adapter = self._adapter
+        if adapter is not None and not adapter.is_sonos and not self._swapping:
+            try:
+                adapter.player._set_property("volume", n)
+            except Exception as e:
+                logger.warning("volume not set: %s", type(e).__name__)
+        self._volume_done = n
+        self._saved = dataclasses.replace(self._saved, volume=float(n), jack_volume=float(n))
+
+    def _do_volume_save(self, level):
+        try:
+            adapters.save_volume(level, self._state_path)
+        except Exception as e:
+            logger.warning("volume not saved: %s (code %s)", type(e).__name__, _code(e))
+
     def _do_save(self):
         if self._playing is None:
             return
@@ -871,6 +908,7 @@ class App:
         self._facts[iso] = (venue, names)
         self._artists[iso] = artists
         self._rows[iso] = rows
+        self._post(("facts", iso))
 
     @staticmethod
     def _row_of(tape):

@@ -60,12 +60,13 @@ Classic: changing artist or speaker saves the options and replaces the process w
 | `ui-player` | `UI` `gizz` only: every player call in order, the position read every 1 s, and archive reads under `archive_lock` |
 | `ui-loader` | `UI` `gizz` only: address, archive, knobs, input, updater; then it ends |
 | `ui-refresh` | `UI` `gizz` only: refreshes the downloaded show lists once per boot; downloads outside `archive_lock`, swaps under it while no show plays; then it ends |
-| `ui-menu` | `UI` `gizz` only: the menus' slow work in its own queue: speaker discovery, Info reads, the update check and follow, the Visuals save. Never the player |
+| `ui-menu` | `UI` `gizz` only: the menus' slow work in its own queue: speaker discovery, Info reads, the update check and follow, the Visuals and Tour saves, the jack volume set and its save. The volume set is the one player call here (`_set_property("volume", n)` on the jack's mpv, newest level only): libmpv's client API is thread-safe and serialises calls through one core lock (libmpv `client.h`, "Multithreading"). Everything else for the player stays on `ui-player`. The queue is one FIFO, so a volume turn waits behind slow work already in it (discovery, Info, Update) |
 | `ui-prebuild` | `UI` `gizz` only: builds the pre-built transition frames, one at a time, at lower priority |
 | `wifi-setup` | `UI` `gizz` only: the Wi-Fi setup machine when the menu starts it (at boot it runs on `ui-loader`). Posts `("wifi", ...)` messages; never draws |
 | `wifi-web` | the setup page's server on 10.42.0.1:80 (`PageServer`, daemon request threads); runs only while the hotspot is up |
 | `ui-input-tick` | the input model's timer, started by `GpioInput` |
 
+- `adapters.STATE_LOCK` (a `threading.Lock`) covers the read-modify-write of `etree_state.json`: `save_state` (`ui-player`) and `save_volume` (`ui-menu`) both take it, so neither overwrites the other's keys. `_do_save` reads the jack volume before the lock, so a save racing a volume close can write the older `VOLUME` once; the next save corrects it.
 - All the `ui-` threads (`ui-menu` included) are daemons. With `UI` `gizz` the main thread joins `ui-app`, and `Archivary_Updater` is started as a daemon with no screen.
 - `archive_lock` (an app-owned `threading.Lock`) is the lock passed to `Archivary_Updater`, wrapped in `adapters.OwnedLock`. `ui-loader` and `ui-player` hold it for archive reads. `ui-refresh` takes it only to swap and reload; `ui-player` rebuilds the Dial snapshot when the refresh has finished, as after an update. `ui-app` never takes it, and reads only a Dial snapshot that `ui-player` rebuilds under the lock when the updater has finished. The updater releases in a `finally` even after a timed-out acquire; `OwnedLock` makes that release do nothing for a thread that never got the lock.
 - `Controller` has no lock of its own. The app serialises calls into it with one private lock.
@@ -91,12 +92,12 @@ Classic: changing artist or speaker saves the options and replaces the process w
 | Path | Holds |
 |---|---|
 | `~/.timemachine_options.txt` | options, JSON; only upper-case keys are saved; can hold Plex login details. `UI` (`classic` or `gizz`) is written by `tools/ui_switch.py`; a missing key means `gizz`, and nothing writes the default |
-| `<package>/metadata/etree_state.json` | last show, track and volume; both screens read and write the same format |
+| `<package>/metadata/etree_state.json` | last show, track and volume; both screens read and write the same format. The new screen writes `VOLUME` alone, keeping the other keys, when the volume screen closes (`adapters.save_volume`); with `save_state` it holds `STATE_LOCK` |
 | `<package>/metadata/<collection>_ids/` | downloaded show lists, one file per period |
 | `<package>/metadata/<collection>_ids.refresh`, `.old`, `.failed` | a refresh in progress: the new lists, the old lists kept until the reload works, a folder that failed. Only a crash leaves one; the next load puts things right |
 | `<package>/metadata/<collection>_ids/fields-v2` | marker file: the lists hold the venue and coverage fields. A folder without it is refreshed once |
 | `~/.etree_collection_names.json` | archive.org collection names |
-| `~/.gizzstream/ui.json` | the new screen's settings and band overrides, JSON; written by temp file and `os.replace`; optional |
+| `~/.gizzstream/ui.json` | the new screen's settings (`visuals`, `tour`, ...) and band overrides, JSON; written by temp file and `os.replace`; optional |
 | `~/.knob_sense`, `~/.screen_desc` | knob direction; screen quirks (`bgr`, `psychedelic_row`) |
 | `~/.phishinkey` | phish.in API key |
 | `~/archive` | shows stored on the box |
@@ -189,9 +190,10 @@ Built and tested. With `UI` `gizz` (the default) the box runs it through `ui/app
 
 ## Menus (`UI` `gizz`)
 
-- **Flow.** Month on Dial, Playing, Paused, Ambient or the tape list opens the main menu (from Ambient as a cut). Month goes back one level and closes from the top; Stop closes from any level; 30 s with no input closes the lists and the confirm (not Info, Update, or a switch or power screen). Closing redraws the origin as it is now. Each level is its own `Controller` state with its own screen token, and none handles a hold. Every knob moves one row per detent.
-- **Music keeps playing.** Opening, moving in and closing a menu send no player command. Play/Pause, FFwd and Rew act as on Playing and leave the menu open; on Info they only close it.
-- **Nothing blocks `ui-app`.** A menu handler only posts and emits commands. Discovery, Info reads, the update and the Visuals save run on `ui-menu`; the speaker switch, the artist change and the power commands run on `ui-player`, queued after `("save",)`, so state is saved first. Results come back to the controller as inbox messages (`rooms`, `info`, `update`, `switched`, `power`, `output`).
+- **Flow.** Month on Dial, Playing, Paused, Ambient or the tape list opens the main menu (from Ambient as a cut). Month goes back one level and closes from the top; Stop closes from any level; 30 s with no input closes the lists, the THIS DAY list, VOLUME and the confirm (not Info, Update, or a switch or power screen). Closing redraws the origin as it is now. Each level is its own `Controller` state with its own screen token, and none handles a hold. Every knob moves one row per detent (on VOLUME, the level).
+- **Music keeps playing.** Opening, moving in and closing a menu send no player command (a VOLUME turn sets the jack's level). Play/Pause, FFwd and Rew act as on Playing and leave the menu open; on Info they only close it.
+- **Nothing blocks `ui-app`.** A menu handler only posts and emits commands. Discovery, Info reads, the update, the Visuals and Tour saves and the volume set run on `ui-menu`; the speaker switch, the artist change and the power commands run on `ui-player`, queued after `("save",)`, so state is saved first. Results come back to the controller as inbox messages (`rooms`, `info`, `update`, `switched`, `power`, `output`, `facts`).
+- **This day, Tour mode, Volume.** THIS DAY lists `Snapshot.shows_on(month, day)`; venues arrive as `facts` messages (`ui-player` reads them, `Controller.on_facts` redraws). With `tour` on, `on_ended` plays `Snapshot.next_show(artist, iso)`: through Travel from Playing, Paused or Ambient, else as a quiet load (`Loading.quiet`) that keeps the screen and is given up (`cancel_play`, then `stop` if the play is in flight) before Stop, a switch, Restart, Shut down, Wi-Fi setup or Update. Volume turns emit `("volume", n)`, and the close emits `("volume_save", n)`; only the jack has it.
 - **Speaker switch (no restart).** On `ui-player`: stop the old player (an error is logged by type and never stops the switch), get the new one, load the same tape, restore the track and position (a room restores by `jump_to`, `play`, then a relative seek, as Sonos has no absolute seek) and the play state, close the old `SonosPlayer` so late reports post nothing, save `SONOS_SPEAKER`. One jack `GDPlayer` per process, reused. If the new output fails, the old player is restored, nothing is saved, and the screen says so. Rooms are listed as `sonos.find_rooms(on_found=...)` reads their names; a superseded search is dropped.
 - **Artist change.** Save state, save `COLLECTIONS`, a guarded `stop()`, then the app's `restart` hook (`os.execv`). A failed `stop()` or save is logged and the restart still goes.
 - **Restart / Shut down.** Confirm saves state and stops the player. Restart runs `["sudo", "-n", "reboot"]` after the Restart screen is on the panel (at most 5 s); Shut down shows `ShutDown` and runs `["sudo", "-n", "poweroff"]` after a 2.6 s timer. On a refusal the player counts as stopped at track 1 and the origin is drawn Paused.
