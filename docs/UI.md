@@ -250,7 +250,7 @@ states and its reference pictures.
 | Playing, Paused, Stopped, End of show | `playing`, `playing_ui` | `S06a-playing`, `S06b-playing-sonos`, `S06c-playing-generic`, `S06d-playing-noband`, `S06e-seek`, `S06f-offline`, `S07a-paused`, `S07b-stopped`, `S07c-ended` |
 | Holding Play/Pause | `hold_bar` | `S06g-hold` |
 | Ambient art, and the way in and out | `ambient`, `opening`, `closing`, `scene_for`, `scene_frame` | `S20a-ambient`, `S20b-ambient-title`, `S20c-ambient-gizz`, strips `A13-opening`, `A14-closing` |
-| Tapes of a date | `tape_list` | `S08-tape-list` |
+| Tapes of a date | `tape_list` | `S08-tape-list`, `S08b-tape-list-stars`, `S08c-tape-list-stars-5sel`, `S08d-tape-list-stars-0sel` |
 | Menu | `main_menu` | `S10a-menu`, `S10b-menu-scrolled`, `S10c-menu-end` |
 | Artist and Speaker lists | `list_menu` | `S11a-artist`, `S11b-artist-scrolled`, `S16a-speaker-searching`, `S16b-speaker`, `S16c-speaker-none` |
 | Switching band | `switching` | `S11c-switching` |
@@ -294,6 +294,14 @@ So the caller makes a scene once when a screen starts, keeps it while that scree
 - Track titles are cleaned by `text.clean_track(title, n)`: it removes web addresses, a file ending such as `.flac`, a
   file-name prefix such as `gd1977-05-08d1t02`, and a leading track number such as `03` or one equal to the position. An empty title
   or `Untitled` becomes `Track n`. A title that looks fine is left alone.
+- Track titles are also cleaned of a bare file code or identifier (`Track n`), disc and track codes (`d1t03`),
+  durations (`4:32`), web sites and bracketed source notes (`(sbd)`, `[aud]`, `- AUD`). Musical brackets such as
+  `(Part II)` and `>` stay. The same cleaning runs on the titles sent to a Sonos queue.
+- A Tapes row names the kind of recording (`SOUNDBOARD`, `MATRIX`, `AUDIENCE`, `FM`, `WEBCAST`, or `RECORDING` when
+  unknown). Under it, a tape with reviews shows 5 drawn stars (full, half or empty, rounded to the nearest half) and
+  the review count, then the rest of the name. A tape with no rating shows no stars.
+- Chips on Playing: `SBD` for a soundboard, `MTX` for a matrix. `FLAC` shows only when the Sonos room was sent FLAC
+  files. When the screen is short of room the chips drop in this order: `FLAC`, `MTX`, `SBD`.
 
 ### Look at the screens
 
@@ -660,6 +668,9 @@ Any other control closes a notice and does nothing else.
 
 ### Players
 
+With a saved Sonos room, `ui-player` waits for the network, then looks for the room 3 times (about 10 s each) before it
+falls back to the box's jack and the `SONOS` notice. With no saved room it starts on the jack at once.
+
 Both players have `jump_to(index)`: track `index` from 0:00, clamped to the show. `SonosPlayer` also keeps a skip trust
 window and a network-free `progress()`, which `PlayerAdapter` reads for the position. See `docs/ARCHITECTURE.md`
 (Players). The classic screen gets the trust window too, because `sonos.py` is shared.
@@ -674,7 +685,8 @@ handler returns in a few milliseconds even when the player is stuck.
 | `ui-app` | Reads the input queue (50 ms timeout) and the inbox of the workers, runs `Controller.handle` and `step`, posts to the renderer. An error logs one line and calls `os._exit(1)`, so systemd restarts the program. The main thread waits on it |
 | `ui-player` | Runs every player call in order, reads the position every 1 s when idle, and does the archive reads under `archive_lock`. The menus add `switch`, `artist`, `halt` and `power` |
 | `ui-menu` | The menus' slow work, in its own queue: speaker discovery, the Info reads, the update check, the Visuals save |
-| `ui-loader` | Waits for an address, loads the archive with a progress callback, builds the Dial snapshot and the date model, wires the knobs and input, starts the updater, then ends |
+| `ui-loader` | Waits for an address, loads the archive with a progress callback, builds the Dial snapshot and the date model, wires the knobs and input, starts the updater and the refresh, then ends |
+| `ui-refresh` | Once after the archive loads: refreshes the downloaded show lists in the background and swaps them in while no show plays, then ends. A failure is logged and the old lists stay |
 | `ui-renderer` | The renderer. `on_slow_scene` only puts a message in the inbox |
 | `ui-prebuild` | Builds the pre-built frames, one at a time |
 | `wifi-setup`, `wifi-web` | The Wi-Fi setup machine (menu start; at boot it runs on `ui-loader`) and the phone page's server. They post `("wifi", ...)` messages and never draw; see "The phone page: adding a page" |
@@ -801,6 +813,10 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
   (S21i); a setup that began at boot has no Stop.
 - **Saving.** `optionsfile.update_options` changes only the keys it is given, keeps every other key and its type, and
   writes a temp file, `fsync`, then `os.replace`. `adapters.save_state` writes the same way.
+
+- **Tapes list (GZ-D-027).** Tapes rows name the recording kind and show 5 drawn stars with the review count. Chips are
+  `SBD` or `MTX` by kind, and `FLAC` only when the Sonos room was sent FLAC. The box picks the first tape of a date by
+  kind (soundboard and matrix first), then by a rating weighed against a fixed 3.5, so one lone high rating does not win.
 
 The speaker switch, the skip rule and the pre-built frames are also described in `docs/ARCHITECTURE.md`.
 

@@ -87,6 +87,7 @@ class Tape:
     room: str = ""
     tapes: int = 1
     index: int = 0  # the tape's row among the date's tapes; `shownum` is the artist's number
+    mtx: bool = False
 
 
 @dataclass
@@ -101,7 +102,7 @@ class _Burst:
 # `tape` is the row picked from the tape list, or None when the artist number (`shownum`) is the whole key.
 Loading = namedtuple("Loading", "iso shownum started tape", defaults=(None,))
 Notice = namedtuple("Notice", "kind left until")  # the screen it came from, and when it ends (None: never)
-TapeList = namedtuple("TapeList", "iso ids sel left playing")
+TapeList = namedtuple("TapeList", "iso ids sel left playing rows", defaults=(None,))
 SETUP_TITLE = ("WI-FI", "SETUP")  # the title of the Wi-Fi setup screens that turn the record
 
 
@@ -139,10 +140,11 @@ class Controller:
     TURN = {}
 
     def __init__(self, renderer, clock, lookup, settings=None, today=datetime.date.today, tapes_of=None, rng=None,
-                 pre_for=None, artists_of=None, pre_ahead=None):
+                 pre_for=None, artists_of=None, pre_ahead=None, tape_rows=None):
         self.renderer, self.clock, self.lookup, self.today = renderer, clock, lookup, today
         self.pre_for, self.pre_ahead = pre_for, pre_ahead
         self.artists_of = artists_of  # iso -> the artist of each tape row, so a tape of another band shows its band
+        self.tape_rows = tape_rows  # iso -> (kind, stars, reviews) per tape row, or None until the date is read
         self._power_at = None  # when ShutDown has run its course and the power-off may go; Restart: the earliest reboot
         self._restart = None  # (Restart screen posted at the confirm, when to reboot without it) until the reboot goes
         self._restart_shown = False  # the renderer reported that screen on the panel
@@ -663,7 +665,7 @@ class Controller:
         title = t.titles[self.track] if 0 <= self.track < len(t.titles) else ""
         return ShowView(t.collection, (t.date.month, t.date.day, t.date.year), t.venue, title, self.track + 1,
                         max(1, len(t.titles)), frac if frac is not None else 0.0, t.sbd, t.flac, t.room,
-                        self.offline, t.tapes)
+                        self.offline, t.tapes, mtx=t.mtx)
 
     def _shown_pos(self, now):
         if self.play_state == "play" and not self.offline and self._known:
@@ -812,7 +814,9 @@ class Controller:
             return
         playing = self.tape.index if self.tape and self.tape.date.isoformat() == iso else None
         sel = playing if playing is not None and playing < len(ids) else 0
-        self._tapes = TapeList(iso, ids, sel, left, playing)
+        rows = self.tape_rows(iso) if self.tape_rows is not None else None
+        rows = rows if rows is not None and len(rows) == len(ids) else None
+        self._tapes = TapeList(iso, ids, sel, left, playing, rows)
         self._enter("tapes")
         self._post_tapes()
 
@@ -820,7 +824,7 @@ class Controller:
         t = self._tapes
         row = min(t.sel, len(t.ids) - 1)
         acc = theme.band(self._row_collection(t.iso, row, self.lookup(t.iso, row)[0]), self.bands)[1]
-        self._post(Static("Tapes", lambda: screens.tape_list(t.ids, t.sel, acc, t.playing)), knob=knob)
+        self._post(Static("Tapes", lambda: screens.tape_list(t.ids, t.sel, acc, t.playing, rows=t.rows)), knob=knob)
 
     def _tapes_turn(self, e, now):
         t = self._tapes

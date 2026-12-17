@@ -1,0 +1,974 @@
+[
+  {
+    "identifier": "20240413_20240413_1941",
+    "date": "2015-06-12T00:00:00Z",
+    "avg_rating": 5,
+    "num_reviews": 2,
+    "num_favorites": 1,
+    "stars": 5,
+    "downloads": 2378,
+    "files_count": 78,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "SHNtool MD5 Checksums",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "FOB > Taped from in front of the soundboard, about 10 feet high",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-04-13T19:42:55Z",
+    "venue": "Great Stage Park, Manchester, TN, USA",
+    "coverage": "Manchester, TN, Bonnaroo 2015"
+  },
+  {
+    "identifier": "KGTLW2024-08-30.flac.24",
+    "date": "2024-08-30T00:00:00Z",
+    "num_favorites": 1,
+    "downloads": 4670,
+    "files_count": 89,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree",
+      "teamdirtysouth"
+    ],
+    "subject": [
+      "Live concert",
+      "Team Dirty South"
+    ],
+    "type": "sound",
+    "addeddate": "2024-08-31T16:26:54Z",
+    "venue": "Harrah's Cherokee Center Asheville",
+    "coverage": "Asheville, NC"
+  },
+  {
+    "identifier": "kg2022-10-10",
+    "date": "2022-10-10T00:00:00Z",
+    "num_favorites": 4,
+    "downloads": 7953,
+    "files_count": 289,
+    "format": [
+      "Columbia Peaks",
+      "DjVuTXT",
+      "Djvu XML",
+      "Flac",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "OCR Page Index",
+      "OCR Search Text",
+      "PNG",
+      "Page Numbers JSON",
+      "Scandata",
+      "Single Page Processed JP2 ZIP",
+      "Spectrogram",
+      "Text",
+      "Text PDF",
+      "VBR MP3",
+      "WAVE",
+      "chOCR",
+      "hOCR"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree",
+      "stream_only"
+    ],
+    "source": "SBD > WAV",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2023-02-08T17:55:44Z",
+    "venue": "Red Rocks Amphitheater",
+    "coverage": "Morrison, CO"
+  },
+  {
+    "identifier": "kglw2014-10-13.multitrack.flac",
+    "date": "2014-10-13T00:00:00Z",
+    "num_favorites": 4,
+    "downloads": 2761,
+    "files_count": 55,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree",
+      "NYCTaper",
+      "audio_music"
+    ],
+    "source": "Multitrack Soundboard (engineered and recorded by Devin Foley) > Devin mix Wav files + Room mic wav files",
+    "subject": [
+      "Live concert",
+      "kgatlw"
+    ],
+    "type": "sound",
+    "addeddate": "2022-08-31T01:03:34Z",
+    "venue": "Babys All Right",
+    "coverage": "Brooklyn, NY"
+  },
+  {
+    "identifier": "kglw2015-06-19",
+    "date": "2015-06-19T00:00:00Z",
+    "avg_rating": 5,
+    "num_reviews": 2,
+    "num_favorites": 6,
+    "stars": 5,
+    "downloads": 4539,
+    "files_count": 62,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Derivation Rules",
+      "Flac",
+      "Item Image",
+      "Item Tile",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3",
+      "ZIP"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "NYCTaper",
+      "etree"
+    ],
+    "source": "SBD / CCM4(U) > 744T",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2022-09-02T16:02:24Z",
+    "venue": "Bowery Ballroom",
+    "coverage": "New York, U.S.A."
+  },
+  {
+    "identifier": "kglw2015-09-12.sbd-mk41v.flac1644",
+    "date": "2015-09-12T00:00:00Z",
+    "avg_rating": 5,
+    "num_reviews": 1,
+    "num_favorites": 7,
+    "stars": 5,
+    "downloads": 3015,
+    "files_count": 80,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "SHNtool MD5 Checksums",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "NYCTaper",
+      "etree"
+    ],
+    "source": "Schoeps MK41V (LOC, PAS)>KCY>Z-PFA + Soundboard (engineer: Jack)>>Roland R-26>2x24bit/48kHz WAV",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2022-11-03T19:51:57Z",
+    "venue": "Pour House",
+    "coverage": "Raleigh, NC"
+  },
+  {
+    "identifier": "kglw2016-05-06.ck950sbd.matrix.tds.flac24",
+    "date": "2016-05-06T00:00:00Z",
+    "num_favorites": 4,
+    "downloads": 2867,
+    "files_count": 73,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree",
+      "teamdirtysouth",
+      "audio_music"
+    ],
+    "source": "SDHC> Macbook Air>Audacity>Fission",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2022-10-30T21:51:47Z",
+    "venue": "The Grey Eagle",
+    "coverage": "Asheville, NC"
+  },
+  {
+    "identifier": "kglw2016-05-23",
+    "date": "2016-05-23T00:00:00Z",
+    "num_favorites": 1,
+    "downloads": 497,
+    "files_count": 97,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3",
+      "WAVE"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "AUD > Schoeps CCM4s > Tinybox > Sony PCM-M10 > WAVE (16/48) > Audacity",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2025-02-02T02:03:06Z",
+    "venue": "The New Parish",
+    "coverage": "Oakland, CA"
+  },
+  {
+    "identifier": "kglw2016-05-23.ccm4.flac16",
+    "date": "2016-05-23T00:00:00Z",
+    "avg_rating": 4,
+    "num_reviews": 4,
+    "num_favorites": 7,
+    "stars": [
+      0,
+      4
+    ],
+    "downloads": 1969,
+    "files_count": 55,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "Schoeps CCM4s > Tinybox > Sony PCM-M10 > WAVE (16/48)",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2022-10-10T00:51:47Z",
+    "venue": "The New Parish",
+    "coverage": "Oakland CA"
+  },
+  {
+    "identifier": "kglw2022-10-02",
+    "date": "2022-10-02T00:00:00Z",
+    "avg_rating": 5,
+    "num_reviews": 2,
+    "num_favorites": 36,
+    "stars": 5,
+    "downloads": 15463,
+    "files_count": 149,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Rich Text Format",
+      "Spectrogram",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2022-10-03T23:56:18Z",
+    "venue": "William Randolph Hearst Greek Theatre"
+  },
+  {
+    "identifier": "kglw2022-10-02.MC59",
+    "date": "2022-10-02T00:00:00Z",
+    "num_favorites": 3,
+    "downloads": 2762,
+    "files_count": 142,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "Nevaton MC59/W > Sound Devices MixPre-6 II (32/96) (behind soundboard, center, PAS)",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2022-10-08T19:32:17Z",
+    "venue": "The William Randolph Hearst Greek Theatre",
+    "coverage": "Berkeley, CA"
+  },
+  {
+    "identifier": "kglw2022-10-02.R07",
+    "date": "2022-10-02T00:00:00Z",
+    "avg_rating": 4,
+    "num_reviews": 1,
+    "stars": 4,
+    "downloads": 839,
+    "files_count": 197,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Item Tile",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "Roland R07",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2022-10-06T17:57:41Z",
+    "venue": "Greek Theater",
+    "coverage": "Berkeley, CA"
+  },
+  {
+    "identifier": "kglw2022-10-02.adk",
+    "date": "2022-10-02T00:00:00Z",
+    "num_favorites": 3,
+    "downloads": 1689,
+    "files_count": 140,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Item Tile",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2022-10-04T22:50:10Z",
+    "venue": "William Randolph Hearst Greek Theatre"
+  },
+  {
+    "identifier": "kglw2022-10-02.schoeps",
+    "date": "2022-10-02T00:00:00Z",
+    "avg_rating": 4,
+    "num_reviews": 1,
+    "num_favorites": 2,
+    "stars": 4,
+    "downloads": 1835,
+    "files_count": 150,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "\"Probably Schoeps in a hat down front\" - Unknown audience recording > 24/48 WAV by Anonymous",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2022-10-26T15:13:46Z",
+    "venue": "Greek Theater",
+    "coverage": "Berkeley, CA"
+  },
+  {
+    "identifier": "kglw2022-10-04.aud.flac24",
+    "date": "2022-10-04T00:00:00Z",
+    "avg_rating": 0,
+    "num_reviews": 2,
+    "num_favorites": 5,
+    "stars": 0,
+    "downloads": 3706,
+    "files_count": 76,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Item Tile",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "Zoom H4n Pro > SanDisk Extreme Plus 32GB SDHC",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2022-10-10T07:26:55Z",
+    "venue": "Roseland Theater",
+    "coverage": "Portland, Oregon"
+  },
+  {
+    "identifier": "kglw2022-10-05",
+    "date": "2022-10-05T00:00:00Z",
+    "avg_rating": 4.67,
+    "num_reviews": 4,
+    "num_favorites": 12,
+    "stars": [
+      0,
+      4,
+      5
+    ],
+    "downloads": 4438,
+    "files_count": 100,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "2x IEM (in ear monitor) > A10",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2022-10-26T14:14:06Z",
+    "venue": "PNE Forum",
+    "coverage": "Vancouver, British Columbia, Canada"
+  },
+  {
+    "identifier": "kglw2022-10-10.bootlegger",
+    "date": "2022-10-10T00:00:00Z",
+    "avg_rating": 3.5,
+    "num_reviews": 2,
+    "num_favorites": 28,
+    "stars": [
+      2,
+      5
+    ],
+    "downloads": 11331,
+    "files_count": 564,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Item Tile",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "VBR MP3",
+      "WAVE"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2023-01-25T06:21:53Z",
+    "venue": "Red Rocks Amphitheatre",
+    "coverage": "Morrison, Colorado"
+  },
+  {
+    "identifier": "kglw2024-08-23.dank_202408",
+    "date": "2024-08-23T00:00:00Z",
+    "downloads": 564,
+    "files_count": 95,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Item Tile",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "Neumann km184 + zoom shotgun matrix 24/48",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-08-29T09:02:59Z",
+    "venue": "Aretha Franklin Amphitheatre",
+    "coverage": "Detroit, MI"
+  },
+  {
+    "identifier": "kglw2024-08-23.mysteryjackofficial",
+    "date": "2024-08-23T00:00:00Z",
+    "num_favorites": 2,
+    "downloads": 1135,
+    "files_count": 113,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "AUD- Source: Chopped/Modded Nakamichi CM700 microphones>mini XLR>Audio Technica battery boxes>XLR>Tascam DR40X",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-08-28T02:47:36Z",
+    "venue": "Aretha Franklin Amphitheatre",
+    "coverage": "Detroit, MI"
+  },
+  {
+    "identifier": "kglw2024-08-28",
+    "date": "2024-08-28T00:00:00Z",
+    "downloads": 761,
+    "files_count": 117,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "DAUD > FOB",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-09-01T22:49:05Z",
+    "venue": "Brown's Island",
+    "coverage": "Richmond, Virginia"
+  },
+  {
+    "identifier": "kglw2024-08-28.mtx.flac16",
+    "date": "2024-08-28T00:00:00Z",
+    "num_favorites": 2,
+    "downloads": 888,
+    "files_count": 79,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "Schoeps mk4/mk8 > vms02ib > mp6 & Schoeps mk21 > kc5 > cmc6 > m248 > mp6",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-08-30T13:12:41Z",
+    "venue": "Brown's Island - Richmond, VA",
+    "coverage": "Brown's Island - Richmond, VA"
+  },
+  {
+    "identifier": "kglw2024-08-30",
+    "date": "2024-08-30T00:00:00Z",
+    "downloads": 280,
+    "files_count": 94,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "teamdirtysouth",
+      "etree"
+    ],
+    "source": "ccm41v>femto>sd744 24/48",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2026-06-24T23:29:19Z",
+    "venue": "Explore Asheville Arena",
+    "coverage": "Asheville, NC"
+  },
+  {
+    "identifier": "kglw2024-08-30.YT",
+    "date": "2024-08-30T00:00:00Z",
+    "downloads": 75,
+    "files_count": 151,
+    "format": [
+      "Archive BitTorrent",
+      "Item Tile",
+      "MPEG4",
+      "Metadata",
+      "Thumbnail"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "SBD",
+    "subject": "Live concert",
+    "type": [
+      "sound",
+      "video"
+    ],
+    "addeddate": "2024-09-07T18:38:34Z",
+    "venue": "ExploreAsheville.com Arena",
+    "coverage": "Asheville, NC"
+  },
+  {
+    "identifier": "kglw2024-08-30.bandcampbootlegger",
+    "date": "2024-08-30T00:00:00Z",
+    "downloads": 1546,
+    "files_count": 85,
+    "format": [
+      "Columbia Peaks",
+      "Flac",
+      "Item Tile",
+      "JPEG",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree",
+      "stream_only"
+    ],
+    "source": "SBD",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-09-07T14:24:29Z",
+    "venue": "ExploreAsheville​.​com Arena",
+    "coverage": "Asheville, NC"
+  },
+  {
+    "identifier": "kglw2024-08-30.mysteryjackofficial",
+    "date": "2024-08-30T00:00:00Z",
+    "downloads": 1351,
+    "files_count": 93,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "Source: AUD- Church Audio CA14 microphones> Sound Professionals 9v battery box> Roland R-07 digital recorder",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-09-01T22:34:50Z",
+    "venue": "Harrah's Cherokee Center",
+    "coverage": "Asheville, NC"
+  },
+  {
+    "identifier": "kglw2024-09-01",
+    "date": "2024-09-01T00:00:00Z",
+    "num_favorites": 8,
+    "downloads": 9177,
+    "files_count": 175,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Item Tile",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "VBR MP3",
+      "WAVE"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-09-03T01:54:13Z",
+    "venue": "Huntington Bank Pavilion",
+    "coverage": "Chicago, Illinois"
+  },
+  {
+    "identifier": "kglw2024-09-01.SBD",
+    "date": "2024-09-01T00:00:00Z",
+    "num_favorites": 2,
+    "downloads": 2792,
+    "files_count": 145,
+    "format": [
+      "Columbia Peaks",
+      "Flac",
+      "Item Tile",
+      "JPEG",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree",
+      "stream_only"
+    ],
+    "source": "SBD",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-09-07T14:59:56Z",
+    "venue": "Northerly Island",
+    "coverage": "Chicago, IL, USA"
+  },
+  {
+    "identifier": "kglw2024-09-01.SP-CMC-2",
+    "date": "2024-09-01T00:00:00Z",
+    "num_favorites": 1,
+    "downloads": 764,
+    "files_count": 183,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Item Tile",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "SP-CMC-2 > SP-SPSB-10 > Roland R-07 (24/96 WAV) > microSD",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-09-15T20:58:49Z",
+    "venue": "Huntington Bank Pavilion at Northerly Island",
+    "coverage": "Chicago, IL"
+  },
+  {
+    "identifier": "kglw2024-09-01.ToraTapesAUD",
+    "date": "2024-09-01T00:00:00Z",
+    "downloads": 674,
+    "files_count": 176,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "VBR MP3",
+      "WAVE"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "AUD > WAV",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-10-08T07:24:20Z",
+    "venue": "Northerly Island",
+    "coverage": "Chicago, Illinois, USA"
+  },
+  {
+    "identifier": "kglw2024-09-01.ToraTapesMX",
+    "date": "2024-09-01T00:00:00Z",
+    "num_favorites": 1,
+    "downloads": 1164,
+    "files_count": 176,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "VBR MP3",
+      "WAVE"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "AUD+SBD > WAV",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-10-08T07:24:21Z",
+    "venue": "Northerly Island",
+    "coverage": "Chicago, Illinois, USA"
+  },
+  {
+    "identifier": "kglw2024-09-01.mk21.flac24",
+    "date": "2024-09-01T00:00:00Z",
+    "num_favorites": 1,
+    "downloads": 1154,
+    "files_count": 152,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Flac",
+      "Item Tile",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "KingGizzardAndTheLizardWizard",
+      "etree"
+    ],
+    "source": "Schoeps mk21 (FOB/ORTF wide) > kcy > Sonosax SX-M2/LS2 > Sony M10 (24/96)",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2024-09-04T20:53:46Z",
+    "venue": "Huntington Bank Pavilion at Northerly Island",
+    "coverage": "Chicago, IL"
+  }
+]

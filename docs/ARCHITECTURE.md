@@ -25,7 +25,7 @@ Style: technical only, short bullets, function names over line numbers. Files ar
 With `UI` `gizz`, step 3 imports `ui/app.py` instead, and `app.main(parms)` runs the program. Importing it builds nothing.
 
 1. Read `ui.json`, hand the band overrides to `theme`, build the board with `mdy_bounds=None` and `with_screen=False`, build `Display` (brightness from the settings), `Renderer` and `Builder`. Start the renderer, then the app threads. The boot screen shows.
-2. `ui-loader` waits for an address (`Setup.boot`, see "Wi-Fi setup"; plain polling when no setup is wired), loads `Archivary` with a progress callback, builds the Dial snapshot, calls `setup_knobs`, then builds `GpioInput` (so the controls are dead until then), starts `Archivary_Updater` if enabled, and ends.
+2. `ui-loader` waits for an address (`Setup.boot`, see "Wi-Fi setup"; plain polling when no setup is wired), loads `Archivary` with a progress callback, builds the Dial snapshot, calls `setup_knobs`, then builds `GpioInput` (so the controls are dead until then), posts the address and sets `_net`, starts `Archivary_Updater` if enabled, starts `ui-refresh`, and ends. `ui-player` with a saved Sonos room waits on `_net` before it looks for the room.
 3. `ui-app` opens the Dial at the saved show (nothing plays by itself). `updater.record_health()` runs once, after the first Dial or Spin frame is drawn, and the rollback notice is read.
 4. The main thread joins `ui-app`. An error in it logs one line and calls `os._exit(1)`, as `run_event_loop` does.
 
@@ -35,6 +35,7 @@ Classic: changing artist or speaker saves the options and replaces the process w
 
 - `config` and `utils` import each other. Import `config` first; `utils` first fails.
 - `controls` imports `Archivary` and `config`. `sonos` imports `Archivary` and `GD`. `livemusic` imports them all.
+- `showdata` imports `math`, `re`, `unicodedata` and `collections` only. It knows no tape, option or file: callers pass plain values. `Archivary` and `sonos` import it, and so does `ui/text.py` (the one `ui` file that may). An AST test checks all of this.
 - `ui` modules import nothing from the rest of the package, except `ui/app.py` and `ui/adapters.py`: they import `config`, `sonos`, `updater` and, inside functions, `controls`, `GD` and `Archivary`. A test (`import_bound`) checks module-level imports in every `ui` file. Nothing in `ui` imports `livemusic`. `viz` imports `scenes` inside functions to avoid a circle.
 - `timemachine/wifi/` imports the standard library, `segno` (only in `qr.py`) and its own modules, never `timemachine.ui`. Only `ui/app.py` imports it; `states`, `menus` and `screens` get setup facts, even the QR, as data.
 - `menus` imports the standard library and `timemachine.ui` only, and never `states` at module level. `optionsfile` imports the standard library only; `config` re-exports it, and `tools/ui_switch.py` loads it by file path.
@@ -58,6 +59,7 @@ Classic: changing artist or speaker saves the options and replaces the process w
 | `ui-app` | `UI` `gizz` only: reads the input queue and the workers' inbox, runs `Controller`, posts to the renderer. Never waits on the network, the player, a file or `archive_lock` |
 | `ui-player` | `UI` `gizz` only: every player call in order, the position read every 1 s, and archive reads under `archive_lock` |
 | `ui-loader` | `UI` `gizz` only: address, archive, knobs, input, updater; then it ends |
+| `ui-refresh` | `UI` `gizz` only: refreshes the downloaded show lists once per boot; downloads outside `archive_lock`, swaps under it while no show plays; then it ends |
 | `ui-menu` | `UI` `gizz` only: the menus' slow work in its own queue: speaker discovery, Info reads, the update check and follow, the Visuals save. Never the player |
 | `ui-prebuild` | `UI` `gizz` only: builds the pre-built transition frames, one at a time, at lower priority |
 | `wifi-setup` | `UI` `gizz` only: the Wi-Fi setup machine when the menu starts it (at boot it runs on `ui-loader`). Posts `("wifi", ...)` messages; never draws |
@@ -65,7 +67,7 @@ Classic: changing artist or speaker saves the options and replaces the process w
 | `ui-input-tick` | the input model's timer, started by `GpioInput` |
 
 - All the `ui-` threads (`ui-menu` included) are daemons. With `UI` `gizz` the main thread joins `ui-app`, and `Archivary_Updater` is started as a daemon with no screen.
-- `archive_lock` (an app-owned `threading.Lock`) is the lock passed to `Archivary_Updater`, wrapped in `adapters.OwnedLock`. `ui-loader` and `ui-player` hold it for archive reads. `ui-app` never takes it, and reads only a Dial snapshot that `ui-player` rebuilds under the lock when the updater has finished. The updater releases in a `finally` even after a timed-out acquire; `OwnedLock` makes that release do nothing for a thread that never got the lock.
+- `archive_lock` (an app-owned `threading.Lock`) is the lock passed to `Archivary_Updater`, wrapped in `adapters.OwnedLock`. `ui-loader` and `ui-player` hold it for archive reads. `ui-refresh` takes it only to swap and reload; `ui-player` rebuilds the Dial snapshot when the refresh has finished, as after an update. `ui-app` never takes it, and reads only a Dial snapshot that `ui-player` rebuilds under the lock when the updater has finished. The updater releases in a `finally` even after a timed-out acquire; `OwnedLock` makes that release do nothing for a thread that never got the lock.
 - `Controller` has no lock of its own. The app serialises calls into it with one private lock.
 - Classic button presses pass a 120 ms `PressGuard` (`ui/input.py`) before their handler. A second press of the same button inside 120 ms is dropped.
 - Never block in a gpiozero callback. It freezes every knob and button. Wrap new button handlers in `@button_handler`.
@@ -91,6 +93,8 @@ Classic: changing artist or speaker saves the options and replaces the process w
 | `~/.timemachine_options.txt` | options, JSON; only upper-case keys are saved; can hold Plex login details. `UI` (`classic` or `gizz`) is written by `tools/ui_switch.py`; a missing key means `gizz`, and nothing writes the default |
 | `<package>/metadata/etree_state.json` | last show, track and volume; both screens read and write the same format |
 | `<package>/metadata/<collection>_ids/` | downloaded show lists, one file per period |
+| `<package>/metadata/<collection>_ids.refresh`, `.old`, `.failed` | a refresh in progress: the new lists, the old lists kept until the reload works, a folder that failed. Only a crash leaves one; the next load puts things right |
+| `<package>/metadata/<collection>_ids/fields-v2` | marker file: the lists hold the venue and coverage fields. A folder without it is refreshed once |
 | `~/.etree_collection_names.json` | archive.org collection names |
 | `~/.gizzstream/ui.json` | the new screen's settings and band overrides, JSON; written by temp file and `os.replace`; optional |
 | `~/.knob_sense`, `~/.screen_desc` | knob direction; screen quirks (`bgr`, `psychedelic_row`) |
@@ -126,6 +130,8 @@ Code: `timemachine/updater.py`, console command `gizzstream-update`. Not `Archiv
 
 - `Archivary` splits the `COLLECTIONS` option: `Phish` to `PhishinArchive`, `Local_*` to `LocalArchive`, `Plex_*` to `PlexArchive`, anything else to `GDArchive` (archive.org).
 - It merges them into `tape_dates` (ISO date to a list of tapes) and `dates` (sorted). `best_tape` takes the first.
+- `GDArchive` orders each date with `showdata.rank`: recording kind first (soundboard and matrix, then FM, then audience and unknown, then webcast), then a rating weighed against a fixed prior of 3.5 (`(n*avg + 2*3.5) / (n + 2)`, no stars counts as 3.5), then favourites, lossless, downloads and identifier. A lower tier with 3 or more starred reviews and a rating a full point above the top tier's best goes first. Kind comes from `showdata.classify` (identifier tokens and the source text). Each date also gets one cleaned venue line (`showdata.place`). Classic gets both through `Archivary` alone.
+- **Id refresh (`UI` `gizz` only).** A `<collection>_ids` folder without the `fields-v2` marker is downloaded again into `<collection>_ids.refresh` (60 s per request). It is used only if every old period file is there, every file parses with the keys `load_current_tapes` reads, and the count is at least 98% of the old one. The swap waits while a show plays (polls every 30 s); under `archive_lock` the folder is renamed to `.old`, the new one put in place and `reload_from_disk` builds tapes, dates and order before it assigns any. Any failure puts `.old` back. `recover_id_dir` fixes a folder left by a crash at the next load.
 - Each source subclasses `BaseTapeDownloader`, `BaseArchive`, `BaseTape` and `BaseTrack`. A new source needs all four roles and a branch in `Archivary.__init__`.
 - Track lists load on first use of `tape.tracks()`, which may use the network.
 - Set breaks are silent tracks inserted from `set_breaks.csv`, so track numbers include them.
@@ -134,6 +140,8 @@ Code: `timemachine/updater.py`, console command `gizzstream-update`. Not `Archiv
 
 - `GDPlayer` (a python-mpv `MPV`) plays on the box. `SonosPlayer` offers the same calls to a room through SoCo. They share **no base class**: a method the app calls must exist on both.
 - `sonos.choose_player` returns the box player if no room is set, the room is not found in 10 s, or `SonosPlayer` cannot be built.
+- The new screen (`ui/app.py`) with a saved room waits for the network, tries `choose_player` 3 times (padded to 10 s each, ending on stop), then builds the jack once and shows the `SONOS` notice. No room: the jack at once.
+- Sonos queue titles go through `showdata.clean_track`, with the track's number from the show.
 - Build `GDPlayer` only when needed. Building it runs `sudo service pulseaudio stop`.
 - `SonosPlayer`: commands run one at a time under `_lock`. The screen loop reads remembered values and must never touch the network. Polls overtaken by a command are dropped.
 - Some mpv calls do nothing on Sonos: setting properties, audio device, waiting for a property, event callbacks.
@@ -211,7 +219,8 @@ Built and tested. With `UI` `gizz` (the default) the box runs it through `ui/app
 - `test/test_ui_app.py` holds the tests of the app, in keys named `test_<key>__<detail>`. `test/ui_fakes.py` holds the shared fakes (board and `Gpio`, a recording renderer, a blocking player, the app clock); it is a helper, not a test file. Tests drive `Controller.handle` and `step(now)` with the fake clock. Only the `r1` tests use the real `ui-app` and `ui-player` threads.
 - `main.py` cannot be imported in a test, so `config.pick_ui` is tested instead. `tools/ui_switch.py` takes an injectable `run`, so no test runs `sudo`; tests set `HOME` to a temp folder.
 - The skip window's tests are in `test_ui_app.py` and `test_ui_menus.py` (`skips`), with a room that lags 3 s. `test/test_ui_menus.py` also holds the menu tests, in keys named `test_<key>__<detail>`; its `classic` key reuses `MenuRun` from `test_sonos.py`. The menu rig is in `test/ui_fakes.py`.
-- An AST test (`import_bound`) fails if a `ui` file (`menus.py` and `optionsfile.py` included) imports outside the allowed set at module level, or any `ui` file imports `livemusic`.
+- An AST test (`import_bound`) fails if a `ui` file (`menus.py` and `optionsfile.py` included) imports outside the allowed set at module level, or any `ui` file imports `livemusic`. `ui/text.py` may import `timemachine.showdata`, no other file may.
+- `test/test_showdata.py`, `test/test_best_tape.py` and `test/test_best_tape_app.py` hold the ranking, the id refresh and the Sonos wait. Their records are real archive.org scrapes in `test/fixtures/best_tape/`; no test uses the network.
 - `test_archivary.py` runs `sudo`, uses the network and deletes cached tape data. It needs `GIZZ_ARCHIVE_TESTS=1`.
 - Fakes do not prove the hardware works. The owner checks that on a box.
 
@@ -226,3 +235,5 @@ Built and tested. With `UI` `gizz` (the default) the box runs it through `ui/app
 - **The Stop hold starts an update.** Holding Stop about 5 s starts `gizzstream-update` through its unit (`stop_button_longpress`), as Menu > Update code does. The Month hold is no longer connected; `month_button_longpress` stays in `livemusic.py`, unused.
 - **`update.sh` contains a phish.in API key.** Do not copy it into docs, logs or reports.
 - **Broad `except` blocks hide failures** across the older code. A default value may be a swallowed error.
+- **A double fault in an id swap keeps the new folder.** If the reload after a swap fails and putting the old folder back also fails, the new marked folder stays with `.old` beside it. The next boot keeps the new folder and drops `.old`.
+- **Play waits while ids are swapping.** The reload runs under the archive lock, so a Play pressed then waits for it. On a Pi that is seconds.

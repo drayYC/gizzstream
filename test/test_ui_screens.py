@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont, features
 
+from timemachine import showdata
 from timemachine.ui import records, screens, text, theme
 
 from . import ui_samples
@@ -195,7 +196,7 @@ HARDWARE_MODULES = "board,digitalio,adafruit_rgb_display,gpiozero,mpv,spidev,RPi
 
 # What each module may import, read from its source: nothing from the app, the player or the clock.
 ALLOWED_IMPORTS = {
-    "text": {"re", "unicodedata", "timemachine.ui.theme"},
+    "text": {"timemachine.showdata", "timemachine.ui.theme"},
     # "timemachine.ui" stands for `from timemachine.ui import viz`.
     "screens": {
         "math", "dataclasses", "numpy", "PIL", "timemachine.ui",
@@ -227,7 +228,9 @@ theme = sys.modules.get("timemachine.ui.theme")
 assert theme is None or not theme._fonts, "a font was loaded"
 records = sys.modules.get("timemachine.ui.records")
 assert records is None or not records._art, "art was made"
-others = sorted(n for n in sys.modules if n.startswith("timemachine.") and not n.startswith("timemachine.ui"))
+# showdata is the one module outside ui that text may load: pure, standard library only.
+others = sorted(n for n in sys.modules if n.startswith("timemachine.") and not n.startswith("timemachine.ui")
+                and n != "timemachine.showdata")
 assert not others, "other timemachine modules loaded: %s" % others
 print("ok")
 """
@@ -365,7 +368,7 @@ N = 7
         pytest.param("gd1977-05-08s2t02 - 02 dark star.shn", "Dark star", id="prefix-then-number-then-capital"),
         pytest.param("ph951231d1t01 punch you in the eye.flac", "Punch you in the eye", id="date-without-separators"),
         pytest.param("gd1977-05-08d1t02.flac", "Track 7", id="prefix-is-the-whole-title"),
-        pytest.param("gd1977-05-08.mp3", "gd1977-05-08", id="date-without-track-token-stays"),
+        pytest.param("gd1977-05-08.mp3", "Track 7", id="file-code-only-is-nameless"),
         pytest.param("Live 1977-05-08", "Live 1977-05-08", id="date-not-glued-to-a-name"),
         pytest.param("Sugaree (http://archive.org/x.mp3)", "Sugaree", id="url-in-brackets"),
         pytest.param("Sugaree - www.archive.org", "Sugaree", id="url-at-the-end"),
@@ -451,13 +454,15 @@ def test_clean_track__time_bound():
 # --- tape_row -----------------------------------------------------------------------------
 
 
-def test_tape_row__the_table_of_sources():
-    assert text.SOURCES == {
+def test_tape_row__the_names_are_the_kind_names():
+    assert text.KIND_NAMES == showdata.KIND_NAMES
+    assert showdata.KIND_NAMES == {
         "sbd": "SOUNDBOARD",
-        "aud": "AUDIENCE",
-        "mtx": "MATRIX",
         "matrix": "MATRIX",
-        "fm": "FM BROADCAST",
+        "aud": "AUDIENCE",
+        "fm": "FM",
+        "webcast": "WEBCAST",
+        "unknown": "RECORDING",
     }
 
 
@@ -468,11 +473,11 @@ def test_tape_row__the_table_of_sources():
         pytest.param("gd77.aud.smith.1234.flac16", ("AUDIENCE", "smith.1234.flac16"), id="aud"),
         pytest.param("gd77.mtx.jones.77", ("MATRIX", "jones.77"), id="mtx"),
         pytest.param("gd77.matrix.jones.77", ("MATRIX", "jones.77"), id="matrix"),
-        pytest.param("gd77.fm.radio.5", ("FM BROADCAST", "radio.5"), id="fm"),
+        pytest.param("gd77.fm.radio.5", ("FM", "radio.5"), id="fm"),
         pytest.param("GD77.SBD.Hicks.4982", ("SOUNDBOARD", "Hicks.4982"), id="upper-case-sbd"),
         pytest.param("gd77.Matrix.x", ("MATRIX", "x"), id="mixed-case-matrix"),
         pytest.param("gd77.hicks.4982.shnf", ("RECORDING", "hicks.4982.shnf"), id="no-source-token"),
-        pytest.param("gd77.sbd.aud.x", ("SOUNDBOARD", "x"), id="first-source-token-wins"),
+        pytest.param("gd77.sbd.aud.x", ("MATRIX", "x"), id="sbd-and-aud-tokens-name-a-matrix"),
         pytest.param("gd77.sbd", ("SOUNDBOARD", "gd77.sbd"), id="nothing-left-gives-the-whole-identifier"),
         pytest.param("gd77", ("RECORDING", "gd77"), id="single-token"),
         pytest.param("sbd.hicks", ("SOUNDBOARD", "hicks"), id="source-in-the-first-token"),
@@ -483,13 +488,24 @@ def test_tape_row(identifier, expected):
     assert text.tape_row(identifier) == expected
 
 
+def test_tape_row__a_given_kind_wins_over_the_identifier():
+    assert text.tape_row("gd77.sbd.x.1", showdata.AUD) == ("AUDIENCE", "x.1")
+    assert text.tape_row("gd77.x.1", showdata.MATRIX) == ("MATRIX", "x.1")
+    assert text.tape_row("gd77.x.1", showdata.WEBCAST) == ("WEBCAST", "x.1")
+
+
+@pytest.mark.parametrize("kind", sorted(showdata.KIND_NAMES))
+def test_tape_row__every_kind_has_a_name(kind):
+    assert text.tape_row("gd77.x.1", kind)[0] == showdata.KIND_NAMES[kind]
+
+
 # --- the references -----------------------------------------------------------------------
 
 SCREEN_NAMES = (
     "S01-boot-wifi S01b-boot-wifi-slow S02-loading S03-collecting S04a-dial-first-run S04b-dial "
     "S04b2-dial-rolling S04c-dial-noshow S04d-dial-noyear S04e-dial-while-playing S04f-dial-today "
     "S05-travel S06a-playing S06b-playing-sonos S06c-playing-generic S06d-playing-noband S06e-seek "
-    "S06f-offline S06g-hold S07a-paused S07b-stopped S07c-ended S08-tape-list S09-travel-random "
+    "S06f-offline S06g-hold S07a-paused S07b-stopped S07c-ended S08-tape-list S08b-tape-list-stars S08c-tape-list-stars-5sel S08d-tape-list-stars-0sel S09-travel-random "
     "S10a-menu S10b-menu-scrolled S10c-menu-end S11a-artist S11b-artist-scrolled S11c-switching "
     "S12-info S13a-confirm-shutdown S13b-confirm-restart S13c-shutting-down S13d-restarting S13e-confirm-wifi "
     "S15-dial-year-range S16a-speaker-searching S16b-speaker S16c-speaker-none S16d-speaker-set "
@@ -523,9 +539,9 @@ def fresh(render, *args, **kwargs):
     return render(*args, **kwargs)
 
 
-def test_references_complete__the_names_are_the_58_and_6():
-    assert len(SCREEN_NAMES) == 58
-    assert len(set(SCREEN_NAMES)) == 58
+def test_references_complete__the_names_are_the_61_and_6():
+    assert len(SCREEN_NAMES) == 61
+    assert len(set(SCREEN_NAMES)) == 61
     assert len(STRIP_SHAPES) == 6
 
 
@@ -1342,7 +1358,112 @@ def test_text_stays_in_picture__the_count_takes_the_first_size_that_fits(count, 
 
 
 def chips_of(shots):
-    return [s.text for s in shots if s.xy[1] == 110 and s.text in ("SBD", "FLAC", "OFFLINE")]
+    return [s.text for s in shots if s.xy[1] == 110 and s.text in ("SBD", "MTX", "FLAC", "OFFLINE")]
+
+
+# --- tape rows with stars -----------------------------------------------------------------
+
+MUTE = theme.MUTE
+
+
+def star_pixels(rows, row=0):
+    """How many pixels of the star area of one unselected tape row are drawn in the value colour."""
+    picture = screens.tape_list(["gd77.x.1"] * len(rows), len(rows), ACC, rows=rows)
+    y = 16 + 37 * row
+    area = picture.crop((8, y + 24, 8 + 50, y + 34))
+    return int((np.asarray(area) == MUTE).all(axis=2).sum())
+
+
+def test_tape_list__stars_grow_with_the_value():
+    counts = [star_pixels([(showdata.SBD, v, 3)]) for v in (0.0, 0.5, 2.0, 3.5, 5.0)]
+    assert counts == sorted(counts) and len(set(counts)) == 5
+
+
+def test_tape_list__a_value_under_half_is_five_empty_stars_and_a_half_is_a_half_star():
+    assert star_pixels([(showdata.SBD, 0.4, 1)]) == star_pixels([(showdata.SBD, 0.0, 1)]) > 0
+    assert star_pixels([(showdata.SBD, 0.5, 1)]) > star_pixels([(showdata.SBD, 0.0, 1)])
+    assert star_pixels([(showdata.SBD, 4.9, 1)]) == star_pixels([(showdata.SBD, 4.5, 1)])
+    assert star_pixels([(showdata.SBD, 9.0, 1)]) == star_pixels([(showdata.SBD, 5.0, 1)])
+
+
+@pytest.mark.parametrize("value", ["x", float("nan"), float("inf"), -3, None])
+def test_tape_list__a_bad_star_value_draws_without_raising(value):
+    screens.main_menu([ROW("A", "b", stars=value, reviews="many")], 0, ACC)
+
+
+def test_tape_list__no_stars_draws_no_star_area_and_no_count(shoot):
+    need_raqm()
+    picture, shots = shoot(lambda: screens.tape_list(["gd77.sbd.x.1"], 1, ACC, rows=[(None, None, 0)]))
+    assert "x.1" in texts_of(shots)
+    assert not any(t.startswith("(") for t in texts_of(shots))
+    assert picture.getpixel((60, 16 + 28)) != MUTE
+
+
+def test_tape_list__the_count_and_the_rest_follow_the_stars(shoot):
+    need_raqm()
+    _, shots = shoot(lambda: screens.tape_list(["gd77.sbd.hicks.4982"], 1, ACC, rows=[(showdata.SBD, 3.5, 12)]))
+    (value,) = [s for s in shots if s.text.startswith("(")]
+    assert value.text == "(12) hicks.4982"
+    assert value.xy[0] >= 8 + 5 * screens.STAR_PITCH and value.box[2] <= 160 - 12
+
+
+def test_tape_list__a_long_rest_is_cut_before_the_chevron(shoot):
+    need_raqm()
+    _, shots = shoot(lambda: screens.tape_list([f"gd77.sbd.{LONG_WORD}"], 0, ACC, rows=[(showdata.SBD, 5.0, 123456)]))
+    (value,) = [s for s in shots if s.text.startswith("(")]
+    assert value.box[2] <= 160 - 12
+
+
+def test_tape_list__rows_of_another_length_than_the_identifiers_are_ignored():
+    plain = screens.tape_list(["gd77.sbd.x", "gd77.aud.y"], 0, ACC)
+    assert screens.tape_list(["gd77.sbd.x", "gd77.aud.y"], 0, ACC, rows=[(showdata.SBD, 5.0, 1)]).tobytes() == plain.tobytes()
+
+
+def test_tape_list__the_kind_given_names_the_row(shoot):
+    need_raqm()
+    _, shots = shoot(lambda: screens.tape_list(["gd77.sbd.x.1"], 0, ACC, rows=[(showdata.WEBCAST, None, 0)]))
+    assert "WEBCAST" in texts_of(shots)
+
+
+# --- chips --------------------------------------------------------------------------------
+
+BARE = replace(GD, sbd=False, mtx=False, flac=False)  # the sample show has the SBD chip on
+
+
+@pytest.mark.parametrize(
+    "show, expected",
+    [
+        pytest.param(BARE, [], id="none"),
+        pytest.param(replace(BARE, sbd=True), ["SBD"], id="sbd"),
+        pytest.param(replace(BARE, mtx=True), ["MTX"], id="mtx"),
+        pytest.param(replace(BARE, flac=True), ["FLAC"], id="flac"),
+        pytest.param(replace(BARE, mtx=True, flac=True), ["MTX", "FLAC"], id="mtx-then-flac"),
+        pytest.param(replace(BARE, sbd=True, flac=True), ["SBD", "FLAC"], id="sbd-then-flac"),
+    ],
+)
+def test_tags__the_kind_comes_before_the_format(show, expected):
+    assert screens._tags(show) == expected
+
+
+def test_tags__the_view_has_the_new_field_last_and_off():
+    assert screens.ShowView.__dataclass_fields__["mtx"].default is False
+    assert list(screens.ShowView.__dataclass_fields__)[-1] == "mtx"
+
+
+def test_text_key__differs_on_mtx_and_between_kinds():
+    from timemachine.ui import prebuild
+
+    assert prebuild.text_key(replace(BARE, mtx=True)) != prebuild.text_key(BARE)
+    assert prebuild.text_key(replace(GD, mtx=True)) == prebuild.text_key(replace(GD, mtx=True))
+    assert prebuild.text_key(replace(BARE, sbd=True)) != prebuild.text_key(replace(BARE, mtx=True))
+
+
+def test_chips__mtx_is_drawn_and_leaves_the_offline_chip_room(shoot):
+    need_raqm()
+    _, shots = shoot(lambda: screens.playing(replace(BARE, mtx=True, flac=True), 0.3))
+    assert chips_of(shots) == ["MTX", "FLAC"]
+    _, shots = shoot(lambda: screens.playing(replace(BARE, mtx=True, flac=True, offline=True, n=9999, N=9999), 0.3))
+    assert chips_of(shots) == ["OFFLINE"]
 
 
 @pytest.mark.parametrize(
@@ -1762,7 +1883,7 @@ def full_run(tmp_path_factory):
     return SimpleNamespace(done=done, out=out, before=before, after=tree_state(ROOT / "test"))
 
 
-def test_tool_renders__one_full_run_writes_58_screens_6_strips_and_the_sheet(full_run):
+def test_tool_renders__one_full_run_writes_61_screens_6_strips_and_the_sheet(full_run):
     need_raqm()
     assert full_run.done.returncode == 0, full_run.done.stderr
     expected = {f"screens/{n}.png" for n in SCREEN_NAMES} | {f"anim/{n}-strip.png" for n in STRIP_SHAPES}
@@ -1786,18 +1907,18 @@ def test_tool_renders__the_table_has_a_line_for_each_picture_and_marks_none_here
     need_raqm()
     lines = full_run.done.stdout.splitlines()
     table = [l for l in lines if l.startswith(tuple(SCREEN_NAMES + list(STRIP_SHAPES)))]
-    assert len(table) == 64
+    assert len(table) == 67
     assert all("mean" in l and "different pixels" in l for l in table)
     assert sorted(l.split()[0] for l in table) == sorted(SCREEN_NAMES + list(STRIP_SHAPES))
     assert not any("FAIL" in l for l in lines)
-    assert lines[-1].startswith("64 pictures, 0 fail")
+    assert lines[-1].startswith("67 pictures, 0 fail")
     assert {l.split()[0] for l in table if "worst frame" in l} == set(STRIP_SHAPES)
 
 
 def test_tool_renders__the_sheet_holds_all_screens_at_3x(full_run):
     sheet = Image.open(full_run.out / "contact-sheet.png")
     assert sheet.width >= 480 and sheet.height >= 384
-    assert sheet.width * sheet.height >= 58 * 480 * 384
+    assert sheet.width * sheet.height >= 61 * 480 * 384
 
 
 def test_tool_renders__test_folder_is_unchanged(full_run):

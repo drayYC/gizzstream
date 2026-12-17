@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, features
 
+from timemachine import showdata
 from timemachine.ui import screens, viz
 from timemachine.ui.theme import BANDS, MON, NEUTRAL, band
 from timemachine.wifi import qr
@@ -115,6 +116,8 @@ TAPES = ["gd1977-05-08.sbd.hicks.4982.sbeok.shnf", "gd1977-05-08.sbd.miller.9706
          "gd1977-05-08.aud.moore.berger.28354.sbeok.flac16", "gd1977-05-08.fm.gmb.96581.flac16",
          "gd1977-05-08.sbd.unknown.11830.shnf", "gd77-05-08.aud.popi.8351.sbeok.shnf",
          "gd1977-05-08.137684.sirmick.flac24"]
+# Kind, stars and review count per row of the tape list: 5, 3.5 and 0 stars, then a tape nobody has rated.
+TAPE_ROWS = [(showdata.SBD, 5.0, 12), (showdata.MATRIX, 3.5, 4), (showdata.AUD, 0.0, 2), (showdata.UNKNOWN, None, 0)]
 INFO_PAIRS = [("Wi-Fi", "Ensor Home 5G"), ("IP address", "192.168.1.42"),
               ("Version", "gizzstream 2.0 (7669dfe)"), ("MAC address", "dc:a6:32:4f:19:0b")]
 WINTERLAND = replace(GD, date=(12, 31, 1978), venue="Winterland Arena, San Francisco, CA", tapes=6)
@@ -157,6 +160,9 @@ SCREENS = {
         replace(GD, n=13, track="Morning Dew", frac=.02), 6.0, sc=screens.scene_for(replace(GD, n=13), step=1), title=1.0),
     "S20c-ambient-gizz": lambda: screens.ambient(KG, 5.0, sc=screens.scene_for(KG, step=1)),
     "S08-tape-list": lambda: screens.tape_list(TAPES, 2, GD_ACC, playing_index=0),
+    "S08b-tape-list-stars": lambda: screens.tape_list(TAPES[:4], 1, GD_ACC, rows=TAPE_ROWS),
+    "S08c-tape-list-stars-5sel": lambda: screens.tape_list(TAPES[:4], 0, GD_ACC, rows=TAPE_ROWS),
+    "S08d-tape-list-stars-0sel": lambda: screens.tape_list(TAPES[:4], 2, GD_ACC, rows=TAPE_ROWS),
     "S10a-menu": lambda: screens.main_menu(MAIN_ROWS, 0, GD_ACC),
     "S10b-menu-scrolled": lambda: screens.main_menu(MAIN_ROWS, 3, GD_ACC),
     "S10c-menu-end": lambda: screens.main_menu(MAIN_ROWS, 8, GD_ACC),

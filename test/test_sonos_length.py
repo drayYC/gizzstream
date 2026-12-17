@@ -65,7 +65,7 @@ def test_known_length(make_tape, length, shown):
 def test_no_length(make_tape, length):
     world = load(mp3_show(make_tape, length))
     items = queued_items(world)
-    assert [item.title for item in items] == [t.title for t in world.tape.tracks()]
+    assert [item.title for item in items] == ["Track 1", "Track 2", "Track 3"]  # file stems clean to numbered titles
     assert len(items) == 3 and world.speaker.sent().count("add_uri_to_queue") == 0
     for item in items:
         assert item.resources[0].protocol_info == "http-get:*:audio/mpeg:*"

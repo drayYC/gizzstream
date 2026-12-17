@@ -57,6 +57,7 @@ class ShowView:
     offline: bool = False
     tapes: int | None = 1  # tapes of this date; over 1 is shown on the Dial
     year_text: str | None = None  # a year range such as "1977–79", in place of the year
+    mtx: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,8 @@ class RowView:
     collection: str | None = None  # draws this band's mini record; list_menu only
     palette: tuple | None = None  # for that mini record
     scene: str | None = None  # for that mini record
+    stars: float | None = None  # main_menu: 0 to 5 in halves draws 5 stars before the value; None draws none
+    reviews: int = 0  # main_menu: the count shown beside the stars
 
 
 # ---------------------------------------------------------------- shared pieces
@@ -137,15 +140,20 @@ def _offline_width(d):
     return int(d.textlength("OFFLINE", font=LABEL())) + 5
 
 
+def _tags(s):
+    """The chips of a show, in drawing order: the kind of source first, then the file format."""
+    return [t for t, on in (("SBD", s.sbd), ("MTX", s.mtx), ("FLAC", s.flac)) if on]
+
+
 def _tags_before_offline(d, x, tags, offline):
     """The tags that stay left of the OFFLINE chip (`offline` px wide, 0 when not shown), so that it ends by x 155:
-    FLAC goes first, then SBD.
+    FLAC goes first, then MTX, then SBD.
 
     Being offline is what the listener must see, and the kind of source says more than the file format.
     """
     tags = list(tags)
     while tags and x + sum(int(d.textlength(t, font=LABEL())) + 10 for t in tags) + offline > 155:
-        tags.remove("FLAC" if "FLAC" in tags else "SBD")
+        tags.remove(next(t for t in ("FLAC", "MTX", "SBD") if t in tags))
     return tags
 
 
@@ -192,8 +200,7 @@ def playing_ui(s, state="play", seek=None):
         count = fit(d, f"{s.n}/{s.N}", LABEL(), 155 - 17 - 6 - (_offline_width(d) if s.offline else 0))
         d.text((17, 110), count, font=LABEL(), fill=INK)
         x = 17 + int(d.textlength(count, font=LABEL())) + 6
-        tags = [t for t, on in (("SBD", s.sbd), ("FLAC", s.flac)) if on]
-        tags = _tags_before_offline(d, x, tags, _offline_width(d) if s.offline else 0)
+        tags = _tags_before_offline(d, x, _tags(s), _offline_width(d) if s.offline else 0)
         for tag in tags:
             x = chip(d, x, 110, tag, acc)
         room = one_line(s.room)
@@ -583,10 +590,65 @@ def _scrollbar(d, top, visible, total, y0, y1):
     d.rectangle((W - 2, yy, W - 1, yy + h), fill=MUTE)
 
 
+STAR_OUTER, STAR_INNER, STAR_PITCH = 4.5, 1.9, 10  # px: tip radius, notch radius, distance between star centres
+
+
+def _star_points(cx, cy):
+    """The ten corners of a five-pointed star with a tip straight up, tips and notches alternating."""
+    return [
+        (cx + r * math.cos(math.radians(-90 + 36 * i)), cy + r * math.sin(math.radians(-90 + 36 * i)))
+        for i, r in ((i, STAR_OUTER if i % 2 == 0 else STAR_INNER) for i in range(10))
+    ]
+
+
+def _left_half(points, x):
+    """The part of a polygon left of the vertical line `x` (Sutherland-Hodgman for one edge of the clip)."""
+    out = []
+    for i, (px, py) in enumerate(points):
+        qx, qy = points[(i + 1) % len(points)]
+        if px <= x:
+            out.append((px, py))
+        if (px <= x) != (qx <= x):
+            t = (x - px) / (qx - px)
+            out.append((x, py + t * (qy - py)))
+    return out
+
+
+def _stars(d, x, cy, value, fill):
+    """Draw 5 stars from x: whole ones filled, a half one filled on its left, the rest outlines; returns the next x.
+
+    There is no star glyph in the fonts, and the pictures are not antialiased: each star is one small polygon.
+    """
+    try:
+        value = float(value)
+    except (TypeError, ValueError, OverflowError):
+        value = 0.0
+    value = min(5.0, max(0.0, value)) if math.isfinite(value) else 0.0
+    whole, half = int(value), value - int(value) >= 0.5
+    for i in range(5):
+        cx = x + STAR_PITCH * i + STAR_PITCH / 2
+        pts = _star_points(cx, cy)
+        if i < whole:
+            d.polygon(pts, fill=fill)
+        else:
+            d.polygon(pts, outline=fill)
+            if i == whole and half:
+                d.polygon(_left_half(pts, cx), fill=fill)
+    return x + STAR_PITCH * 5
+
+
+def _count(n):
+    try:
+        return max(0, int(n))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def main_menu(rows, sel, acc, title="Menu", current=None):
     """S10 Menu: three 37 px rows, the name in League Gothic and its value under it. Also the tape list.
 
-    rows: `RowView`s (text and value). current: the index of the row marked with a dot (the tape now playing).
+    rows: `RowView`s (text and value; `stars` and `reviews` draw 5 stars and a count before the value).
+    current: the index of the row marked with a dot (the tape now playing).
     References: S10a-menu, S10b-menu-scrolled, S10c-menu-end.
     """
     sel = _clamped(sel, rows)
@@ -602,7 +664,13 @@ def main_menu(rows, sel, acc, title="Menu", current=None):
         name = fit(d, one_line(row.text).upper(), DISPLAY(24), W - 30)
         d.text((7, y + 22), name, font=DISPLAY(24),
                fill=MUTE if muted else (BLACK if on else (acc if i == current else INK)), anchor="ls")
-        _put(d, (8, y + 22), row.value, TEXT(11, "Medium"), BLACK if on else MUTE, W - 20)
+        ink = BLACK if on else MUTE
+        if row.stars is None:
+            _put(d, (8, y + 22), row.value, TEXT(11, "Medium"), ink, W - 20)
+        else:
+            x = _stars(d, 8, y + 29, row.stars, ink)
+            text = f"({_count(row.reviews)}) {one_line(row.value)}"
+            _put(d, (x + 1, y + 22), text, TEXT(11, "Medium"), ink, W - 12 - x)
         if on:
             d.polygon([(W - 15, y + 12), (W - 15, y + 24), (W - 9, y + 18)], fill=BLACK)
         elif i == current:
@@ -721,9 +789,14 @@ def notice(title, message, hint=None, color=AMBER):
 # ================================================================= S08 Tape list
 
 
-def tape_list(identifiers, sel, acc, playing_index=None):
-    """S08 Tapes: one row per tape (source and the rest of its identifier), then Back. Reference: S08-tape-list."""
-    rows = [RowView(src, rest) for src, rest in map(tape_row, identifiers)]
+def tape_list(identifiers, sel, acc, playing_index=None, rows=None):
+    """S08 Tapes: one row per tape (kind and the rest of its identifier), then Back.
+
+    rows: `(kind, stars, reviews)` per identifier, or None (the kind is read from the identifier, no stars).
+    References: S08-tape-list, S08b-tape-list-stars, S08c-tape-list-stars-5sel, S08d-tape-list-stars-0sel.
+    """
+    facts = rows if rows is not None and len(rows) == len(identifiers) else [(None, None, 0)] * len(identifiers)
+    rows = [RowView(*tape_row(i, k), stars=st, reviews=n) for i, (k, st, n) in zip(identifiers, facts)]
     rows.append(RowView("Back", "Keep the current tape", kind="back"))
     return main_menu(rows, sel, acc, title="Tapes", current=playing_index)
 

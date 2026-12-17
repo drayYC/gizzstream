@@ -3,7 +3,7 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (422) root
+## . (432) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
@@ -15,12 +15,13 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (80) the device program
+## timemachine/ (81) the device program
 
 - `main.py`: command entry; loads options, picks the app module and, for `livemusic`, the screen (`config.pick_ui`)
 - `livemusic.py`: the main app; buttons, menus, event loop
 - `m78rpm.py`: the 78 rpm records version of the app
-- `Archivary.py`: shows, tapes, tracks; archive.org, phish.in, local, Plex
+- `Archivary.py`: shows, tapes, tracks; archive.org, phish.in, local, Plex; the tape pick and the id refresh
+- `showdata.py`: recording kind, ranking, stars, venue line and track-title cleaning; standard library only
 - `GD.py`: mpv player for the box's own output
 - `sonos.py`: Sonos rooms and the Sonos player
 - `controls.py`: knobs, buttons, classic screen, date reader, state
@@ -42,7 +43,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `theme.py`: colors, band table, fonts, date format
 - `scenes.py`: nine art scenes and each band's list
 - `records.py`: record art, the zoomed record and their cache
-- `text.py`: one-line text, fitting, chips, title cleaning, tape rows
+- `text.py`: one-line text, fitting, chips, title cleaning (through `showdata`), tape rows
 - `screens.py`: every screen as a pure function; `ShowView` and `RowView`
 - `display.py`: the panel (block pushes, the backlight, the screen flags); standard library only on import
 - `render.py`: the renderer; one thread that draws, pushes, fades the light and picks the frame rate
@@ -101,7 +102,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (77)
+## test/ (86)
 
 - `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -112,6 +113,9 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_ui_render.py`: the display, the renderer and every animation, on a fake clock and a fake panel
 - `test_updater.py`: the updater on real git in temp folders, its units, the sudo rule and the installer, and the classic app's update screen
 - `test_updater_texts.py`: the screen text of each update state
+- `test_showdata.py`: kind, ranking, stars, venue line and title cleaning
+- `test_best_tape.py`: the pick on real records, the venue, the id refresh and its rollback
+- `test_best_tape_app.py`: the app's refresh thread, the Sonos wait, chips, Tapes rows and queue titles
 - `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix, long titles and empty bars
 - `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share
 - `test_ui_app.py`: the app, the switch, the Sonos skip window, settings, pre-built frames and the import bound
@@ -123,8 +127,8 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_wifi_packaging.py`: `setup.py` packages, the `segno` pin, and the Wi-Fi doc strings
 - `wifi_fakes.py`: `FakeNmcli` and `FakeMachine`; not a test file
 - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
-- `fixtures/`: stored UI frames and the script that makes them
-- `reference/ui/` (64): reference pictures of the new screens, `screens/` (58 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
+- `fixtures/`: stored UI frames and the script that makes them; `best_tape/` holds real archive.org records and track titles (`gizz-table.json`, `gd1977-05-08.json`, `titles.json`)
+- `reference/ui/` (67): reference pictures of the new screens, `screens/` (61 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
 
 ## tools/ (4)
 

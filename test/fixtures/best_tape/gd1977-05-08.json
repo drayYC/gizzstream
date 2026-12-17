@@ -1,0 +1,955 @@
+[
+  {
+    "identifier": "gd1977-05-08.111493.mtx.seamons.sbeok.flac16",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4.91,
+    "num_reviews": 35,
+    "num_favorites": 293,
+    "stars": [
+      0,
+      5,
+      4
+    ],
+    "downloads": 139218,
+    "files_count": 110,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "Matrix by Hunter Seamons using Final Cut Pro (SHN & FLAC>AIFF>Final Cut>WAV>FLAC); this source fixes a flaw in d1t08 from source ID 97274",
+    "subject": [
+      "Matrix",
+      "Soundboard",
+      "Hunter Seamons"
+    ],
+    "type": "sound",
+    "addeddate": "2011-01-11T02:26:08Z",
+    "venue": "Barton Hall",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.134093.aud.cooper.berger.flac24",
+    "date": "1977-05-08T00:00:00Z",
+    "num_favorites": 13,
+    "downloads": 13558,
+    "files_count": 159,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Essentia High GZ",
+      "Essentia Low GZ",
+      "Flac FingerPrint",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree"
+    ],
+    "source": "source: aud cassette master; taped by Jim Cooper; sony ecm22p > hitachi trq232; nakamichi dragon > benchmark ADC1 24/96 > tascam hd-p2, compact flash > mac > adobe audition CC > xACT flac; transferred and seeded by Rob Berger",
+    "subject": [
+      "Audience",
+      "Rob Berger",
+      "24 bit",
+      "Jim Cooper"
+    ],
+    "type": "sound",
+    "addeddate": "2015-08-30T18:04:04Z",
+    "venue": "Barton Hall",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.137569.mtx.dusborne.flac24",
+    "date": "1977-05-08T00:00:00Z",
+    "num_favorites": 20,
+    "downloads": 14181,
+    "files_count": 161,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "BitTorrent",
+      "BitTorrentContents",
+      "Checksums",
+      "Columbia Peaks",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "3 Source Matrix by Dusborne; Soundboard (shnid:4982) Betty Board Portion -- Master 7\" Nagra reels 1/2 track @ 7.5ips>Sony PCM 501. Playback on Sony PCM 701>DAT (Digital Transfer) -- Rob Eaton DBX Decoding (Spring '99) Playback on Panasonic 4100 DAT>DB 924 D/A>Dolby 361's w/dbx K9-22 Cards>DB 124 A/D>Neve Capricorn (Digital mixing console)>DB 300S>Panasonic 4100 DAT>DAT>Digi Coax Cable>Tascam CD-RW 700>CDR (x1)>SHN (Rob Eaton remaster); Audience 1 (shnid:117027)source: aud taped by Jerry Moore a) cassette master>10.5\" reel @ 7.5 ips, dolby b provides a majority of the show, b) Scarlet>Fire provided by cassette master patched from same rig>JM's cassette>reel (as above) b) The One More Sat Nite encore is from the newly discovered original cassette master and has only been included in previous seeds from the 1st gen reel, lineage for source 1 (with exceptions noted above): aud cassette master: sony ecm 33p's>sony tc-153, maxell udxLII90's/dolby b> aud 1st gen: made on Sony TC-755 w/Teac an-180 dolby unit, Scotch Classic 10.5\" reels",
+    "subject": [
+      "Matrix",
+      "Soundboard",
+      "24 bit",
+      "Dave Usborne"
+    ],
+    "type": "sound",
+    "addeddate": "2017-01-16T15:02:15Z",
+    "venue": "Barton Hall",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.137570.mtx.dusborne.flac16",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 5,
+    "num_reviews": 6,
+    "num_favorites": 40,
+    "stars": 5,
+    "downloads": 37566,
+    "files_count": 158,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "3 Source Matrix by Dusborne; Soundboard (shnid:4982) Betty Board Portion -- Master 7\" Nagra reels 1/2 track @ 7.5ips>Sony PCM 501. Playback on Sony PCM 701>DAT (Digital Transfer) -- Rob Eaton DBX Decoding (Spring '99) Playback on Panasonic 4100 DAT>DB 924 D/A>Dolby 361's w/dbx K9-22 Cards>DB 124 A/D>Neve Capricorn (Digital mixing console)>DB 300S>Panasonic 4100 DAT>DAT>Digi Coax Cable>Tascam CD-RW 700>CDR (x1)>SHN (Rob Eaton remaster);Audience 1 (shnid:117027) source: aud taped by Jerry Moore a)cassette master>10.5\" reel @ 7.5 ips, dolby b provides a majority of the show, b)Scarlet>Fire provided by cassette master patched from same rig>JM's cassette>reel (as above) b)The One More Sat Nite encore is from the newly discovered original cassette master and has only been included in previous seeds from the 1st gen reel, lineage for source 1 (with exceptions noted above): aud cassette master: sony ecm 33p's>sony tc-153, maxell udxLII90's/dolby b> aud 1st gen: made on Sony TC-755 w/Teac an-180 dolby unit, Scotch Classic 10.5\" reels",
+    "subject": [
+      "Matrix",
+      "Soundboard",
+      "Dave Usborne"
+    ],
+    "type": "sound",
+    "addeddate": "2017-01-16T16:04:58Z",
+    "venue": "Barton Hall",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.137571.mtx-2aud.dusborne.flac24",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 5,
+    "num_reviews": 1,
+    "num_favorites": 22,
+    "stars": 5,
+    "downloads": 14393,
+    "files_count": 160,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "2 Source Matrix by Dusborne; Audience 1 (shnid:117027) source: aud taped by Jerry Moore a)cassette master>10.5\" reel @ 7.5 ips, dolby b provides a majority of the show, b)Scarlet>Fire provided by cassette master patched from same rig>JM's cassette>reel (as above) b)The One More Sat Nite encore is from the newly discovered original cassette master and has only been included in previous seeds from the 1st gen reel, lineage for source 1 (with exceptions noted above): aud cassette master: sony ecm 33p's>sony tc-153, maxell udxLII90's/dolby b> aud 1st gen: made on Sony TC-755 w/Teac an-180 dolby unit, Scotch Classic 10.5\" reels",
+    "subject": [
+      "Matrix",
+      "Soundboard",
+      "24 bit",
+      "Dave Usborne"
+    ],
+    "type": "sound",
+    "addeddate": "2017-01-19T02:03:01Z",
+    "venue": "Barton Hall",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.137572.mtx-2aud.dusborne.flac16",
+    "date": "1977-05-08T00:00:00Z",
+    "num_favorites": 26,
+    "downloads": 10885,
+    "files_count": 159,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "2 Source Matrix by Dusborne; Audience 1 (shnid:117027) source: aud taped by Jerry Moore a)cassette master>10.5\" reel @ 7.5 ips, dolby b provides a majority of the show, b)Scarlet>Fire provided by cassette master patched from same rig>JM's cassette>reel (as above) b)The One More Sat Nite encore is from the newly discovered original cassette master and has only been included in previous seeds from the 1st gen reel, lineage for source 1 (with exceptions noted above): aud cassette master: sony ecm 33p's>sony tc-153, maxell udxLII90's/dolby b> aud 1st gen: made on Sony TC-755 w/Teac an-180 dolby unit, Scotch Classic 10.5\" reels",
+    "subject": [
+      "Matrix",
+      "Soundboard",
+      "Dave Usborne"
+    ],
+    "type": "sound",
+    "addeddate": "2017-01-19T00:12:55Z",
+    "venue": "Barton Hall",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.148737.SBD.Betty.Anon.Noel.t-flac2448",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4,
+    "num_reviews": 4,
+    "num_favorites": 79,
+    "stars": [
+      2,
+      5,
+      4
+    ],
+    "downloads": 53507,
+    "files_count": 149,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "Source: Betty Cantor's SBD Reel Master > PCM (undecoded) > DAT via spdif/Sony PCM601esd > wav file via spdif/RME multiface > Wave 24/48 (decoded) > Myteck Stereo DAC96 > DBX150X > Korg MR2000 > WAV 24/48",
+    "subject": [
+      "Soundboard",
+      "Betty Cantor",
+      "Joe Noel",
+      "24 bit"
+    ],
+    "type": "sound",
+    "addeddate": "2020-01-16T14:02:52Z",
+    "venue": "Barton Hall, Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.152379.aud.petrunis.flac2448",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4,
+    "num_reviews": 1,
+    "num_favorites": 4,
+    "stars": 4,
+    "downloads": 5244,
+    "files_count": 106,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree"
+    ],
+    "source": "Mono Sony hand-held recorder (model unknown) > Maxell-LN Set 1 & Maxell-UD Set 2 (normal bias).",
+    "subject": [
+      "Audience",
+      "Rich Petrunis",
+      "Andrew F.",
+      "24 bit"
+    ],
+    "type": "sound",
+    "addeddate": "2021-05-03T00:00:50Z",
+    "venue": "Barton Hall, Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.aud.moore.berger.28354.flac16",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4,
+    "num_reviews": 5,
+    "num_favorites": 28,
+    "stars": [
+      5,
+      1,
+      4
+    ],
+    "downloads": 36295,
+    "files_count": 151,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Essentia High GZ",
+      "Essentia Low GZ",
+      "Flac",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree"
+    ],
+    "source": "MAC>R>CD",
+    "subject": [
+      "Jerry Moore",
+      "Chris Larson"
+    ],
+    "type": "sound",
+    "addeddate": "2008-03-18T13:38:15Z",
+    "venue": "Barton Hall - Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.aud.moore.cribbs.28301.shnf",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4.6,
+    "num_reviews": 7,
+    "num_favorites": 46,
+    "stars": [
+      4,
+      5,
+      0
+    ],
+    "downloads": 42357,
+    "files_count": 97,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Shorten",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree"
+    ],
+    "source": "MAC>R>CD",
+    "subject": [
+      "Jerry Moore",
+      "Sean Cribbs"
+    ],
+    "type": "sound",
+    "addeddate": "2008-03-18T13:38:28Z",
+    "venue": "Barton Hall - Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.ecm33p.moore.berger.miller.117026.flac16",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 5,
+    "num_reviews": 6,
+    "num_favorites": 67,
+    "stars": 5,
+    "downloads": 59499,
+    "files_count": 94,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree"
+    ],
+    "source": "source: aud taped by Jerry Moore; 1)cassette master>10.5\" reel @ 7.5 ips, dolby b provides a majority of the show, 2)Scarlet>Fire provided by cassette master patched from same rig>JM's cassette>reel (as above) 3)The One More Sat Nite encore is from the newly discovered original cassette master; lineage for source 1 (with exceptions noted above): aud cassette master: sony ecm 33p's>sony tc-153, maxell udxLII90's/dolby b>aud 1st gen: made on Sony TC-755 w/Teac an-180 dolby unit, Scotch Classic 10.5\" reels; transfer: technics rs-1506 open reel>teac an-180 dolby b unit>tascam hd-p2 24/96>flac; encore: nak dragon>tascam hd-p2 24/96>pc>flac; new transfers by Rob Berger spring 2011; mastering, pitch correction, and seeded by Charlie Miller",
+    "subject": [
+      "Audience",
+      "Jerry Moore",
+      "Charlie Miller",
+      "Rob Berger"
+    ],
+    "type": "sound",
+    "addeddate": "2011-11-12T15:21:10Z",
+    "venue": "Barton Hall",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.ecm33p.moore.berger.miller.117027.flac24",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4.79,
+    "num_reviews": 17,
+    "num_favorites": 54,
+    "stars": [
+      4,
+      0,
+      5
+    ],
+    "downloads": 31296,
+    "files_count": 94,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Checksums",
+      "Flac FingerPrint",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree"
+    ],
+    "source": "source: aud taped by Jerry Moore; 1)cassette master>10.5\" reel @ 7.5 ips, dolby b provides a majority of the show, 2)Scarlet>Fire provided by cassette master patched from same rig>JM's cassette>reel (as above); 3)The One More Sat Nite encore is from the newly discovered original cassette master; lineage for source 1 (with exceptions noted above): aud cassette master: sony ecm 33p's>sony tc-153, maxell udxLII90's/dolby b>aud 1st gen: made on Sony TC-755 w/Teac an-180 dolby unit, Scotch Classic 10.5\" reels; transfer: technics rs-1506 open reel>teac an-180 dolby b unit>tascam hd-p2 24/96>flac encore: nak dragon>tascam hd-p2 24/96>pc>flac; new transfers by Rob Berger spring 2011; mastering, pitch correction, and seeded by Charlie Miller",
+    "subject": [
+      "Audience",
+      "Jerry Moore",
+      "Charlie Miller",
+      "24 bit",
+      "Rob Berger"
+    ],
+    "type": "sound",
+    "addeddate": "2011-11-12T20:34:44Z",
+    "venue": "Barton Hall",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.mtx.dan.29511.flac16",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4.93,
+    "num_reviews": 29,
+    "num_favorites": 198,
+    "stars": [
+      5,
+      4,
+      0
+    ],
+    "downloads": 144364,
+    "files_count": 175,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Essentia High GZ",
+      "Essentia Low GZ",
+      "Flac",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "See info file",
+    "subject": [
+      "Soundboard",
+      "Matrix",
+      "Dan Haugh"
+    ],
+    "type": "sound",
+    "addeddate": "2008-03-18T13:38:46Z",
+    "venue": "Barton Hall - Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.mtx.dan.35086.flac24",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4.79,
+    "num_reviews": 19,
+    "num_favorites": 74,
+    "stars": [
+      5,
+      3,
+      4
+    ],
+    "downloads": 58428,
+    "files_count": 176,
+    "format": [
+      "24bit Flac",
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Essentia High GZ",
+      "Essentia Low GZ",
+      "Flac FingerPrint",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "DVD-A 24/96 SBD+AUD1+AUD2 Matrix Mix (60%-SBD/20%-AUD1/20%-AUD2)",
+    "subject": [
+      "Soundboard",
+      "Dan Haugh",
+      "Matrix",
+      "24 bit"
+    ],
+    "type": "sound",
+    "addeddate": "2008-08-10T07:50:49Z",
+    "venue": "Barton Hall - Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.mtx.dts.dan.30756.flac16",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 5,
+    "num_reviews": 2,
+    "num_favorites": 12,
+    "stars": 5,
+    "downloads": 11479,
+    "files_count": 155,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Derivation Rules",
+      "Essentia High GZ",
+      "Essentia Low GZ",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "See info file",
+    "subject": [
+      "Soundboard",
+      "DTS",
+      "Matrix",
+      "Dan Haugh"
+    ],
+    "type": "sound",
+    "addeddate": "2008-03-18T13:39:02Z",
+    "venue": "Barton Hall - Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.mtx.seamons.97274.sbeok.flac16",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4.8,
+    "num_reviews": 18,
+    "num_favorites": 177,
+    "stars": [
+      5,
+      0,
+      4
+    ],
+    "downloads": 115337,
+    "files_count": 182,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Essentia High GZ",
+      "Essentia Low GZ",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "JPEG",
+      "JPEG Thumb",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "Matrix mix (SBD/AUD)",
+    "subject": [
+      "Matrix",
+      "Soundboard",
+      "Hunter Seamons"
+    ],
+    "type": "sound",
+    "addeddate": "2009-02-07T01:14:07Z",
+    "venue": "Barton Hall - Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.sbd.cantor.sacks.266.shnf",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4.72,
+    "num_reviews": 36,
+    "num_favorites": 186,
+    "stars": [
+      5,
+      4,
+      3,
+      2
+    ],
+    "downloads": 146985,
+    "files_count": 134,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Shorten",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "WBOTB Source -- 7\" two track BBD reel encoded w/ DBX-1 noise reduction @ 7 1/2 ips > Sony PCM501ES @ 44.055 kHz. Sony PCM501ES analog out > DBX-1 decoder > analog in PCM501ES. PCM501ES analog out > Fostex D5 @ 48 kHz>DATs>ZA2>CDRs>EAC>SHN",
+    "subject": [
+      "Soundboard",
+      "Betty Cantor",
+      "Darrin Sacks",
+      "Teddy Goodbear"
+    ],
+    "type": "sound",
+    "addeddate": "2008-03-18T13:39:23Z",
+    "venue": "Barton Hall - Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.sbd.cube.87486.flac16",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 0,
+    "num_reviews": 1,
+    "num_favorites": 14,
+    "stars": 0,
+    "downloads": 19383,
+    "files_count": 88,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Essentia High GZ",
+      "Essentia Low GZ",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "See info file",
+    "subject": [
+      "Soundboard",
+      "Art Cubed",
+      "Terrapin Station"
+    ],
+    "type": "sound",
+    "addeddate": "2008-03-18T13:39:43Z",
+    "venue": "Barton Hall - Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd1977-05-08.shure57.stevenson.29303.flac16",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4.62,
+    "num_reviews": 109,
+    "num_favorites": 543,
+    "stars": [
+      5,
+      4,
+      3,
+      1,
+      0
+    ],
+    "downloads": 579593,
+    "files_count": 191,
+    "format": [
+      "Archive BitTorrent",
+      "Columbia Peaks",
+      "Essentia High GZ",
+      "Essentia Low GZ",
+      "Flac",
+      "Flac FingerPrint",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Spectrogram",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree"
+    ],
+    "source": "Handheld Shure 57's,10 Feet From Stage,DFC>TC152>MC",
+    "subject": "Jeff Stevenson",
+    "type": "sound",
+    "addeddate": "2008-03-18T13:39:59Z",
+    "venue": "Barton Hall - Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd77-05-08.dts.dan.26856.sbeok.flacf",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4.3,
+    "num_reviews": 11,
+    "num_favorites": 22,
+    "stars": [
+      5,
+      3,
+      1,
+      4,
+      0
+    ],
+    "downloads": 13263,
+    "files_count": 49,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Shorten",
+      "Single Page Processed JPEG",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "DTS Audio 5.1 : Soundboard (Betty Board) > Master 7",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2005-09-13T17:11:31Z",
+    "venue": "Barton Hall, Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd77-05-08.maizner.hicks.5002.sbeok.shnf",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4.72,
+    "num_reviews": 117,
+    "num_favorites": 316,
+    "stars": [
+      5,
+      4,
+      2,
+      3,
+      1,
+      0
+    ],
+    "downloads": 544230,
+    "files_count": 108,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Shorten",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree"
+    ],
+    "source": "Audience - Sony ECM-990",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2004-04-09T14:43:22Z",
+    "venue": "Barton Hall, Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd77-05-08.matrix.dan.26857.sbeok.flacf",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4.72,
+    "num_reviews": 71,
+    "num_favorites": 183,
+    "stars": [
+      5,
+      3,
+      2,
+      4,
+      1
+    ],
+    "downloads": 195787,
+    "files_count": 49,
+    "format": [
+      "Archive BitTorrent",
+      "Checksums",
+      "Columbia Peaks",
+      "JPEG Thumb",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Shorten",
+      "Single Page Processed JPEG",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "Matrix - 3 Sources",
+    "subject": [
+      "Matrix",
+      "Dan"
+    ],
+    "type": "sound",
+    "addeddate": "2005-06-23T13:35:46Z",
+    "venue": "Barton Hall, Cornell University",
+    "coverage": "Ithaca, NY"
+  },
+  {
+    "identifier": "gd77-05-08.sbd.hicks.4982.sbeok.shnf",
+    "date": "1977-05-08T00:00:00Z",
+    "avg_rating": 4.78,
+    "num_reviews": 300,
+    "num_favorites": 2018,
+    "stars": [
+      5,
+      4,
+      3,
+      1,
+      2,
+      0
+    ],
+    "downloads": 1466375,
+    "files_count": 89,
+    "format": [
+      "Checksums",
+      "Item Tile",
+      "Metadata",
+      "Ogg Vorbis",
+      "PNG",
+      "Shorten",
+      "Text",
+      "VBR MP3"
+    ],
+    "collection": [
+      "GratefulDead",
+      "etree",
+      "stream_only"
+    ],
+    "source": "Matrix (see notes)",
+    "subject": "Live concert",
+    "type": "sound",
+    "addeddate": "2004-04-09T14:43:28Z",
+    "venue": "Barton Hall, Cornell University",
+    "coverage": "Ithaca, NY"
+  }
+]

@@ -372,9 +372,19 @@ def queued_items(world):
     return [args[0] for name, args, _ in world.speaker.calls if name == "add_to_queue"]
 
 
+SONGS = ("Rattlesnake", "Robot Stop", "Hot Water")
+
+
+def with_songs(tape):
+    """Gives the tape's three tracks real song titles, so a title that passes through is told from a numbered one."""
+    for track, song in zip(tape.tracks(), SONGS):
+        track.title = song
+    return tape
+
+
 def check_music_tracks(world, mime, extension):
     items = queued_items(world)
-    assert [item.title for item in items] == [t.title for t in world.tape.tracks()]
+    assert [item.title for item in items] == list(SONGS)
     assert [item.resources[0].uri for item in items] == [f"{ts.BASE}t{n}.{extension}" for n in (1, 2, 3)]
     for item in items:
         assert item.item_class == "object.item.audioItem.musicTrack"
@@ -388,7 +398,7 @@ def check_music_tracks(world, mime, extension):
 
 
 def test_sonos__a_flac_show_queues_music_tracks_with_the_flac_mime_type_and_each_title(make_tape):
-    world = ts.World(flac_show(make_tape))
+    world = ts.World(with_songs(flac_show(make_tape)))
     world.load()
     check_music_tracks(world, "audio/flac", "flac")
     assert world.speaker.sent().count("add_uri_to_queue") == 0
@@ -396,7 +406,7 @@ def test_sonos__a_flac_show_queues_music_tracks_with_the_flac_mime_type_and_each
 
 
 def test_sonos__an_mp3_show_queues_music_tracks_with_the_mpeg_mime_type_and_each_title(make_tape):
-    world = ts.World(ts.three_tracks(make_tape))
+    world = ts.World(with_songs(ts.three_tracks(make_tape)))
     world.load()
     check_music_tracks(world, "audio/mpeg", "mp3")
 
@@ -456,7 +466,7 @@ def test_sonos__an_address_with_another_extension_is_queued_as_before(make_tape)
 
 
 def test_sonos__an_ogg_show_queues_music_tracks_with_the_ogg_mime_type(make_tape):
-    world = ts.World(make_tape(sum([ts.track_files(f"t{n}", label=None, lossy=("Ogg Vorbis",)) for n in (1, 2, 3)], [])))
+    world = ts.World(with_songs(make_tape(sum([ts.track_files(f"t{n}", label=None, lossy=("Ogg Vorbis",)) for n in (1, 2, 3)], []))))
     world.load()
     check_music_tracks(world, "audio/ogg", "ogg")
 

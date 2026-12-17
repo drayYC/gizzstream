@@ -212,6 +212,14 @@ class PlayerAdapter:
     def insert_tape(self, tape):
         self.player.insert_tape(tape)
 
+    def lossless(self):
+        """True when the room was given FLAC for every track of the show it has loaded. The jack never counts: it plays
+        what the options allow, which says nothing of the files it got."""
+        if not self.is_sonos:
+            return False
+        urls = getattr(getattr(self.player, "_show", None), "urls", None) or ()
+        return bool(urls) and all(sonos._mime_type(u) == sonos.MIME_TYPES[".flac"] for u in urls)
+
     def play(self):
         self.player.play()
 
