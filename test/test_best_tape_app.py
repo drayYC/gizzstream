@@ -158,7 +158,7 @@ def test_player_wait__a_play_queued_during_the_wait_runs_on_the_found_room():
         def insert_tape(self, tape):
             played.append(("insert", tape.identifier))
 
-        def play(self):
+        def play(self, wait=True):
             played.append(("play",))
 
         def get_prop(self, name):
@@ -477,7 +477,7 @@ class ChipAdapter:
     def lossless(self):
         return self.loaded and self._after
 
-    def play(self):
+    def play(self, wait=True):
         pass
 
 

@@ -1,0 +1,56 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "show-end",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: test/test_show_end.py has a passing test, none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/show-end/validation/v1-show-end-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test passed from test/test_show_end.py" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/show-end/validation/v1-show-end-tests-pass.py", "--xml", "plans/show-end/validation/v1-planted-pass.xml"],
+        "from": "base-output"
+      },
+      "timeout_s": 830
+    },
+    {
+      "id": "H1",
+      "title": "Ended on the jack: with TOUR MODE off the last track's end stops the record and shows Ended, not OFFLINE",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, on the build branch, once the pull request for build/show-end is open and before you merge it. Run the checks in order, H1, H1b, H2, H3; H1 puts the build branch on the box. Record each result in the build session (`record show-end H1 pass` or `record show-end H1 fail`) or from a Terminal tab. If a command reports an error, stop and report what it says. Use Menu > Restart, never pull the power. Needs: SSH for the deploy, the box, headphones or a speaker on the jack. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/show-end && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/show-end\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. (3) At the box set Speaker to THIS BOX and turn TOUR MODE off. (4) Play a show, FFwd to the last track, hold FFwd to near its end, and wait.",
+        "pass_when": "When the last track ends the record stops and the screen shows Ended. The bottom rail does not say OFFLINE."
+      }
+    },
+    {
+      "id": "H1b",
+      "title": "Play after the end starts the show again at track 1, and another date still loads",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, straight after H1, with the show Ended and sound on the jack. Record the result in the build session (`record show-end H1b pass` or `record show-end H1b fail`) or from a Terminal tab. (1) Press Play. (2) Turn the Dial to another date and press Select.",
+        "pass_when": "Play starts the show again at track 1, with sound and the Playing screen. The other date loads and plays (no endless spinning)."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "TOUR MODE on the jack: at the show's end the box travels to the same band's next show, once",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1b, with sound on the jack and Speaker on THIS BOX. Record the result in the build session (`record show-end H2 pass` or `record show-end H2 fail`) or from a Terminal tab. (1) Turn TOUR MODE on. (2) Play a show, FFwd to the last track, hold FFwd to near its end, and wait. (3) On the Pi (SSH) run `sudo journalctl -u timemachine -b | grep \"tour: next show\"`.",
+        "pass_when": "The box Travels to the same band's next show, which plays. The command prints one line for this end. (A second show that ended since the box started would add its own line.)"
+      }
+    },
+    {
+      "id": "H3",
+      "title": "THIS DAY rows: the band whole on the big line, year and venue under it, and a picked row plays",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2, on a date that has shows (the box's own date). Record the result in the build session (`record show-end H3 pass` or `record show-end H3 fail`) or from a Terminal tab. (1) Open Menu > THIS DAY and read the list. (2) Pick one row.",
+        "pass_when": "Band names are whole on the big line, with the year, a middle dot and the venue under them. The picked show plays."
+      }
+    }
+  ]
+}

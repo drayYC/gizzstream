@@ -382,14 +382,14 @@ class TestThisDayRows:
     def test_one_row_per_show_then_back(self):
         rows = menus.thisday_rows(self.SHOWS, ["Grateful Dead", "JGB", "Osees"], ["Winterland", "", "Levitation"])
         assert [(r.text, r.value, r.kind) for r in rows] == [
-            ("1977 Grateful Dead", "Winterland", "item"), ("1977 JGB", "...", "item"),
-            ("2019 Osees", "Levitation", "item"), ("BACK", "", "back")]
+            ("Grateful Dead", "1977 \u00b7 Winterland", "item"), ("JGB", "1977 \u00b7 ...", "item"),
+            ("Osees", "2019 \u00b7 Levitation", "item"), ("BACK", "", "back")]
 
     def test_no_show_leaves_only_back(self):
         assert [r.text for r in menus.thisday_rows((), [], [])] == ["BACK"]
 
     def test_an_unknown_venue_reads_as_dots(self):
-        assert menus.thisday_rows(self.SHOWS[:1], ["GD"], [None])[0].value == "..."
+        assert menus.thisday_rows(self.SHOWS[:1], ["GD"], [None])[0].value == "1977 \u00b7 ..."
 
 
 class TestVolumeScreen:
@@ -563,13 +563,13 @@ class TestThisDayControllerRows:
         open_row(rig, "THIS DAY")
         name = theme.band("GratefulDead", rig.ctl.bands)[0]
         assert [(r.text, r.value, r.kind) for r in rig.ctl._level_rows("thisday")] == [
-            (f"1969 {name}", "...", "item"), ("BACK", "", "back")]
+            (name, "1969 \u00b7 ...", "item"), ("BACK", "", "back")]
         venue["now"] = "Barton Hall"
         posted = len(rig.renderer.posts)
         rig.ctl.on_facts("1969-03-12")
-        expected = (menus.RowView(f"1969 {name}", "Barton Hall"), menus.RowView("BACK", "", "back"))
+        expected = (menus.RowView(name, "1969 \u00b7 Barton Hall"), menus.RowView("BACK", "", "back"))
         assert [(r.text, r.value, r.kind) for r in rig.ctl._level_rows("thisday")] == [
-            (f"1969 {name}", "Barton Hall", "item"), ("BACK", "", "back")]
+            (name, "1969 \u00b7 Barton Hall", "item"), ("BACK", "", "back")]
         assert len(rig.renderer.posts) == posted + 1
         request, knob = rig.renderer.posts[-1]
         picture = screens.main_menu(expected, 0, rig.ctl._level_accent(), "This day")

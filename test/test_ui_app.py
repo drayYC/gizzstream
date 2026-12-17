@@ -1528,7 +1528,7 @@ class FakeJack:
     def seek(self, destination, reference):
         self.moves.append(("seek", destination, reference))
 
-    def play(self):
+    def play(self, wait=True):
         self.moves.append(("play",))
 
 
@@ -2162,7 +2162,7 @@ class PickAdapter:
     def insert_tape(self, tape):
         self.inserted.append(tape.identifier)
 
-    def play(self):
+    def play(self, wait=True):
         pass
 
 

@@ -234,6 +234,7 @@ class App:
         self._refreshed, self._seen_refresh = 0, 0  # refreshes that swapped files in (written by ui-refresh), and seen
         self._refresh_thread = None
         self._playing = None  # what is loaded in the player: (tape id, venue, date), or None
+        self._late = None  # a load whose sound has not started: (play number, shown tape); ui-player's alone
         self._volume_set = False
         self._volume_want = None  # the newest level the controller asked for; written by ui-app, read by ui-menu
         self._volume_done = None  # the level ui-menu last put on the player; None until the first set
@@ -385,7 +386,12 @@ class App:
             c.on_position(*a)
         elif kind == "track":
             (index,) = a
-            c.on_ended() if index is None else c.on_track(index)
+            if index is None:
+                c.on_ended()  # Sonos: sent only at a real end
+            elif index < 0:
+                c.on_player_idle()  # the jack: sent at every idle
+            else:
+                c.on_track(index)
         elif kind == "external_pause":
             if not c.busy:  # the room reports our own pause a moment late
                 c.on_external_pause(*a)
@@ -644,6 +650,8 @@ class App:
     def execute(self, item):
         """One item of the work queue, as ui-player runs it. A counted command is reported when it returns."""
         name, *args = item
+        if name in COUNTED:
+            self._settle(show=name != "play")  # a newer play replaces the late one: only its count is closed
         try:
             getattr(self, "_do_" + name)(*args)
         except Exception as e:
@@ -651,8 +659,18 @@ class App:
             if name == "play":
                 self._post(("no_wifi",) if _offline(e) else ("player_error",))
         finally:
-            if name in COUNTED:
+            if name in COUNTED and not (name == "play" and self._late):  # a late play reports when it settles
                 self._post(("done", name))
+
+    def _settle(self, show=True):
+        """End the wait of a late load: it shows as playing unless a cancel came after it, and its count is closed."""
+        late, self._late = self._late, None
+        if late is None:
+            return
+        made, shown = late
+        if show and made >= self._cancelled:
+            self._post(("playing", shown, 0))
+        self._post(("done", "play"))
 
     def _do_play(self, iso, shownum, made, row=None):
         if made < self._cancelled:
@@ -668,12 +686,15 @@ class App:
         adapter.insert_tape(tape)
         flac = adapter.is_sonos and adapter.lossless()  # only after the load: it is what the room was given
         self._set_saved_volume()
-        adapter.play()
+        started = adapter.play()
         self._playing = (tape.identifier, venue, iso)
         self._tape = tape
         room = adapter.player.room_name if adapter.is_sonos else ""
         shown = Tape(tape.artist, datetime.date.fromisoformat(iso), artists.index(tape.artist), venue, titles,
                      kind == showdata.SBD, flac, room, max(1, len(tapes)), tapes.index(tape), kind == showdata.MATRIX)
+        if started is False:  # only False: a player that returns nothing has started
+            self._late = (made, shown)
+            return
         self._post(("playing", shown, 0))
 
     def _pick(self, iso, shownum, tapes, row=None):
@@ -708,6 +729,8 @@ class App:
         self._adapter.jump_to(index)
 
     def _do_seek(self, delta):
+        if self._adapter.at_end():
+            return
         self._adapter.player.fseek(delta, 0)
 
     def _do_audio_device(self, device):
@@ -888,9 +911,12 @@ class App:
             return
         tape_id, venue, iso = self._playing
         adapter = self._adapter
+        track = adapter.track_index()
+        if isinstance(track, int) and track < 0:
+            track = None  # the jack's end reads -1; Sonos saves null after its own
         current = {
             "PLAY_STATE": self._play_state(), "DATE": iso, "DATE_READER": iso, "STAGED_DATE": iso, "VENUE": venue,
-            "TAPE_ID": tape_id, "TRACK_NUM": adapter.track_index(), "VOLUME": adapter.volume(),
+            "TAPE_ID": tape_id, "TRACK_NUM": track, "VOLUME": adapter.volume(),
         }
         adapters.save_state(current, adapter.player, self._saved.jack_volume, self._state_path)
 
@@ -923,7 +949,11 @@ class App:
         """Between commands: the position of the show that is loaded, and a rebuilt snapshot after an update or a
         refresh."""
         try:
-            if self._playing is not None:
+            if self._late is not None:
+                adapter = self._adapter
+                if adapter.is_sonos or adapter._prop("core-idle") is False:  # a room has no load left to wait for
+                    self._settle(show=not adapter.is_sonos)
+            elif self._playing is not None:
                 adapter = self._adapter
                 position, duration, read_at = adapter.progress()
                 self._post(("position", position, duration, read_at, adapter.track_index()))

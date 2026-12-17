@@ -105,8 +105,8 @@ MAIN_ROWS = [Row(*r) for r in [
     ("Wi-Fi", "Set up a network"), ("Update", "Get the latest version"), ("Restart", "Restart the Time Machine"),
     ("Shut down", "Turn off safely"), ("Back", "Back to the music")]]
 THIS_DAY_ROWS = [Row(*r) for r in [
-    ("1977 Grateful Dead", "Winterland Arena, San Francisco, CA"), ("1985 Grateful Dead", "..."),
-    ("1993 Grateful Dead", "..."), ("2019 Osees", "Levitation, Austin, TX"), ("2023 Phish", "...")]] + [Row("Back", kind="back")]
+    ("Grateful Dead", "1977 \u00b7 Winterland Arena, San Francisco, CA"), ("Grateful Dead", "1985 \u00b7 ..."),
+    ("Grateful Dead", "1993 \u00b7 ..."), ("Osees", "2019 \u00b7 Levitation, Austin, TX"), ("Phish", "2023 \u00b7 ...")]] + [Row("Back", kind="back")]
 SETUP_SSID = "TimeMachine-AB12"
 SETUP_MATRIX = qr.matrix(qr.join_text(SETUP_SSID))  # made by the code the box uses, never typed in
 SETUP_TITLE = ("WI-FI", "SETUP")

@@ -824,13 +824,20 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
   kind (soundboard and matrix first), then by a rating weighed against a fixed 3.5, so one lone high rating does not win.
 - **This day, Tour mode, Volume (GZ-D-028).** S10 grows from 11 to 14 rows. THIS DAY (after RANDOM SHOW) reads
   `Dec 17: 3 shows` and is muted (`No shows on Dec 17`) when the date has none. It opens S22: one row per show on that
-  month and day across the installed bands, `<year> <band>` with the venue below (`...` until known), oldest first.
+  month and day across the installed bands, oldest first. The row name is the band alone; the value is
+  `<year> · <venue>` (a middle dot, U+00B7), or `<year> · ...` until the venue is known.
   Select plays that show through Travel; the show already playing just returns to Playing. TOUR MODE (after THIS DAY)
   flips at once and saves `tour` in `ui.json`: on, the next show of the same band plays when a show ends, through
   Travel from Playing, Paused or Ambient, and as a quiet load (the screen stays) from the Dial or a menu; Stop,
   a speaker or band change, Restart, Shut down, Wi-Fi setup or Update give a quiet load up. VOLUME (after VISUALS) opens
   S23, a number and a bar, 5 points per detent on any knob, and is muted when the output is a Sonos room (its volume
   is set in the Sonos app). The level is set live and saved as `VOLUME` in `etree_state.json` when S23 closes.
+- **The end of a show on the jack (GZ-D-029).** mpv reports -1, not `None`, whenever it goes idle, so the app takes a
+  -1 as the end only when the last track of a show that is Playing or Paused was the one playing and nothing is loading,
+  jumping or switching. The screen then shows Ended (S07c), or Travel with Tour mode on, as on a Sonos room. Play
+  after the end restarts the show from track 1; Rewind and FFwd do nothing. The jack waits at most 10 s for each start
+  of sound; a slower load shows Playing only once sound starts and gives up at 20 s as before. The saved track after
+  the end is `null`.
 
 The speaker switch, the skip rule and the pre-built frames are also described in `docs/ARCHITECTURE.md`.
 

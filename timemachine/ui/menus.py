@@ -67,11 +67,11 @@ def main_rows(band, speaker, count, iso, visuals, *, today, today_count, tour, j
 
 
 def thisday_rows(shows, names, venues):
-    """One row per show of the day, "<year> <band>" over the venue (`...` until it is known), then BACK.
+    """One row per show of the day, the band over "<year> · <venue>" (`...` until the venue is known), then BACK.
 
     shows: (iso, shownum, artist) as `Snapshot.shows_on` gives them. names and venues: parallel to shows.
     """
-    rows = [RowView(f"{iso[:4]} {name}", venue or "...") for (iso, _, _), name, venue in zip(shows, names, venues)]
+    rows = [RowView(name, f"{iso[:4]} \u00b7 {venue or '...'}") for (iso, _, _), name, venue in zip(shows, names, venues)]
     rows.append(RowView("BACK", "", "back"))
     return tuple(rows)
 
