@@ -539,18 +539,22 @@ class _Live:
         return self.t
 
 
-def warmed_scene(show, step):
+def warmed_scene(show, step, name=None):
     """A new scene of this show and step with its first frame made, so that `trails` has built its history.
 
     Opening's live run and the pre-build make their scene here, so the scene at t=0 is the same in both.
+    `name` picks the scene by name instead of by step.
     """
-    scene = screens.scene_for(show, step=step)
+    scene = screens.scene_for(show, step=step, name=name)
     scene.frame(0.0)
     return scene
 
 
-def _live(shared, show, step):
+def _live(shared, show, step, scene="", warm=None):
     """(the live scene of this show and step, the one it replaces or None); made and warmed once, kept in `shared`.
+
+    A new scene comes from `warm` (a ready holder, made on the builder thread) when it gives one; otherwise it is
+    made here, by `scene` name if there is one.
 
     The first `frame()` call of a scene is the slow one (`trails` builds its history), so it is made here, when
     the request starts, and not in the first frame of the run, where the renderer would count it as drawing.
@@ -560,7 +564,10 @@ def _live(shared, show, step):
     if kept is not None and kept[0] == key:
         kept[1].show = show
         return kept[1], None
-    live = _Live(show, warmed_scene(show, step))
+    made = warm.take() if warm is not None else None
+    if made is None:
+        made = warmed_scene(show, step, scene or None)
+    live = _Live(show, made)
     shared[HOME] = (key, live)
     return live, kept[1] if kept is not None else None
 
@@ -668,6 +675,8 @@ class Ambient:
     show: object
     step: int = 0
     caption: bool = False
+    scene: str = ""  # the scene's name; "" at step 0, so the request equals Opening's hand-over
+    warm: object = field(default=None, compare=False)  # a `prebuild.SceneWarm` holding the new scene, if one is warming
     name = "Ambient"
     after = None
     keeps = (HOME, OLD)
@@ -676,7 +685,7 @@ class Ambient:
         return getattr(base, "name", None) == "Opening"
 
     def start(self, shared):
-        live, replaced = _live(shared, self.show, self.step)
+        live, replaced = _live(shared, self.show, self.step, self.scene, self.warm)
         continues = isinstance(shared.get(SHOWN), Ambient) and replaced is None
         if replaced is not None:
             replaced.i = -1  # its clock steps one frame at the first frame of the melt

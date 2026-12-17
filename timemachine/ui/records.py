@@ -18,9 +18,10 @@ _art = {}
 def art(collection, date=(0, 0, 0), palette=None, scene=None):
     """Record art: a 200x200 still of a scene.
 
-    A show uses its home scene (viz.show_scenes). A band on its own, with no date, uses the first scene of the
-    band's list. The result is cached by (collection, date, scene) and the palette is not part of the key:
-    asking again with another palette returns the first picture. Call clear_art() to start afresh.
+    A show uses its home scene (viz.show_scenes) and its era's colors (theme.show_colors). A band on its own, with
+    no date, uses the first scene of the band's list that can be a home, in the band's colors. The result is cached
+    by (collection, date, scene), which also fixes the era colors; the palette is not part of the key: asking again
+    with another palette returns the first picture. Call clear_art() to start afresh.
     """
     key = (collection, tuple(date), scene)
     if key not in _art:
@@ -28,8 +29,9 @@ def art(collection, date=(0, 0, 0), palette=None, scene=None):
             if any(date):
                 scene = viz.show_scenes(collection, date)[0]
             else:
-                scene = scenes.band_scenes(collection)[0]
-        _art[key] = viz.texture(scene, collection, date, palette or theme.band(collection)[2])
+                names = scenes.band_scenes(collection)
+                scene = next((n for n in names if n not in scenes.NOT_HOME), names[0])
+        _art[key] = viz.texture(scene, collection, date, palette or theme.show_colors(collection, date))
     return _art[key]
 
 

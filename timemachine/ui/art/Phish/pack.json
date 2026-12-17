@@ -1,0 +1,31 @@
+{
+  "pack": 1,
+  "title": "Built-in art (original drawings)",
+  "stencils": [
+    {
+      "file": "donuts-stencil.png",
+      "size": 100
+    }
+  ],
+  "sprites": [
+    {
+      "file": "donut.png",
+      "height": 30,
+      "count": 5,
+      "lane": "bottom",
+      "speed": 8,
+      "bob": 4,
+      "gap": 8
+    },
+    {
+      "file": "donut.png",
+      "height": 22,
+      "count": 6,
+      "lane": "top",
+      "speed": 6,
+      "bob": 2,
+      "gap": 12,
+      "wallpaper": false
+    }
+  ]
+}

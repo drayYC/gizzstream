@@ -65,6 +65,6 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - The date is the hero, written `MAY 8 1977`. No scrolling text.
 - Fetching a show is an animation, not a wait. Knobs and buttons always answer at once.
 - Music keeps playing while a menu is open, on both screens.
-- Band names appear as text only. No logos or borrowed artwork.
+- Band names appear as text only. No logos or borrowed artwork ship with the program. The owner can put their own art for a band on the box's card (`~/.gizzstream/art`); the box only reads it, and a program update never touches it. The built-in drawings are original.
 - The new screen is the default. The classic screen stays as a choice, for at least one release. The option `UI` chooses between them.
 - Full design: `plans/ui-engine/design/`. The design code decides pixels; the written spec decides behaviour.

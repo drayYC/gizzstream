@@ -2573,7 +2573,10 @@ from timemachine.ui import theme as settings_theme
 from timemachine.ui import viz as settings_viz
 
 GOOD_BAND = {"name": "Osees", "accent": [10, 20, 30], "palette": [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]],
-             "scenes": ["ripple", "tunnel"], "years": [2000, 2020]}
+             "scenes": ["ripple", "tunnel"], "years": [2000, 2020],
+             "eras": [[1990, [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]]],
+                      [2010, [[11, 12, 13], [14, 15, 16], [17, 18, 19], [20, 21, 22]]]],
+             "cues": [[["wharf rat", "dark star"], "ripple"], [["drums"], "tunnel"]]}
 
 
 @pytest.fixture
@@ -2803,7 +2806,8 @@ def test_settings__overrides_reach_theme_band_and_the_scenes(tmp_path, overrides
 def test_settings__a_bad_override_is_dropped_with_a_log_line_and_the_rest_kept(caplog):
     bands = {
         "Phish": {**GOOD_BAND, "scenes": ["ripple", "no_such_scene"], "accent": [1, 2, 256],
-                  "palette": [[1, 2, 3]] * 3, "years": [1999], "colour": [1, 2, 3]},
+                  "palette": [[1, 2, 3]] * 3, "years": [1999], "colour": [1, 2, 3],
+                  "eras": [[1990, GOOD_BAND["palette"]], [1990, GOOD_BAND["palette"]]], "cues": [[["drums"], "nope"]]},
         "Osees": {"accent": [True, 0, 0]},
         "Gizz": "red",
         "": GOOD_BAND,
@@ -2813,7 +2817,7 @@ def test_settings__a_bad_override_is_dropped_with_a_log_line_and_the_rest_kept(c
         got = ui_settings.validate_bands(bands)
     assert got == {"Phish": {"name": "Osees"}, "GratefulDead": GOOD_BAND}
     # one line per bad field, and one per bad entry
-    assert len(caplog.records) == 5 + 1 + 1 + 1
+    assert len(caplog.records) == 7 + 1 + 1 + 1
     assert ui_settings.validate_bands(bands, known={"Phish"}) == {"Phish": {"name": "Osees"}}
     assert ui_settings.validate_bands("Phish") == {}
     # a bad scene is dropped before it can reach make_scene, so a screen is drawn from the table
@@ -2826,7 +2830,7 @@ def test_settings__a_bad_override_is_dropped_with_a_log_line_and_the_rest_kept(c
 
 def test_settings__every_scene_of_the_table_is_accepted_and_nothing_else():
     names = list(settings_scenes.SCENES)
-    assert len(names) == 9
+    assert len(names) == 28
     assert ui_settings.validate_bands({"Phish": {"scenes": names}}) == {"Phish": {"scenes": names}}
     for bad in ("Swirl", "swirl ", "", None, 3):
         assert ui_settings.validate_bands({"Phish": {"scenes": ["swirl", bad]}}) == {}

@@ -34,7 +34,7 @@ from timemachine.ui import adapters, menus
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Boot, Opening
 from timemachine.ui.input import GpioInput
-from timemachine.ui.prebuild import Builder, Prebuilt
+from timemachine.ui.prebuild import Builder, Prebuilt, SceneWarm
 from timemachine.ui.states import COUNTED, Controller, Tape
 from timemachine.wifi import setup as wifi_setup
 
@@ -248,7 +248,7 @@ class App:
         self._poster = _Poster(renderer)
         self.controller = Controller(self._poster, clock, self.lookup, settings, tapes_of=self.tapes_of,
                                      pre_for=self.pre_for, artists_of=self.artists_of, pre_ahead=self.pre_ahead,
-                                     tape_rows=self.tape_rows)
+                                     tape_rows=self.tape_rows, warm_for=self.warm_scene)
 
     # ------------------------------------------------------------------ what the controller reads (any thread, no lock)
 
@@ -311,6 +311,12 @@ class App:
             held.want_text(view)
             if held.missing():
                 self.builder.queue(held)
+        return held
+
+    def warm_scene(self, view, step, name):
+        """Start making the ambient scene `name` of this show on `ui-prebuild`; the holder says when it is ready."""
+        held = SceneWarm(view, step, name)
+        self.builder.queue(held)
         return held
 
     def _warm(self, iso, shownum, row=None):

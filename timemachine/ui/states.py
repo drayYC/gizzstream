@@ -17,7 +17,7 @@ import random
 from collections import namedtuple
 from dataclasses import dataclass, replace
 
-from . import menus, screens, theme
+from . import menus, scenes, screens, theme, viz
 from .anim import (Ambient, Boot, Closing, Collecting, Dial, Landing, ListMenu, Opening, RandomTrip, ShutDown, Spin,
                    Static, Travel)
 from .screens import ShowView
@@ -42,6 +42,7 @@ SLEEP_AFTER = 3600.0  # nothing playing and no input for this long: screen off a
 OPEN_AHEAD = 3.0  # seconds before the Ambient delay ends that the Opening's frames start building
 CLOSE_WAIT = 0.6 # a paused or stopped Spin waits this long for Closing, which a Spin would cut short
 AMBIENT_STEP = 180.0  # a new ambient scene this often when no track change brought one
+MELT_GAP = 1.0  # a melt is 20 frames at 20 a second: the next one is posted no sooner after it, so none is cut
 CAPTION_SHOWN = 7.0  # the track name stays on ambient for this long
 TAPES_IDLE = 30.0  # the tape list closes after this long without input
 MENU_IDLE = 30.0  # so do the menu levels that wait for a choice
@@ -106,6 +107,7 @@ class _Burst:
 # `tape` is the row picked from the tape list, or None when the artist number (`shownum`) is the whole key.
 # `quiet` is a TOUR MODE load that keeps the screen it started on (no Travel).
 Loading = namedtuple("Loading", "iso shownum started tape quiet", defaults=(None, False))
+AmbientWant = namedtuple("AmbientWant", "step name caption warm")  # the ambient scene being made, not yet shown
 Notice = namedtuple("Notice", "kind left until")  # the screen it came from, and when it ends (None: never)
 TapeList = namedtuple("TapeList", "iso ids sel left playing rows", defaults=(None,))
 SETUP_TITLE = ("WI-FI", "SETUP")  # the title of the Wi-Fi setup screens that turn the record
@@ -145,9 +147,14 @@ class Controller:
     TURN = {}
 
     def __init__(self, renderer, clock, lookup, settings=None, today=datetime.date.today, tapes_of=None, rng=None,
-                 pre_for=None, artists_of=None, pre_ahead=None, tape_rows=None):
+                 pre_for=None, artists_of=None, pre_ahead=None, tape_rows=None, warm_for=None):
         self.renderer, self.clock, self.lookup, self.today = renderer, clock, lookup, today
-        self.pre_for, self.pre_ahead = pre_for, pre_ahead
+        self.pre_for, self.pre_ahead, self.warm_for = pre_for, pre_ahead, warm_for
+        # The ambient fields come first: `_enter` cancels the pending scene, so it reads them.
+        self._amb_step, self._amb_scene, self._amb_warm = 0, "", None  # on screen: its number, name ("" is home), holder
+        self._amb_want = None  # the scene being made for the next melt, or None
+        self._amb_count, self._amb_melt = 0, 0.0  # steps asked for since Opening; when the last melt was posted
+        self._amb_track, self._amb_last = 0, 0.0
         self.artists_of = artists_of  # iso -> the artist of each tape row, so a tape of another band shows its band
         self.tape_rows = tape_rows  # iso -> (kind, stars, reviews) per tape row, or None until the date is read
         self._power_at = None  # when ShutDown has run its course and the power-off may go; Restart: the earliest reboot
@@ -176,7 +183,7 @@ class Controller:
         self._reset_play()
         self.loading = None
         self._next_save = None
-        self._ambient_off, self._amb_step, self._amb_track, self._amb_last = False, 0, 0, 0.0
+        self._ambient_off = False
         self._caption_until = 0.0
         self._warmed = None  # the idle spell whose Opening frames were asked for
         self._spin_at = None
@@ -546,6 +553,7 @@ class Controller:
     # ------------------------------------------------------------------ screens
 
     def _enter(self, state):
+        self._drop_want()  # every way out of ambient passes here
         self._n += 1
         self.state = state
         self.screen = f"{state}:{self._n}"
@@ -810,7 +818,7 @@ class Controller:
                 return
         self._last_view, self._last_post, self._last_seek = view, now, seek
         if self.state == "ambient":
-            self._post(Ambient(view, self._amb_step, now < self._caption_until))
+            self._post(Ambient(view, self._amb_step, now < self._caption_until, self._amb_scene, self._amb_warm))
         else:
             self._post(Spin(view, state=self.play_state, seek=seek))
 
@@ -916,7 +924,7 @@ class Controller:
         """Draw again the screen that a menu, a notice or sleep came from."""
         if state == "ambient" and self.tape and self.visuals and not self._ambient_off and self.play_state == "play":
             self._enter("ambient")  # the scene comes back as a cut: the menu opened over it with no Closing
-            self._amb_track, self._amb_last = self.track, now
+            self._amb_track, self._amb_last, self._amb_melt = self.track, now, now  # the cut is a melt for the gap rule
             self._post_ambient(now, False, knob=True)
         elif state in ("playing", "paused", "ambient") and self.tape:
             self._enter("playing" if self.play_state == "play" else "paused")
@@ -1024,6 +1032,8 @@ class Controller:
         self._pre("closing", view)  # the way out is built while the screen is open
         self._enter("ambient")
         self._amb_step, self._amb_track, self._amb_last, self._caption_until = 0, self.track, now, 0.0
+        # The Opening hands over to the home scene, which counts as a melt: no step comes in its first second.
+        self._amb_scene, self._amb_warm, self._amb_count, self._amb_melt = "", None, 0, now
         self._last_view, self._last_post = view, now
         self._post(Opening(view, self._pre("opening", view)))
         self._post(Ambient(view, 0))
@@ -1032,16 +1042,80 @@ class Controller:
         view = self._view(now)
         self._last_view, self._last_post = view, now
         self._caption_until = now + CAPTION_SHOWN if caption else 0.0
-        self._post(Ambient(view, self._amb_step, caption), knob=knob)
+        self._post(Ambient(view, self._amb_step, caption, self._amb_scene, self._amb_warm), knob=knob)
+
+    def _drop_want(self):
+        """Forget the scene being made. Its holder is cancelled: nothing has posted it, so no renderer can hold it."""
+        want, self._amb_want = self._amb_want, None
+        if want is not None and want.warm is not None:
+            want.warm.cancel()
+
+    def _elapsed(self, now):
+        """Seconds into the track for a 3-minute step: the position read, carried to now, while it can be trusted.
+        `_shown_pos` is not used: with the position unknown it gives the last one, and that must not pick a scene."""
+        if self.play_state == "play" and self._known and not self.offline:
+            return max(0.0, self._pos + (now - self._read_at))
+        return 0.0
+
+    def _pick_scene(self, now, timer):
+        """The name of the next ambient scene, or None when a timed step has no other scene to go to.
+
+        A track change starts at 0.0 seconds: the position read in the same tick may still be the old track's."""
+        view = self._view(now)
+        step = self._amb_count + 1
+        names = viz.show_scenes(view.collection, view.date, self.bands)
+        owner = (self.bands or {}).get(view.collection)
+        cues = owner.get("cues") if isinstance(owner, dict) else None
+        titles = len(self.tape.titles)
+        title = screens.clean_track(view.track, view.n) if 0 <= self.track < titles else ""
+        name = scenes.next_scene(names, step, view.n, view.N, title, self._elapsed(now) if timer else 0.0,
+                                 view.collection, cues)
+        if not timer:
+            return name
+        # A melt to the scene on screen would restart it with the same seed. At step 0 that scene is the home one.
+        shown = self._amb_scene or names[0]
+        return scenes.other_scene(names, shown, step) if name == shown else name
+
+    def _ask_step(self, now, name, caption):
+        """Want the scene `name` as the next step. An older one still being made is dropped: only the newest is posted."""
+        self._drop_want()
+        self._amb_count += 1
+        holder = self.warm_for(self._view(now), self._amb_count, name) if self.warm_for is not None else None
+        self._amb_want = AmbientWant(self._amb_count, name, caption, holder)
+
+    def _melt(self, now):
+        """The wanted scene becomes the shown one, and its melt is posted with the track's name if it is a new track's."""
+        want, self._amb_want = self._amb_want, None
+        self._amb_step, self._amb_scene, self._amb_warm, self._amb_melt = want.step, want.name, want.warm, now
+        self._post_ambient(now, want.caption)
+
+    def _poll_want(self, now):
+        """Look at the holder of the wanted scene, never wait for it. A holder that has not finished is left alone:
+        the scene on screen runs on and `_enter` or the next step drops it. With no holder (no `warm_for`) the melt
+        goes at once and the renderer makes the scene."""
+        want = self._amb_want
+        if want is None:
+            return
+        if want.warm is None:
+            self._melt(now)
+        elif not want.warm.finished.is_set():
+            return
+        elif not want.warm.ready:
+            self._amb_want = None  # the warm failed (the builder logged it): the scene on screen stays until the next step
+        elif now - self._amb_melt >= MELT_GAP:
+            self._melt(now)
 
     def _step_ambient(self, now):
         if self.track != self._amb_track:
-            self._amb_track, self._amb_last, self._amb_step = self.track, now, self._amb_step + 1
+            self._amb_track, self._amb_last = self.track, now
+            self._ask_step(now, self._pick_scene(now, False), True)
             self._pre("closing", self._view(now))  # the way out names the new track
-            self._post_ambient(now, True)
         elif now - self._amb_last >= AMBIENT_STEP:
-            self._amb_last, self._amb_step = now, self._amb_step + 1
-            self._post_ambient(now, False)
+            self._amb_last = now
+            name = self._pick_scene(now, True)
+            if name is not None:
+                self._ask_step(now, name, False)
+        self._poll_want(now)
 
     def _close_ambient(self, now):
         """Closing runs, and a playing Spin posted at once is what it hands over to; a paused one waits."""

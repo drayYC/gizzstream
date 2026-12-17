@@ -214,6 +214,55 @@ class Prebuilt:
         return Image.blend(record, screens.ambient(show, 0.0, ctx["scene"]), alpha)
 
 
+class SceneWarm:
+    """An ambient scene made and warmed on the builder thread, to be taken once by the renderer.
+
+    The builder thread owns the new scene until `finished` is set; from then on only the thread that calls `take`
+    touches it, and it gets it once. The scene lives only in `frames[0]`, so the `Builder`'s own clearing of
+    `frames` after a cancelled build drops it, and `cancel` at any other time does the same.
+    """
+
+    kind = "Ambient scene"  # what the builder logs if the build fails
+    view = None  # no text frames
+
+    def __init__(self, show, step, name):
+        self.show, self.step, self.name = show, step, name
+        self.frames = {}
+        self.finished = threading.Event()  # set when the builder is done with it, made or not
+        self._cancelled = threading.Event()
+
+    @property
+    def cancelled(self):
+        return self._cancelled.is_set()
+
+    @property
+    def ready(self):
+        """True when the build is over, was not cancelled, and a scene is there to take."""
+        return self.finished.is_set() and not self.cancelled and 0 in self.frames
+
+    def missing(self):
+        return [] if self.cancelled or 0 in self.frames else [0]
+
+    def build(self, i, ctx):
+        """Make the scene and its first frame, and keep it unless the holder was cancelled meanwhile."""
+        from timemachine.ui import anim
+
+        scene = anim.warmed_scene(self.show, self.step, self.name or None)
+        if not self.cancelled:
+            self.frames[0] = scene
+
+    def cancel(self):
+        """The step is not wanted: build no more and keep no scene. The flag goes first, so a build that ends later sees it."""
+        self._cancelled.set()
+        self.frames.clear()
+
+    def take(self):
+        """The scene, once; None before the build is over, after a cancel, on a failed build, and on later calls."""
+        if not self.finished.is_set() or self.cancelled:
+            return None
+        return self.frames.pop(0, None)
+
+
 class Builder:
     """Builds `Prebuilt` holders one frame at a time, in the order they were queued."""
 

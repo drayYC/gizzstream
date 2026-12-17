@@ -15,7 +15,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (81) the device program
+## timemachine/ (109) the device program
 
 - `main.py`: command entry; loads options, picks the app module and, for `livemusic`, the screen (`config.pick_ui`)
 - `livemusic.py`: the main app; buttons, menus, event loop
@@ -36,12 +36,13 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `.latest_tag`: version number
 - `__init__.py`: empty
 
-### timemachine/ui/ (18) the new UI: engine, input model, screens, renderer, the app and the menus; classic uses only the press guard in `input.py` and `screen_flags` in `display.py`
+### timemachine/ui/ (19) the new UI: engine, input model, screens, renderer, the app and the menus; classic uses only the press guard in `input.py` and `screen_flags` in `display.py`
 
-- `viz.py`: engine core; random stream, palettes, geometry, panel conversion
+- `viz.py`: engine core; random stream, palettes and color styles, geometry, panel conversion
 - `input.py`: input model, GPIO adapter and press guard; standard library only
-- `theme.py`: colors, band table, fonts, date format
-- `scenes.py`: nine art scenes and each band's list
+- `theme.py`: colors, band table, era palettes, fonts, date format
+- `scenes.py`: 28 art scenes, each band's list, and the rules for the next ambient scene
+- `artpack.py`: reads band art (the owner's, then the built-in); read only; reads nothing at import
 - `records.py`: record art, the zoomed record and their cache
 - `text.py`: one-line text, fitting, chips, title cleaning (through `showdata`), tape rows
 - `screens.py`: every screen as a pure function; `ShowView` and `RowView`
@@ -54,8 +55,12 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `optionsfile.py`: `update_options`, which changes keys in the options file and keeps the rest; standard library only
 - `adapters.py`: date logic, archive and player adapters, saved state, the updater's lock
 - `settings.py`: `~/.gizzstream/ui.json` and the band overrides
-- `prebuild.py`: the transitions built ahead as panel bytes, on their own thread
+- `prebuild.py`: the transitions built ahead as panel bytes, and the next ambient scene made ahead, on their own thread
 - `__init__.py`: docstring only
+
+#### timemachine/ui/art/ (27) built-in band drawings
+
+- `<Collection>/`: one folder each for `BillyStrings`, `GratefulDead`, `KingGizzardAndTheLizardWizard`, `Phish` and `WidespreadPanic`, with a `pack.json` and PNG files; no Python
 
 ### timemachine/wifi/ (5) Wi-Fi setup for the new screen; the UI imports it only in `ui/app.py`
 
@@ -141,7 +146,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 
 - `CONTEXT.md`, `ARCHITECTURE.md`, `TECHSTACK.md`, `DEPENDENCIES.md`, `CODEMAP.md`, `ASSUMPTIONS.md`: workspace context
 - `Trixie Setup.md`: device setup, pin map, gizzstream features
-- `UI.md`: the new UI engine, how to add scenes, and the app (screens, threads, settings)
+- `UI.md`: the new UI engine, the bands, scenes and era colors, how to add scenes, and the app (screens, threads, settings)
 - `AddingArchives.md`: adding a collection
 - `Building Pi Image.md`: upstream image steps, stale
 - `front_panel.eps`, `front_panel.fig`: front panel drawing

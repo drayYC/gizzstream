@@ -1,0 +1,61 @@
+{
+  "pack": 1,
+  "title": "Built-in art (original drawings)",
+  "stencils": [
+    {
+      "file": "goat-stencil.png",
+      "size": 110
+    },
+    {
+      "file": "banjo-stencil.png",
+      "size": 108
+    }
+  ],
+  "sprites": [
+    {
+      "file": "goat.png",
+      "height": 44,
+      "count": 3,
+      "lane": "bottom",
+      "speed": 6,
+      "bob": 1,
+      "gap": 18
+    },
+    {
+      "file": "rose.png",
+      "height": 36,
+      "count": 4,
+      "lane": "bottom",
+      "speed": 6,
+      "bob": 2,
+      "gap": 16
+    },
+    {
+      "file": "dagger.png",
+      "height": 40,
+      "count": 4,
+      "lane": "top",
+      "speed": 7,
+      "bob": 2,
+      "gap": 18
+    },
+    {
+      "file": "star.png",
+      "height": 30,
+      "count": 5,
+      "lane": "top",
+      "speed": 8,
+      "bob": 3,
+      "gap": 14
+    },
+    {
+      "file": "banjo.png",
+      "height": 44,
+      "count": 3,
+      "lane": "bottom",
+      "speed": 6,
+      "bob": 2,
+      "gap": 20
+    }
+  ]
+}

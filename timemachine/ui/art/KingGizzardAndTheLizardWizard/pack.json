@@ -1,0 +1,49 @@
+{
+  "pack": 1,
+  "title": "Built-in art (original drawings)",
+  "stencils": [
+    {
+      "file": "gator-stencil.png",
+      "size": 60
+    },
+    {
+      "file": "nonagon-eye.png",
+      "size": 110
+    }
+  ],
+  "sprites": [
+    {
+      "file": "gator.png",
+      "frames": 4,
+      "height": 30,
+      "count": 2,
+      "lane": "mid",
+      "speed": 9,
+      "bob": 3,
+      "gap": 30,
+      "fps": 5
+    },
+    {
+      "file": "gator.png",
+      "frames": 4,
+      "height": 22,
+      "count": 3,
+      "lane": "bottom",
+      "speed": 7,
+      "bob": 1,
+      "gap": 24,
+      "fps": 5,
+      "wallpaper": false
+    },
+    {
+      "file": "bolt.png",
+      "height": 36,
+      "count": 4,
+      "lane": "top",
+      "speed": 10,
+      "bob": 2,
+      "gap": 22,
+      "wallpaper": false
+    }
+  ]
+}

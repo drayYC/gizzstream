@@ -1,0 +1,49 @@
+{
+  "pack": 1,
+  "title": "Built-in art (original drawings)",
+  "stencils": [
+    {
+      "file": "rose-stencil.png",
+      "size": 106
+    },
+    {
+      "file": "bolt-stencil.png",
+      "size": 110
+    },
+    {
+      "file": "turtle-stencil.png",
+      "size": 100
+    }
+  ],
+  "sprites": [
+    {
+      "file": "rose.png",
+      "height": 40,
+      "count": 4,
+      "lane": "bottom",
+      "speed": 6,
+      "bob": 2,
+      "gap": 14
+    },
+    {
+      "file": "turtle.png",
+      "frames": 2,
+      "height": 34,
+      "count": 3,
+      "lane": "bottom",
+      "speed": 5,
+      "bob": 0,
+      "gap": 20,
+      "fps": 2
+    },
+    {
+      "file": "bolt.png",
+      "height": 40,
+      "count": 5,
+      "lane": "top",
+      "speed": 9,
+      "bob": 3,
+      "gap": 16
+    }
+  ]
+}
