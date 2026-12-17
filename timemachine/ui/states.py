@@ -317,6 +317,7 @@ class Controller:
         self.loading = None
         self.tape, self.play_state = tape, "play"
         self.track, self._pos, self._dur, self._read_at = track, 0.0, None, now
+        self._player_track, self._end_told = track, False  # a track of the old show must not count for this one
         self._reset_stall(now)
         self._next_save = now + SAVE_EVERY
         if quiet and not self._dial_home():
@@ -342,6 +343,9 @@ class Controller:
         """A reading of the player; `pos` None when it could not be read."""
         now = self.clock()
         self._known = pos is not None
+        idle = track is not None and track < 0  # mpv has nothing loaded: the track says nothing of the show
+        if idle:
+            self.on_player_idle()
         if pos is None:
             self._reset_stall(now)
             return
@@ -351,6 +355,8 @@ class Controller:
                 self.offline = False
         self._last_pos = pos
         self._pos, self._dur, self._read_at = pos, dur, read_at
+        if idle:
+            return
         self._player_track = track
         if (track is not None and track != self.track and self._burst is None and self._verify_at is None
                 and not self.busy):
@@ -358,7 +364,25 @@ class Controller:
 
     def on_track(self, index):
         """The player moved to track `index` on its own."""
-        self._player_track = index
+        self._player_track, self._end_told = index, False
+
+    def on_player_idle(self):
+        """The jack's mpv went idle (track -1), which it also does for a load, a jump or a stop. The show ended only
+        when none of those explains it and the last track it reported was the show's last. A pending seek, pause
+        or resume does not count: a held FFwd is still in flight when the end comes. Told once: a second -1, or a
+        position read before a Play press, must not end the show again."""
+        if self._end_told or not self.tape or self.play_state not in ("play", "pause"):
+            return
+        if self.loading is not None or self._burst is not None:
+            return
+        if any(self._pending.get(name) for name in ("play", "jump_to", "switch", "stop")):
+            return
+        if self.state == "switching" or self._player_stopping():
+            return
+        if not self.tape.titles or self._player_track != len(self.tape.titles) - 1:
+            return
+        self._end_told, self.offline = True, False
+        self.on_ended()
 
     def on_ended(self):
         now = self.clock()
@@ -566,7 +590,7 @@ class Controller:
         self.tape = None
         self.play_state = "stop"
         self.track, self._pos, self._dur, self._read_at = 0, 0.0, None, 0.0
-        self._player_track = None
+        self._player_track, self._end_told = None, False
         self._burst, self._verify_at = None, None
         self._chip, self._chip_until, self._seek_total = None, None, 0.0
         self.offline, self._known, self._last_pos, self._last_move = False, False, None, 0.0
@@ -1550,6 +1574,7 @@ class Controller:
     def on_switched(self, ok, output, previous):
         """The switch came back. Done: the notice names the room (or this box), then the screen the menu came from.
         Failed: the old output plays on, and the notice leads back to S16 so another row can be tried."""
+        self._end_told = False  # the player restarted, whichever screen this report finds
         if self.state != "switching" or self._switch is None:
             return
         self._switch = None

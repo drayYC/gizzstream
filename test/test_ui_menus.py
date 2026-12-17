@@ -1162,7 +1162,7 @@ class SpJack:
         self.log.append(("jack", "insert", tape))
         self.tape = tape
 
-    def play(self):
+    def play(self, wait=True):
         self.log.append(("jack", "play"))
 
     def pause(self):

@@ -6,6 +6,7 @@ imports `controls` or `livemusic`: both build hardware at import. `DateModel` th
 """
 
 import bisect
+import concurrent.futures
 import datetime
 import json
 import logging
@@ -211,12 +212,45 @@ class ArchiveAdapter:
 # ---------------------------------------------------------------- players
 
 
+PLAY_WAIT = 10.0  # seconds the jack gets for each wait on mpv; a play from the `null` device waits twice
+
+
 class PlayerAdapter:
-    """One face for the jack player and the Sonos player. Calls can block (the jack's `play` without limit),
-    so only `ui-player` makes them."""
+    """One face for the jack player and the Sonos player. Calls can block (the jack's waits are cut at `PLAY_WAIT`
+    each), so only `ui-player` makes them."""
 
     def __init__(self, player):
         self.player = player
+        if not self.is_sonos:
+            self._limit_waits(player)
+
+    @staticmethod
+    def _limit_waits(player):
+        """GDPlayer's `seek_to` and `reset_audio_device` wait on mpv with no limit. They call `self.wait_for_property`,
+        so a bounded one on the instance (never a plain assignment: python-mpv would set an mpv property) cuts every
+        wait without a change to GD.py. A wait that runs out is logged and reads False."""
+        if not hasattr(type(player), "wait_for_property") or "wait_for_property" in vars(player):
+            return  # nothing to cut, or a first adapter already did
+
+        def bounded(*args, **kwargs):
+            # name, cond, level_sensitive, timeout: the limit may come by position or by name
+            args = list(args)
+            by_position = len(args) > 3
+            limit = args[3] if by_position else kwargs.get("timeout")
+            if limit is None:
+                limit = PLAY_WAIT
+            if by_position:
+                args[3] = limit
+            else:
+                kwargs["timeout"] = limit
+            try:
+                type(player).wait_for_property(player, *args, **kwargs)
+            except (TimeoutError, concurrent.futures.TimeoutError):
+                logger.warning("wait for %s ran out after %ss", args[0] if args else "a property", limit)
+                return False
+            return True
+
+        object.__setattr__(player, "wait_for_property", bounded)
 
     @property
     def is_sonos(self):
@@ -234,7 +268,20 @@ class PlayerAdapter:
         return bool(urls) and all(sonos._mime_type(u) == sonos.MIME_TYPES[".flac"] for u in urls)
 
     def play(self):
-        self.player.play()
+        """True when the sound plays; False when the jack was not playing after `PLAY_WAIT`. After the end mpv is idle
+        and ignores an unpause, so the jack goes back to track 1 first."""
+        if self.is_sonos:
+            self.player.play()
+            return True
+        if self.at_end():
+            self.player._set_property("playlist-pos", 0)
+        self.player.play(wait=False)
+        if not hasattr(type(self.player), "wait_for_property"):
+            return True
+        if self.player.wait_for_property("core-idle", lambda idle: not idle):
+            return True
+        logger.warning("the jack was not playing after %ss", PLAY_WAIT)
+        return False
 
     def pause(self):
         self.player.pause()
@@ -243,7 +290,9 @@ class PlayerAdapter:
         self.player.stop()
 
     def jump_to(self, index):
-        """Track `index` (clamped) from 0:00."""
+        """Track `index` (clamped) from 0:00. Nothing after the end: mpv would start the show over."""
+        if self.at_end():
+            return
         self.player.jump_to(index)
 
     def volume(self):
@@ -251,6 +300,13 @@ class PlayerAdapter:
 
     def track_index(self):
         return self._prop("playlist-pos")
+
+    def at_end(self):
+        """True when the jack's show has ended: mpv is idle and reports a position below 0. A Sonos room never is."""
+        if self.is_sonos:
+            return False
+        index = self.track_index()
+        return isinstance(index, int) and index < 0
 
     def audio_device(self):
         return self._prop("audio-device")

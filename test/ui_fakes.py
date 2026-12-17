@@ -201,7 +201,7 @@ class BlockingPlayer:
             self.entered.set()
             assert self.release.wait(LIMIT), f"{name} was never released"
 
-    def play(self, *args):
+    def play(self, *args, wait=True):
         self._call("play", *args)
 
     def pause(self):

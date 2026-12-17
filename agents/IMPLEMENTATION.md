@@ -15,6 +15,10 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
 
+### 2026-12-17 show-end
+
+Fixed the end of a show on the jack in the new screen (`timemachine/ui/states.py`, `adapters.py`, `app.py`, `menus.py`): mpv reports -1, not `None`, so the show never ended. `Controller.on_player_idle()` now ends it when the last track was playing and nothing is loading, jumping or switching; Play after the end restarts the show, and the saved track is `null`. Waits for the jack are bounded to 10 s (`PLAY_WAIT`), and a slow load shows Playing only once sound starts. THIS DAY rows (S22) show the band as the name and `<year> · <venue>` as the value; `S22a` and `S22b` regenerated. `GD.py`, Sonos and classic are unchanged. The owner's checks on a real box are still to do. Details: `plans/show-end/` (decision GZ-D-029, D-517 to D-543).
+
 ### 2026-12-17 this-day
 
 Added three rows to the new screen's menu (`timemachine/ui/menus.py`, `states.py`, `screens.py`, `adapters.py`, `app.py`, `settings.py`): THIS DAY lists the shows on today's month and day (S22) and plays the one chosen; TOUR MODE (`ui.json` `tour`, default off) plays the band's next show when one ends; VOLUME (S23, jack only) sets the jack's mpv volume from `ui-menu` and saves `VOLUME` in `etree_state.json`. `save_state` now holds the new `STATE_LOCK`. New references `S22a`, `S22b`, `S23a`, `S23b`; `S10a`-`S10c` regenerated (14 rows). The owner's checks on a real box are still to do. Details: `plans/this-day/` (decisions GZ-D-028, D-442 to D-505).
