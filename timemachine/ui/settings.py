@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 FOLDER = ".gizzstream"
 FILE = "ui.json"
 BAND_FIELDS = ("name", "accent", "palette", "scenes", "years")
-SETTING_KEYS = ("visuals", "ambient_delay_s", "fps_cap", "seen_dial_hint", "brightness", "bands")
+SETTING_KEYS = ("visuals", "ambient_delay_s", "fps_cap", "seen_dial_hint", "brightness", "tour", "bands")
 
 
 @dataclasses.dataclass
@@ -33,6 +33,7 @@ class Settings:
     fps_cap: int = 20
     seen_dial_hint: bool = False
     brightness: float = 0.65
+    tour: bool = False
     bands: dict = dataclasses.field(default_factory=dict)
     # The file as loaded, and the checked values it gave: `save` keeps whatever the owner wrote and writes only a
     # key that is new or that the app has changed since.
@@ -124,7 +125,8 @@ def load(path=None, known=None):
     if not isinstance(data, dict):
         logger.warning("ui.json is not a JSON object; using the defaults")
         return result
-    checks = {"visuals": lambda v: isinstance(v, bool), "seen_dial_hint": lambda v: isinstance(v, bool),
+    checks = {"visuals": lambda v: isinstance(v, bool), "tour": lambda v: isinstance(v, bool),
+              "seen_dial_hint": lambda v: isinstance(v, bool),
               "ambient_delay_s": _is_number, "brightness": _is_number, "fps_cap": _is_int}
     for key, ok in checks.items():
         if key not in data:

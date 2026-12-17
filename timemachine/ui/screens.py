@@ -649,7 +649,7 @@ def main_menu(rows, sel, acc, title="Menu", current=None):
 
     rows: `RowView`s (text and value; `stars` and `reviews` draw 5 stars and a count before the value).
     current: the index of the row marked with a dot (the tape now playing).
-    References: S10a-menu, S10b-menu-scrolled, S10c-menu-end.
+    References: S10a-menu, S10b-menu-scrolled, S10c-menu-end, S22a-this-day, S22b-this-day-scrolled.
     """
     sel = _clamped(sel, rows)
     im, d = _menu_frame(title, sel, len(rows))
@@ -744,6 +744,23 @@ def confirm(title, question, note, yes, sel, acc):
         _put(d, (7, y + 12), one_line(t).upper(), DISPLAY(22), BLACK if on else INK, 130, anchor="lm")
         if on:
             d.polygon([(W - 13, y + 6), (W - 13, y + 18), (W - 7, y + 12)], fill=BLACK)
+    return im
+
+
+def volume(level, acc):
+    """S23 Volume: the level large and centred, a bar filled to it, and the hint at the foot.
+
+    level: 0-100 (a value outside is held inside).
+    References: S23a-volume, S23b-volume-zero.
+    """
+    level = min(100, _count(level))
+    im, d = _menu_frame("Volume", 0, 1, room=109)
+    d.rectangle((W - 40, 0, W, 14), fill=BLACK)  # hides the counter, as on the confirm screens
+    d.text((W // 2, 66), str(level), font=DISPLAY(56), fill=INK, anchor="ms")
+    d.rectangle((10, 76, W - 11, 83), fill=OFF)
+    if level > 0:
+        d.rectangle((10, 76, 10 + (W - 21) * level // 100 - 1, 83), fill=acc)
+    _put(d, (W // 2, 108), "Turn a knob. Select when done.", TEXT(9, "Medium"), MUTE, W - 10, anchor="mm")
     return im
 
 

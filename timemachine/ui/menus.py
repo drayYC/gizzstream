@@ -8,17 +8,18 @@ from . import theme
 from .screens import RowView
 
 SKIPPED_KINDS = ("muted", "searching")  # rows the knob steps over; a Select press on them does nothing
-LEVELS = ("menu", "artist", "speaker", "confirm", "info", "update", "switching", "power")
+LEVELS = ("menu", "artist", "speaker", "confirm", "info", "update", "switching", "power", "thisday", "volume")
 # The S10 rows in order: (name, action). The action names the Controller handler that a press runs.
-MAIN = (("ARTIST", "artist"), ("SPEAKER", "speaker"), ("RANDOM SHOW", "random"), ("TAPES", "tapes"),
-        ("VISUALS", "visuals"), ("INFO", "info"), ("WI-FI", "wifi"), ("UPDATE", "update"), ("RESTART", "restart"),
-        ("SHUT DOWN", "shutdown"), ("BACK", "back"))
+MAIN = (("ARTIST", "artist"), ("SPEAKER", "speaker"), ("RANDOM SHOW", "random"), ("THIS DAY", "thisday"),
+        ("TOUR MODE", "tour"), ("TAPES", "tapes"), ("VISUALS", "visuals"), ("VOLUME", "volume"), ("INFO", "info"),
+        ("WI-FI", "wifi"), ("UPDATE", "update"), ("RESTART", "restart"), ("SHUT DOWN", "shutdown"), ("BACK", "back"))
 CONFIRMS = {  # what -> (title, question, note, yes)
     "restart": ("Restart", "Restart?", "Back in about a minute.", "Restart"),
     "shutdown": ("Shut down", "Shut down?", "The music will stop.", "Shut down"),
     "wifi": ("Wi-Fi", "Set up Wi-Fi?", "Music stops while you set up Wi-Fi", "Set up"),
 }
 ALL_BANDS = "All bands"
+VOLUME_STEP = 5  # volume points per knob detent
 
 
 def tapes_value(count, iso):
@@ -30,18 +31,48 @@ def tapes_value(count, iso):
     return f"{count} for {theme.MON[int(iso[5:7]) - 1].title()} {int(iso[8:10])} {iso[:4]}"
 
 
-def main_rows(band, speaker, count, iso, visuals):
-    """The eleven rows of S10 with their values. TAPES is muted with fewer than two tapes on the date."""
+def this_day_value(month, day, count):
+    """The second line of THIS DAY: today's date and how many shows fall on it."""
+    date = f"{theme.MON[month - 1].title()} {day}"
+    if not count:
+        return f"No shows on {date}"
+    return f"{date}: {count} show" + ("" if count == 1 else "s")
+
+
+def tour_value(on):
+    return "On: next show plays after" if on else "Off: stop at the end"
+
+
+def volume_value(jack, level):
+    return f"Headphone jack: {level}" if jack else "Set in the Sonos app"
+
+
+def main_rows(band, speaker, count, iso, visuals, *, today, today_count, tour, jack, level):
+    """The fourteen rows of S10 with their values. `today` is (month, day). TAPES is muted with fewer than two
+    tapes on the date, THIS DAY with no show on today's date, VOLUME when the output is not the headphone jack."""
     values = {
-        "ARTIST": band, "SPEAKER": speaker, "RANDOM SHOW": "Surprise me", "TAPES": tapes_value(count, iso),
-        "VISUALS": "Full-screen art: " + ("On" if visuals else "Off"), "INFO": "Wi-Fi, IP address, version",
+        "ARTIST": band, "SPEAKER": speaker, "RANDOM SHOW": "Surprise me", "THIS DAY": this_day_value(*today, today_count),
+        "TOUR MODE": tour_value(tour), "TAPES": tapes_value(count, iso),
+        "VISUALS": "Full-screen art: " + ("On" if visuals else "Off"), "VOLUME": volume_value(jack, level),
+        "INFO": "Wi-Fi, IP address, version",
         "WI-FI": "Set up a network", "UPDATE": "Get the latest version", "RESTART": "Restart the Time Machine",
         "SHUT DOWN": "Turn off safely", "BACK": "Back to the music",
     }
+    muted = {"tapes": count < 2, "thisday": today_count == 0, "volume": not jack}
     rows = []
     for name, action in MAIN:
-        kind = "back" if action == "back" else ("muted" if action == "tapes" and count < 2 else "item")
+        kind = "back" if action == "back" else ("muted" if muted.get(action) else "item")
         rows.append(RowView(name, values[name], kind))
+    return tuple(rows)
+
+
+def thisday_rows(shows, names, venues):
+    """One row per show of the day, "<year> <band>" over the venue (`...` until it is known), then BACK.
+
+    shows: (iso, shownum, artist) as `Snapshot.shows_on` gives them. names and venues: parallel to shows.
+    """
+    rows = [RowView(f"{iso[:4]} {name}", venue or "...") for (iso, _, _), name, venue in zip(shows, names, venues)]
+    rows.append(RowView("BACK", "", "back"))
     return tuple(rows)
 
 

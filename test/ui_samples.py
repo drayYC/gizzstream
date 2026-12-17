@@ -100,8 +100,13 @@ GD_ACC = band("GratefulDead")[1]
 Row = screens.RowView
 MAIN_ROWS = [Row(*r) for r in [
     ("Artist", "Grateful Dead"), ("Speaker", "Living Room + Kitchen"), ("Random show", "Surprise me"),
-    ("Tapes", "9 for May 8 1977"), ("Visuals", "Full-screen art: On"), ("Info", "Wi-Fi, IP address, version"),
-    ("Wi-Fi", "Set up a network"), ("Restart", "Restart the Time Machine"), ("Shut down", "Turn off safely"), ("Back", "Back to the music")]]
+    ("This day", "Dec 17: 6 shows"), ("Tour mode", "Off: stop at the end"), ("Tapes", "9 for May 8 1977"),
+    ("Visuals", "Full-screen art: On"), ("Volume", "Headphone jack: 80"), ("Info", "Wi-Fi, IP address, version"),
+    ("Wi-Fi", "Set up a network"), ("Update", "Get the latest version"), ("Restart", "Restart the Time Machine"),
+    ("Shut down", "Turn off safely"), ("Back", "Back to the music")]]
+THIS_DAY_ROWS = [Row(*r) for r in [
+    ("1977 Grateful Dead", "Winterland Arena, San Francisco, CA"), ("1985 Grateful Dead", "..."),
+    ("1993 Grateful Dead", "..."), ("2019 Osees", "Levitation, Austin, TX"), ("2023 Phish", "...")]] + [Row("Back", kind="back")]
 SETUP_SSID = "TimeMachine-AB12"
 SETUP_MATRIX = qr.matrix(qr.join_text(SETUP_SSID))  # made by the code the box uses, never typed in
 SETUP_TITLE = ("WI-FI", "SETUP")
@@ -165,7 +170,11 @@ SCREENS = {
     "S08d-tape-list-stars-0sel": lambda: screens.tape_list(TAPES[:4], 2, GD_ACC, rows=TAPE_ROWS),
     "S10a-menu": lambda: screens.main_menu(MAIN_ROWS, 0, GD_ACC),
     "S10b-menu-scrolled": lambda: screens.main_menu(MAIN_ROWS, 3, GD_ACC),
-    "S10c-menu-end": lambda: screens.main_menu(MAIN_ROWS, 8, GD_ACC),
+    "S10c-menu-end": lambda: screens.main_menu(MAIN_ROWS, 12, GD_ACC),
+    "S22a-this-day": lambda: screens.main_menu(THIS_DAY_ROWS, 0, GD_ACC, "This day"),
+    "S22b-this-day-scrolled": lambda: screens.main_menu(THIS_DAY_ROWS, 4, GD_ACC, "This day"),
+    "S23a-volume": lambda: screens.volume(80, GD_ACC),
+    "S23b-volume-zero": lambda: screens.volume(0, GD_ACC),
     "S11a-artist": lambda: screens.list_menu("Artist", ARTISTS, 1, GD_ACC, current="Grateful Dead"),
     "S11b-artist-scrolled": lambda: screens.list_menu("Artist", ARTISTS, 7, GD_ACC, current="Grateful Dead"),
     "S11c-switching": lambda: screens.switching("KingGizzardAndTheLizardWizard", 0.7),

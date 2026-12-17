@@ -436,7 +436,7 @@ writes the key; the screen changes at the next start. If it says the restart was
 What to expect on `gizz`:
 
 - The box boots, browses, plays, pauses, skips and sleeps on the new screens. The Month knob press
-  opens the menu: Artist, Speaker, Random show, Tapes, Visuals, Info, Wi-Fi, Update, Restart and
+  opens the menu: Artist, Speaker, Random show, This day, Tour mode, Tapes, Visuals, Volume, Info, Wi-Fi, Update, Restart and
   Shut down. Music keeps playing while it is open. Month goes back, Stop closes it, and so does 30 s
   with no input.
 - Speaker switches live: the music carries on in the new room or on the box's jack at the same

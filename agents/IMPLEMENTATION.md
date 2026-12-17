@@ -15,6 +15,10 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
 
+### 2026-12-17 this-day
+
+Added three rows to the new screen's menu (`timemachine/ui/menus.py`, `states.py`, `screens.py`, `adapters.py`, `app.py`, `settings.py`): THIS DAY lists the shows on today's month and day (S22) and plays the one chosen; TOUR MODE (`ui.json` `tour`, default off) plays the band's next show when one ends; VOLUME (S23, jack only) sets the jack's mpv volume from `ui-menu` and saves `VOLUME` in `etree_state.json`. `save_state` now holds the new `STATE_LOCK`. New references `S22a`, `S22b`, `S23a`, `S23b`; `S10a`-`S10c` regenerated (14 rows). The owner's checks on a real box are still to do. Details: `plans/this-day/` (decisions GZ-D-028, D-442 to D-505).
+
 ### 2026-12-16 best-tape
 
 Changed how the box picks the tape for a date (`timemachine/showdata.py`, new): soundboard and matrix recordings first, then FM, audience and unknown, then webcast, and inside a tier a star rating weighed against a fixed 3.5 so one lone review cannot win; a lower kind with 3 or more reviews a full point above goes first. **Classic gets the new pick too**, through `Archivary.py`, and shows one cleaned venue line per date (never the identifier). The new screen's Tapes rows show the kind and 5 drawn stars with the review count (new references `S08b`-`S08d`); the chips read `SBD` or `MTX` by kind and `FLAC` only when Sonos was sent FLAC; track titles are cleaned on screen and in the Sonos queue. Once per boot the new screen refreshes the downloaded show lists in the background (`<Collection>_ids`, marker `fields-v2`): the old lists stay unless the new ones pass the checks, and the swap waits while a show plays. With a saved Sonos room the new screen waits for the network and tries 3 times before it falls back to the jack. The owner's checks on a real box are still to do. Details: `plans/best-tape/`.

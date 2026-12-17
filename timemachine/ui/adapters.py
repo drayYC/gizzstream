@@ -54,6 +54,19 @@ class Snapshot:
             counts[int(d[:4])] = counts.get(int(d[:4]), 0) + 1
         return counts
 
+    def shows_on(self, month, day):
+        """`(iso, shownum, artist)` for every show on this month and day of any year, oldest first. `shownum` is the
+        artist's index on its date, the number `DateModel.set_date` takes. A 29 February exists only in leap years."""
+        suffix = f"-{month:02d}-{day:02d}"
+        return tuple((d, i, a) for d in self.dates if d.endswith(suffix) for i, a in enumerate(self.artists[d]))
+
+    def next_show(self, artist, iso):
+        """`(iso, shownum)` of the first date after `iso` that has `artist`, or None past the last (no wrap)."""
+        for d in self.dates[bisect.bisect_right(self.dates, iso):]:
+            if artist in self.artists[d]:
+                return d, self.artists[d].index(artist)
+        return None
+
 
 class DateModel:
     """The date the three knobs dial, with the classic rules: clamp at the ends (no wrap) and land only on shows.
@@ -403,13 +416,14 @@ def load_saved_state(path=None):
     )
 
 
-def save_state(current, player, jack_volume, path=None):
-    """Writes `current` in the classic format; on Sonos VOLUME is the jack's, not the room's.
+# ui-player (`save_state`) and ui-menu (`save_volume`) both write the state file; this keeps one read-modify-write
+# from landing between the other's read and replace.
+STATE_LOCK = threading.Lock()
 
-    Through a temp file in the same folder, flushed to disk before the rename, so a power cut keeps the last
-    show instead of an empty file. A missing folder still raises."""
-    path = path or _state_path()
-    text = json.dumps(sonos.state_to_save(current, player, jack_volume), indent=1, default=str)
+
+def _write_state(text, path):
+    """Temp file in the same folder, flushed to disk before the rename, so a power cut keeps the last content
+    instead of an empty file. A missing folder raises. The caller holds `STATE_LOCK`."""
     fd, temp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".state-")
     try:
         with os.fdopen(fd, "w") as f:
@@ -421,3 +435,34 @@ def save_state(current, player, jack_volume, path=None):
         if os.path.exists(temp):
             os.unlink(temp)
         raise
+
+
+def save_state(current, player, jack_volume, path=None):
+    """Writes `current` in the classic format; on Sonos VOLUME is the jack's, not the room's.
+
+    A missing folder still raises."""
+    path = path or _state_path()
+    text = json.dumps(sonos.state_to_save(current, player, jack_volume), indent=1, default=str)
+    with STATE_LOCK:
+        _write_state(text, path)
+
+
+def save_volume(level, path=None):
+    """Sets `VOLUME` in the state file and keeps every other key, also when no show has been played.
+
+    A missing file or one that is not a JSON object starts from `{}`; any other read error writes nothing, since
+    the file may be good. A failed write raises; the caller logs."""
+    path = path or _state_path()
+    with STATE_LOCK:
+        try:
+            with open(path) as f:
+                state = json.load(f)
+            if not isinstance(state, dict):
+                state = {}
+        except (FileNotFoundError, ValueError):
+            state = {}
+        except OSError as e:
+            logger.warning("volume not saved, state file unreadable: %s", type(e).__name__)
+            return
+        state["VOLUME"] = level
+        _write_state(json.dumps(state, indent=1, default=str), path)
