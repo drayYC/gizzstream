@@ -1,0 +1,65 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "best-tape",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline: test/test_best_tape.py, test/test_showdata.py and test/test_best_tape_app.py each have a passing test, none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/best-tape/validation/v1-best-tape-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test passed from test/test_best_tape.py" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/best-tape/validation/v1-best-tape-tests-pass.py", "--xml", "plans/best-tape/validation/v1-planted-pass.xml"],
+        "from": "base-output"
+      },
+      "timeout_s": 640
+    },
+    {
+      "id": "H1",
+      "title": "Deploy the build branch; the box reaches the Dial as fast as before, the id refresh finishes in the background, and a restart does not refresh again",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1 (Wi-Fi \"This One\", Sonos room \"Office\"), on the build branch, once the pull request for build/best-tape is open and before you merge it. Run the checks in order, H1 to H5; H1 puts the build branch on the box. Record each result in the build session (`record best-tape H1 pass` or `record best-tape H1 fail`) or from a Terminal tab. If a command reports an error, stop and report what it says. The Ethernet cable may stay plugged in. Use Menu > Restart, never pull the power. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi (prompt `drayensor@timemachine1`) run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/best-tape && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/best-tape\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. No installer re-run is needed (no service change). (3) Watch the box and note how long it takes to reach the Dial. (4) Wait a few minutes, then on the Pi run `sudo journalctl -u timemachine -b | grep -i refresh`. (5) At the box, Menu > Restart. Once the box shows the Dial again, wait a few minutes and on the Pi (log in again with step 1 if the session stopped answering) run `sudo journalctl -u timemachine -b | grep -i refresh` again.",
+        "pass_when": "After the deploy the box reaches the Dial about as fast as before (the refresh does not hold it up). The first log command shows a line saying the id refresh finished (`id refresh finished: ...`) and no `id refresh failed` line. After Menu > Restart the second log command shows no refresh (no `id refresh finished` and no `id refresh failed` line in that boot)."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "The box picks the best tape: SOUNDBOARD first on 10/10/2022, not the WEBCAST on 8/30/2024, 5 stars first on 10/2/2022, and the first tape sounds best",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1 (the box runs build/best-tape). At the box only. Record the result in the build session (`record best-tape H2 pass` or `record best-tape H2 fail`) or from a Terminal tab. (1) Turn the Dial to 10/10/2022 and play it. Open the Tapes list: look at the first row's name and which row is marked as playing. (2) Turn the Dial to 8/30/2024 and play it. Open the Tapes list: look at the name of the row marked as playing. (3) Turn the Dial to 10/2/2022 and open the Tapes list: look at the stars on the first row. (4) Pick 3 dates of your choice, play each, and listen: compare the first tape with one or two others from its Tapes list.",
+        "pass_when": "On 10/10/2022 the Tapes list's first row is SOUNDBOARD and it is the one playing. On 8/30/2024 the playing tape is not WEBCAST. On 10/2/2022 the first row shows 5 filled stars. On each of your 3 dates the first tape sounds like the best one to your ear."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "The screen shows a clean venue and city for never-played Gizz dates, no odd characters for Asheville, and clean track titles",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2. At the box only. Record the result in the build session (`record best-tape H3 pass` or `record best-tape H3 fail`) or from a Terminal tab. (1) Turn the Dial over 10 King Gizzard dates the box has never played, and read the venue line of each. (2) Play 8/30/2024 (Asheville) and read its venue line. (3) While it plays, and on one or two other shows, read the track titles on the screen.",
+        "pass_when": "Each of the 10 dates shows a venue and a city, never a tape name (an identifier such as kglw2022-10-02.MC59). The Asheville venue line has no odd characters. No track title shows a file name, a website or a taper note."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "On Sonos \"Office\", the Sonos app's queue shows the same clean titles as the box",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H3, with the phone's Sonos app. Record the result in the build session (`record best-tape H4 pass` or `record best-tape H4 fail`) or from a Terminal tab. (1) At the box, play a show on Sonos room \"Office\" (for example 8/30/2024). (2) On the phone, open the Sonos app, go to \"Office\" and open its queue. (3) Compare the queue's titles with the track titles on the box's screen.",
+        "pass_when": "The Sonos app's queue shows the same clean titles as the box: no file names, websites or taper notes."
+      }
+    },
+    {
+      "id": "H5",
+      "title": "After Wi-Fi comes back from setup, no \"Sonos missing\" notice and the show plays on \"Office\", not the jack (the Dec 16 bug)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H4, with an iPhone. Record the result in the build session (`record best-tape H5 pass` or `record best-tape H5 fail`) or from a Terminal tab. If a command reports an error, stop and report what it says. Keep the Ethernet cable unplugged. Use Menu > Restart, never pull the power. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `sudo nmcli connection modify \"This One\" wifi-sec.psk wrongpass1 && sync`. (3) At the box, Menu > Restart. The SSH session stops answering; close that Terminal window. (4) Wait for the Setup screen (the box shows a QR code). Fix it from the phone as in wifi-setup H4/H5: scan the QR code with the iPhone camera and join the network it offers (its name starts with TimeMachine-); on the page, pick \"This One\", type the right password and press Join. Watch the box. (5) After the box shows \"Connected\" and loads shows, watch the screen for a minute, then play a show.",
+        "pass_when": "After \"Connected\" no \"Sonos missing\" notice appears, and the played show comes out of Sonos \"Office\", not the headphone jack."
+      }
+    }
+  ]
+}

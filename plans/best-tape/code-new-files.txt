@@ -1,0 +1,10 @@
+test/fixtures/best_tape/gd1977-05-08.json
+test/fixtures/best_tape/gizz-table.json
+test/fixtures/best_tape/titles.json
+test/reference/ui/screens/S08b-tape-list-stars.png
+test/reference/ui/screens/S08c-tape-list-stars-5sel.png
+test/reference/ui/screens/S08d-tape-list-stars-0sel.png
+test/test_best_tape.py
+test/test_best_tape_app.py
+test/test_showdata.py
+timemachine/showdata.py

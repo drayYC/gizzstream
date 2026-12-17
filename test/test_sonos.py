@@ -1232,11 +1232,14 @@ def test_load_clears_queue(world):
 
 
 def test_load_queues_one_url_per_track(world):
+    songs = ["Dark Star", "St. Stephen", "The Eleven"]
+    for track, song in zip(world.tape.tracks(), songs):
+        track.title = song
     world.load()
     sent = [call for call in world.speaker.calls if call[0] in ("add_to_queue", "play_from_queue")]
     assert [name for name, _, _ in sent] == ["add_to_queue"] * 3 + ["play_from_queue"]
     assert [args[0].resources[0].uri for name, args, _ in sent[:3]] == world.urls()
-    assert [args[0].title for _, args, _ in sent[:3]] == [t.title for t in world.tape.tracks()]
+    assert [args[0].title for _, args, _ in sent[:3]] == songs  # real song titles pass through
     assert all(kw["timeout"] == 10 for _, _, kw in sent[:3])
     assert sent[3][1:] == ((0,), {"start": False})
     assert world.speaker.play_mode_writes == ["NORMAL"]
@@ -1273,7 +1276,8 @@ def test_load__break_is_not_queued_or_listed(make_tape):
     listed = world.player.tape.tracks()
     assert len(listed) == len(world.player.playlist) == 3
     assert "Set Break" not in [t.title for t in listed]
-    assert [item["title"] for item in world.speaker.queue] == [t.title for t in listed]
+    # The third song is track 4 of the tape (the break is 3), the number the screen shows for it
+    assert [item["title"] for item in world.speaker.queue] == ["Track 1", "Track 2", "Track 4"]
 
 
 def test_load__a_view_loads_the_tape_behind_it(loaded):

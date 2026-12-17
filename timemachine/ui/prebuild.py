@@ -51,7 +51,7 @@ TEXT_UI = {"Landing": lambda i: (i - 11) / 4, "Opening": lambda i: 1 - (i + 1) /
 def text_key(view):
     """What a text frame draws of a view, bar aside: the show, the venue, the cleaned title, n/N, the tags, the room, offline."""
     return (view.collection, tuple(view.date), view.venue or "", screens.clean_track(view.track, view.n),
-            view.n, view.N, bool(view.sbd), bool(view.flac), view.room or "", bool(view.offline))
+            view.n, view.N, bool(view.sbd), bool(view.mtx), bool(view.flac), view.room or "", bool(view.offline))
 
 
 def _opening_turns():

@@ -15,6 +15,10 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
 
+### 2026-12-16 best-tape
+
+Changed how the box picks the tape for a date (`timemachine/showdata.py`, new): soundboard and matrix recordings first, then FM, audience and unknown, then webcast, and inside a tier a star rating weighed against a fixed 3.5 so one lone review cannot win; a lower kind with 3 or more reviews a full point above goes first. **Classic gets the new pick too**, through `Archivary.py`, and shows one cleaned venue line per date (never the identifier). The new screen's Tapes rows show the kind and 5 drawn stars with the review count (new references `S08b`-`S08d`); the chips read `SBD` or `MTX` by kind and `FLAC` only when Sonos was sent FLAC; track titles are cleaned on screen and in the Sonos queue. Once per boot the new screen refreshes the downloaded show lists in the background (`<Collection>_ids`, marker `fields-v2`): the old lists stay unless the new ones pass the checks, and the swap waits while a show plays. With a saved Sonos room the new screen waits for the network and tries 3 times before it falls back to the jack. The owner's checks on a real box are still to do. Details: `plans/best-tape/`.
+
 ### 2026-12-16 wifi-setup
 
 Added Wi-Fi setup for the new screen (`timemachine/wifi/`, `segno==1.6.6`): with no network after 90 s the box makes an open hotspot `TimeMachine-XXXX` with a QR code and a phone page; every 5 minutes it quietly tries its saved network; networks are backed up in `~/.gizzstream/wifi-backup.json` and put back if NetworkManager loses them. A WI-FI menu row (after INFO) starts it by hand. Setup never runs beside an Ethernet cable. `install_service.sh` must be run once more on every box (`dnsmasq-base`, a polkit rule, a dnsmasq file); the unit gains `CAP_NET_BIND_SERVICE`. The classic screen has none. The owner's H1-H7 checks on a real box are still to do. Details: `plans/wifi-setup/`.

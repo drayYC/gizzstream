@@ -1,0 +1,1980 @@
+diff --git a/agents/IMPLEMENTATION.md b/agents/IMPLEMENTATION.md
+index 903f414..224f1ba 100644
+--- a/agents/IMPLEMENTATION.md
++++ b/agents/IMPLEMENTATION.md
+@@ -15,6 +15,10 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
+ 
+ ## Change log
+ 
++### 2026-12-16 best-tape
++
++Changed how the box picks the tape for a date (`timemachine/showdata.py`, new): soundboard and matrix recordings first, then FM, audience and unknown, then webcast, and inside a tier a star rating weighed against a fixed 3.5 so one lone review cannot win; a lower kind with 3 or more reviews a full point above goes first. **Classic gets the new pick too**, through `Archivary.py`, and shows one cleaned venue line per date (never the identifier). The new screen's Tapes rows show the kind and 5 drawn stars with the review count (new references `S08b`-`S08d`); the chips read `SBD` or `MTX` by kind and `FLAC` only when Sonos was sent FLAC; track titles are cleaned on screen and in the Sonos queue. Once per boot the new screen refreshes the downloaded show lists in the background (`<Collection>_ids`, marker `fields-v2`): the old lists stay unless the new ones pass the checks, and the swap waits while a show plays. With a saved Sonos room the new screen waits for the network and tries 3 times before it falls back to the jack. The owner's checks on a real box are still to do. Details: `plans/best-tape/`.
++
+ ### 2026-12-16 wifi-setup
+ 
+ Added Wi-Fi setup for the new screen (`timemachine/wifi/`, `segno==1.6.6`): with no network after 90 s the box makes an open hotspot `TimeMachine-XXXX` with a QR code and a phone page; every 5 minutes it quietly tries its saved network; networks are backed up in `~/.gizzstream/wifi-backup.json` and put back if NetworkManager loses them. A WI-FI menu row (after INFO) starts it by hand. Setup never runs beside an Ethernet cable. `install_service.sh` must be run once more on every box (`dnsmasq-base`, a polkit rule, a dnsmasq file); the unit gains `CAP_NET_BIND_SERVICE`. The classic screen has none. The owner's H1-H7 checks on a real box are still to do. Details: `plans/wifi-setup/`.
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 5434450..d03404d 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -25,7 +25,7 @@ Style: technical only, short bullets, function names over line numbers. Files ar
+ With `UI` `gizz`, step 3 imports `ui/app.py` instead, and `app.main(parms)` runs the program. Importing it builds nothing.
+ 
+ 1. Read `ui.json`, hand the band overrides to `theme`, build the board with `mdy_bounds=None` and `with_screen=False`, build `Display` (brightness from the settings), `Renderer` and `Builder`. Start the renderer, then the app threads. The boot screen shows.
+-2. `ui-loader` waits for an address (`Setup.boot`, see "Wi-Fi setup"; plain polling when no setup is wired), loads `Archivary` with a progress callback, builds the Dial snapshot, calls `setup_knobs`, then builds `GpioInput` (so the controls are dead until then), starts `Archivary_Updater` if enabled, and ends.
++2. `ui-loader` waits for an address (`Setup.boot`, see "Wi-Fi setup"; plain polling when no setup is wired), loads `Archivary` with a progress callback, builds the Dial snapshot, calls `setup_knobs`, then builds `GpioInput` (so the controls are dead until then), posts the address and sets `_net`, starts `Archivary_Updater` if enabled, starts `ui-refresh`, and ends. `ui-player` with a saved Sonos room waits on `_net` before it looks for the room.
+ 3. `ui-app` opens the Dial at the saved show (nothing plays by itself). `updater.record_health()` runs once, after the first Dial or Spin frame is drawn, and the rollback notice is read.
+ 4. The main thread joins `ui-app`. An error in it logs one line and calls `os._exit(1)`, as `run_event_loop` does.
+ 
+@@ -35,6 +35,7 @@ Classic: changing artist or speaker saves the options and replaces the process w
+ 
+ - `config` and `utils` import each other. Import `config` first; `utils` first fails.
+ - `controls` imports `Archivary` and `config`. `sonos` imports `Archivary` and `GD`. `livemusic` imports them all.
++- `showdata` imports `math`, `re`, `unicodedata` and `collections` only. It knows no tape, option or file: callers pass plain values. `Archivary` and `sonos` import it, and so does `ui/text.py` (the one `ui` file that may). An AST test checks all of this.
+ - `ui` modules import nothing from the rest of the package, except `ui/app.py` and `ui/adapters.py`: they import `config`, `sonos`, `updater` and, inside functions, `controls`, `GD` and `Archivary`. A test (`import_bound`) checks module-level imports in every `ui` file. Nothing in `ui` imports `livemusic`. `viz` imports `scenes` inside functions to avoid a circle.
+ - `timemachine/wifi/` imports the standard library, `segno` (only in `qr.py`) and its own modules, never `timemachine.ui`. Only `ui/app.py` imports it; `states`, `menus` and `screens` get setup facts, even the QR, as data.
+ - `menus` imports the standard library and `timemachine.ui` only, and never `states` at module level. `optionsfile` imports the standard library only; `config` re-exports it, and `tools/ui_switch.py` loads it by file path.
+@@ -58,6 +59,7 @@ Classic: changing artist or speaker saves the options and replaces the process w
+ | `ui-app` | `UI` `gizz` only: reads the input queue and the workers' inbox, runs `Controller`, posts to the renderer. Never waits on the network, the player, a file or `archive_lock` |
+ | `ui-player` | `UI` `gizz` only: every player call in order, the position read every 1 s, and archive reads under `archive_lock` |
+ | `ui-loader` | `UI` `gizz` only: address, archive, knobs, input, updater; then it ends |
++| `ui-refresh` | `UI` `gizz` only: refreshes the downloaded show lists once per boot; downloads outside `archive_lock`, swaps under it while no show plays; then it ends |
+ | `ui-menu` | `UI` `gizz` only: the menus' slow work in its own queue: speaker discovery, Info reads, the update check and follow, the Visuals save. Never the player |
+ | `ui-prebuild` | `UI` `gizz` only: builds the pre-built transition frames, one at a time, at lower priority |
+ | `wifi-setup` | `UI` `gizz` only: the Wi-Fi setup machine when the menu starts it (at boot it runs on `ui-loader`). Posts `("wifi", ...)` messages; never draws |
+@@ -65,7 +67,7 @@ Classic: changing artist or speaker saves the options and replaces the process w
+ | `ui-input-tick` | the input model's timer, started by `GpioInput` |
+ 
+ - All the `ui-` threads (`ui-menu` included) are daemons. With `UI` `gizz` the main thread joins `ui-app`, and `Archivary_Updater` is started as a daemon with no screen.
+-- `archive_lock` (an app-owned `threading.Lock`) is the lock passed to `Archivary_Updater`, wrapped in `adapters.OwnedLock`. `ui-loader` and `ui-player` hold it for archive reads. `ui-app` never takes it, and reads only a Dial snapshot that `ui-player` rebuilds under the lock when the updater has finished. The updater releases in a `finally` even after a timed-out acquire; `OwnedLock` makes that release do nothing for a thread that never got the lock.
++- `archive_lock` (an app-owned `threading.Lock`) is the lock passed to `Archivary_Updater`, wrapped in `adapters.OwnedLock`. `ui-loader` and `ui-player` hold it for archive reads. `ui-refresh` takes it only to swap and reload; `ui-player` rebuilds the Dial snapshot when the refresh has finished, as after an update. `ui-app` never takes it, and reads only a Dial snapshot that `ui-player` rebuilds under the lock when the updater has finished. The updater releases in a `finally` even after a timed-out acquire; `OwnedLock` makes that release do nothing for a thread that never got the lock.
+ - `Controller` has no lock of its own. The app serialises calls into it with one private lock.
+ - Classic button presses pass a 120 ms `PressGuard` (`ui/input.py`) before their handler. A second press of the same button inside 120 ms is dropped.
+ - Never block in a gpiozero callback. It freezes every knob and button. Wrap new button handlers in `@button_handler`.
+@@ -91,6 +93,8 @@ Classic: changing artist or speaker saves the options and replaces the process w
+ | `~/.timemachine_options.txt` | options, JSON; only upper-case keys are saved; can hold Plex login details. `UI` (`classic` or `gizz`) is written by `tools/ui_switch.py`; a missing key means `gizz`, and nothing writes the default |
+ | `<package>/metadata/etree_state.json` | last show, track and volume; both screens read and write the same format |
+ | `<package>/metadata/<collection>_ids/` | downloaded show lists, one file per period |
++| `<package>/metadata/<collection>_ids.refresh`, `.old`, `.failed` | a refresh in progress: the new lists, the old lists kept until the reload works, a folder that failed. Only a crash leaves one; the next load puts things right |
++| `<package>/metadata/<collection>_ids/fields-v2` | marker file: the lists hold the venue and coverage fields. A folder without it is refreshed once |
+ | `~/.etree_collection_names.json` | archive.org collection names |
+ | `~/.gizzstream/ui.json` | the new screen's settings and band overrides, JSON; written by temp file and `os.replace`; optional |
+ | `~/.knob_sense`, `~/.screen_desc` | knob direction; screen quirks (`bgr`, `psychedelic_row`) |
+@@ -126,6 +130,8 @@ Code: `timemachine/updater.py`, console command `gizzstream-update`. Not `Archiv
+ 
+ - `Archivary` splits the `COLLECTIONS` option: `Phish` to `PhishinArchive`, `Local_*` to `LocalArchive`, `Plex_*` to `PlexArchive`, anything else to `GDArchive` (archive.org).
+ - It merges them into `tape_dates` (ISO date to a list of tapes) and `dates` (sorted). `best_tape` takes the first.
++- `GDArchive` orders each date with `showdata.rank`: recording kind first (soundboard and matrix, then FM, then audience and unknown, then webcast), then a rating weighed against a fixed prior of 3.5 (`(n*avg + 2*3.5) / (n + 2)`, no stars counts as 3.5), then favourites, lossless, downloads and identifier. A lower tier with 3 or more starred reviews and a rating a full point above the top tier's best goes first. Kind comes from `showdata.classify` (identifier tokens and the source text). Each date also gets one cleaned venue line (`showdata.place`). Classic gets both through `Archivary` alone.
++- **Id refresh (`UI` `gizz` only).** A `<collection>_ids` folder without the `fields-v2` marker is downloaded again into `<collection>_ids.refresh` (60 s per request). It is used only if every old period file is there, every file parses with the keys `load_current_tapes` reads, and the count is at least 98% of the old one. The swap waits while a show plays (polls every 30 s); under `archive_lock` the folder is renamed to `.old`, the new one put in place and `reload_from_disk` builds tapes, dates and order before it assigns any. Any failure puts `.old` back. `recover_id_dir` fixes a folder left by a crash at the next load.
+ - Each source subclasses `BaseTapeDownloader`, `BaseArchive`, `BaseTape` and `BaseTrack`. A new source needs all four roles and a branch in `Archivary.__init__`.
+ - Track lists load on first use of `tape.tracks()`, which may use the network.
+ - Set breaks are silent tracks inserted from `set_breaks.csv`, so track numbers include them.
+@@ -134,6 +140,8 @@ Code: `timemachine/updater.py`, console command `gizzstream-update`. Not `Archiv
+ 
+ - `GDPlayer` (a python-mpv `MPV`) plays on the box. `SonosPlayer` offers the same calls to a room through SoCo. They share **no base class**: a method the app calls must exist on both.
+ - `sonos.choose_player` returns the box player if no room is set, the room is not found in 10 s, or `SonosPlayer` cannot be built.
++- The new screen (`ui/app.py`) with a saved room waits for the network, tries `choose_player` 3 times (padded to 10 s each, ending on stop), then builds the jack once and shows the `SONOS` notice. No room: the jack at once.
++- Sonos queue titles go through `showdata.clean_track`, with the track's number from the show.
+ - Build `GDPlayer` only when needed. Building it runs `sudo service pulseaudio stop`.
+ - `SonosPlayer`: commands run one at a time under `_lock`. The screen loop reads remembered values and must never touch the network. Polls overtaken by a command are dropped.
+ - Some mpv calls do nothing on Sonos: setting properties, audio device, waiting for a property, event callbacks.
+@@ -211,7 +219,8 @@ Built and tested. With `UI` `gizz` (the default) the box runs it through `ui/app
+ - `test/test_ui_app.py` holds the tests of the app, in keys named `test_<key>__<detail>`. `test/ui_fakes.py` holds the shared fakes (board and `Gpio`, a recording renderer, a blocking player, the app clock); it is a helper, not a test file. Tests drive `Controller.handle` and `step(now)` with the fake clock. Only the `r1` tests use the real `ui-app` and `ui-player` threads.
+ - `main.py` cannot be imported in a test, so `config.pick_ui` is tested instead. `tools/ui_switch.py` takes an injectable `run`, so no test runs `sudo`; tests set `HOME` to a temp folder.
+ - The skip window's tests are in `test_ui_app.py` and `test_ui_menus.py` (`skips`), with a room that lags 3 s. `test/test_ui_menus.py` also holds the menu tests, in keys named `test_<key>__<detail>`; its `classic` key reuses `MenuRun` from `test_sonos.py`. The menu rig is in `test/ui_fakes.py`.
+-- An AST test (`import_bound`) fails if a `ui` file (`menus.py` and `optionsfile.py` included) imports outside the allowed set at module level, or any `ui` file imports `livemusic`.
++- An AST test (`import_bound`) fails if a `ui` file (`menus.py` and `optionsfile.py` included) imports outside the allowed set at module level, or any `ui` file imports `livemusic`. `ui/text.py` may import `timemachine.showdata`, no other file may.
++- `test/test_showdata.py`, `test/test_best_tape.py` and `test/test_best_tape_app.py` hold the ranking, the id refresh and the Sonos wait. Their records are real archive.org scrapes in `test/fixtures/best_tape/`; no test uses the network.
+ - `test_archivary.py` runs `sudo`, uses the network and deletes cached tape data. It needs `GIZZ_ARCHIVE_TESTS=1`.
+ - Fakes do not prove the hardware works. The owner checks that on a box.
+ 
+@@ -226,3 +235,5 @@ Built and tested. With `UI` `gizz` (the default) the box runs it through `ui/app
+ - **The Stop hold starts an update.** Holding Stop about 5 s starts `gizzstream-update` through its unit (`stop_button_longpress`), as Menu > Update code does. The Month hold is no longer connected; `month_button_longpress` stays in `livemusic.py`, unused.
+ - **`update.sh` contains a phish.in API key.** Do not copy it into docs, logs or reports.
+ - **Broad `except` blocks hide failures** across the older code. A default value may be a swallowed error.
++- **A double fault in an id swap keeps the new folder.** If the reload after a swap fails and putting the old folder back also fails, the new marked folder stays with `.old` beside it. The next boot keeps the new folder and drops `.old`.
++- **Play waits while ids are swapping.** The reload runs under the archive lock, so a Play pressed then waits for it. On a Pi that is seconds.
+diff --git a/docs/CODEMAP.md b/docs/CODEMAP.md
+index 0898796..a2c8eae 100644
+--- a/docs/CODEMAP.md
++++ b/docs/CODEMAP.md
+@@ -3,7 +3,7 @@
+ Purpose: where every folder and file is, with a few words on each.
+ Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
+ 
+-## . (422) root
++## . (432) root
+ 
+ - `setup.py`: package, dependencies, console commands
+ - `requirements.txt`: development dependencies
+@@ -15,12 +15,13 @@ Style: one header per folder: path, number of tracked files below it, descriptio
+ - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
+ - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
+ 
+-## timemachine/ (80) the device program
++## timemachine/ (81) the device program
+ 
+ - `main.py`: command entry; loads options, picks the app module and, for `livemusic`, the screen (`config.pick_ui`)
+ - `livemusic.py`: the main app; buttons, menus, event loop
+ - `m78rpm.py`: the 78 rpm records version of the app
+-- `Archivary.py`: shows, tapes, tracks; archive.org, phish.in, local, Plex
++- `Archivary.py`: shows, tapes, tracks; archive.org, phish.in, local, Plex; the tape pick and the id refresh
++- `showdata.py`: recording kind, ranking, stars, venue line and track-title cleaning; standard library only
+ - `GD.py`: mpv player for the box's own output
+ - `sonos.py`: Sonos rooms and the Sonos player
+ - `controls.py`: knobs, buttons, classic screen, date reader, state
+@@ -42,7 +43,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
+ - `theme.py`: colors, band table, fonts, date format
+ - `scenes.py`: nine art scenes and each band's list
+ - `records.py`: record art, the zoomed record and their cache
+-- `text.py`: one-line text, fitting, chips, title cleaning, tape rows
++- `text.py`: one-line text, fitting, chips, title cleaning (through `showdata`), tape rows
+ - `screens.py`: every screen as a pure function; `ShowView` and `RowView`
+ - `display.py`: the panel (block pushes, the backlight, the screen flags); standard library only on import
+ - `render.py`: the renderer; one thread that draws, pushes, fades the light and picks the frame rate
+@@ -101,7 +102,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
+ - `timezones.txt`: time zone list; no code reads it
+ - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
+ 
+-## test/ (77)
++## test/ (86)
+ 
+ - `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
+ - `test_harness.py`: imports, screen, knobs, player on the fakes
+@@ -112,6 +113,9 @@ Style: one header per folder: path, number of tracked files below it, descriptio
+ - `test_ui_render.py`: the display, the renderer and every animation, on a fake clock and a fake panel
+ - `test_updater.py`: the updater on real git in temp folders, its units, the sudo rule and the installer, and the classic app's update screen
+ - `test_updater_texts.py`: the screen text of each update state
++- `test_showdata.py`: kind, ranking, stars, venue line and title cleaning
++- `test_best_tape.py`: the pick on real records, the venue, the id refresh and its rollback
++- `test_best_tape_app.py`: the app's refresh thread, the Sonos wait, chips, Tapes rows and queue titles
+ - `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix, long titles and empty bars
+ - `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share
+ - `test_ui_app.py`: the app, the switch, the Sonos skip window, settings, pre-built frames and the import bound
+@@ -123,8 +127,8 @@ Style: one header per folder: path, number of tracked files below it, descriptio
+ - `test_wifi_packaging.py`: `setup.py` packages, the `segno` pin, and the Wi-Fi doc strings
+ - `wifi_fakes.py`: `FakeNmcli` and `FakeMachine`; not a test file
+ - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
+-- `fixtures/`: stored UI frames and the script that makes them
+-- `reference/ui/` (64): reference pictures of the new screens, `screens/` (58 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
++- `fixtures/`: stored UI frames and the script that makes them; `best_tape/` holds real archive.org records and track titles (`gizz-table.json`, `gd1977-05-08.json`, `titles.json`)
++- `reference/ui/` (67): reference pictures of the new screens, `screens/` (61 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
+ 
+ ## tools/ (4)
+ 
+diff --git a/docs/CONTEXT.md b/docs/CONTEXT.md
+index a75d505..94118a9 100644
+--- a/docs/CONTEXT.md
++++ b/docs/CONTEXT.md
+@@ -27,7 +27,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
+ ## Domain terms
+ 
+ - **Show**: one concert by one band on one date.
+-- **Tape**: one recording of a show. A date can have several. The box picks the best; holding Select steps through the others.
++- **Tape**: one recording of a show. A date can have several. The box picks the best (soundboard and matrix recordings first, then by star rating); holding Select steps through the others.
+ - **Soundboard / audience**: recorded from the mixing desk, or by someone in the crowd.
+ - **Collection**: the archive's name for a band's recordings, such as `GratefulDead`. The Artist menu shows friendlier names.
+ - **Set break**: the pause between sets. The box plays silence there. On Sonos it is skipped. Encore, location and record-flip breaks work the same way.
+diff --git a/docs/UI.md b/docs/UI.md
+index bc7d1dc..ab5b7ef 100644
+--- a/docs/UI.md
++++ b/docs/UI.md
+@@ -250,7 +250,7 @@ states and its reference pictures.
+ | Playing, Paused, Stopped, End of show | `playing`, `playing_ui` | `S06a-playing`, `S06b-playing-sonos`, `S06c-playing-generic`, `S06d-playing-noband`, `S06e-seek`, `S06f-offline`, `S07a-paused`, `S07b-stopped`, `S07c-ended` |
+ | Holding Play/Pause | `hold_bar` | `S06g-hold` |
+ | Ambient art, and the way in and out | `ambient`, `opening`, `closing`, `scene_for`, `scene_frame` | `S20a-ambient`, `S20b-ambient-title`, `S20c-ambient-gizz`, strips `A13-opening`, `A14-closing` |
+-| Tapes of a date | `tape_list` | `S08-tape-list` |
++| Tapes of a date | `tape_list` | `S08-tape-list`, `S08b-tape-list-stars`, `S08c-tape-list-stars-5sel`, `S08d-tape-list-stars-0sel` |
+ | Menu | `main_menu` | `S10a-menu`, `S10b-menu-scrolled`, `S10c-menu-end` |
+ | Artist and Speaker lists | `list_menu` | `S11a-artist`, `S11b-artist-scrolled`, `S16a-speaker-searching`, `S16b-speaker`, `S16c-speaker-none` |
+ | Switching band | `switching` | `S11c-switching` |
+@@ -294,6 +294,14 @@ So the caller makes a scene once when a screen starts, keeps it while that scree
+ - Track titles are cleaned by `text.clean_track(title, n)`: it removes web addresses, a file ending such as `.flac`, a
+   file-name prefix such as `gd1977-05-08d1t02`, and a leading track number such as `03` or one equal to the position. An empty title
+   or `Untitled` becomes `Track n`. A title that looks fine is left alone.
++- Track titles are also cleaned of a bare file code or identifier (`Track n`), disc and track codes (`d1t03`),
++  durations (`4:32`), web sites and bracketed source notes (`(sbd)`, `[aud]`, `- AUD`). Musical brackets such as
++  `(Part II)` and `>` stay. The same cleaning runs on the titles sent to a Sonos queue.
++- A Tapes row names the kind of recording (`SOUNDBOARD`, `MATRIX`, `AUDIENCE`, `FM`, `WEBCAST`, or `RECORDING` when
++  unknown). Under it, a tape with reviews shows 5 drawn stars (full, half or empty, rounded to the nearest half) and
++  the review count, then the rest of the name. A tape with no rating shows no stars.
++- Chips on Playing: `SBD` for a soundboard, `MTX` for a matrix. `FLAC` shows only when the Sonos room was sent FLAC
++  files. When the screen is short of room the chips drop in this order: `FLAC`, `MTX`, `SBD`.
+ 
+ ### Look at the screens
+ 
+@@ -660,6 +668,9 @@ Any other control closes a notice and does nothing else.
+ 
+ ### Players
+ 
++With a saved Sonos room, `ui-player` waits for the network, then looks for the room 3 times (about 10 s each) before it
++falls back to the box's jack and the `SONOS` notice. With no saved room it starts on the jack at once.
++
+ Both players have `jump_to(index)`: track `index` from 0:00, clamped to the show. `SonosPlayer` also keeps a skip trust
+ window and a network-free `progress()`, which `PlayerAdapter` reads for the position. See `docs/ARCHITECTURE.md`
+ (Players). The classic screen gets the trust window too, because `sonos.py` is shared.
+@@ -674,7 +685,8 @@ handler returns in a few milliseconds even when the player is stuck.
+ | `ui-app` | Reads the input queue (50 ms timeout) and the inbox of the workers, runs `Controller.handle` and `step`, posts to the renderer. An error logs one line and calls `os._exit(1)`, so systemd restarts the program. The main thread waits on it |
+ | `ui-player` | Runs every player call in order, reads the position every 1 s when idle, and does the archive reads under `archive_lock`. The menus add `switch`, `artist`, `halt` and `power` |
+ | `ui-menu` | The menus' slow work, in its own queue: speaker discovery, the Info reads, the update check, the Visuals save |
+-| `ui-loader` | Waits for an address, loads the archive with a progress callback, builds the Dial snapshot and the date model, wires the knobs and input, starts the updater, then ends |
++| `ui-loader` | Waits for an address, loads the archive with a progress callback, builds the Dial snapshot and the date model, wires the knobs and input, starts the updater and the refresh, then ends |
++| `ui-refresh` | Once after the archive loads: refreshes the downloaded show lists in the background and swaps them in while no show plays, then ends. A failure is logged and the old lists stay |
+ | `ui-renderer` | The renderer. `on_slow_scene` only puts a message in the inbox |
+ | `ui-prebuild` | Builds the pre-built frames, one at a time |
+ | `wifi-setup`, `wifi-web` | The Wi-Fi setup machine (menu start; at boot it runs on `ui-loader`) and the phone page's server. They post `("wifi", ...)` messages and never draw; see "The phone page: adding a page" |
+@@ -802,6 +814,10 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
+ - **Saving.** `optionsfile.update_options` changes only the keys it is given, keeps every other key and its type, and
+   writes a temp file, `fsync`, then `os.replace`. `adapters.save_state` writes the same way.
+ 
++- **Tapes list (GZ-D-027).** Tapes rows name the recording kind and show 5 drawn stars with the review count. Chips are
++  `SBD` or `MTX` by kind, and `FLAC` only when the Sonos room was sent FLAC. The box picks the first tape of a date by
++  kind (soundboard and matrix first), then by a rating weighed against a fixed 3.5, so one lone high rating does not win.
++
+ The speaker switch, the skip rule and the pre-built frames are also described in `docs/ARCHITECTURE.md`.
+ 
+ ## The phone page: adding a page
+diff --git a/test/test_sonos.py b/test/test_sonos.py
+index c7c20e3..bb4b33d 100644
+--- a/test/test_sonos.py
++++ b/test/test_sonos.py
+@@ -1236,7 +1236,7 @@ def test_load_queues_one_url_per_track(world):
+     sent = [call for call in world.speaker.calls if call[0] in ("add_to_queue", "play_from_queue")]
+     assert [name for name, _, _ in sent] == ["add_to_queue"] * 3 + ["play_from_queue"]
+     assert [args[0].resources[0].uri for name, args, _ in sent[:3]] == world.urls()
+-    assert [args[0].title for _, args, _ in sent[:3]] == [t.title for t in world.tape.tracks()]
++    assert [args[0].title for _, args, _ in sent[:3]] == ["Track 1", "Track 2", "Track 3"]  # file codes read as numbers
+     assert all(kw["timeout"] == 10 for _, _, kw in sent[:3])
+     assert sent[3][1:] == ((0,), {"start": False})
+     assert world.speaker.play_mode_writes == ["NORMAL"]
+@@ -1273,7 +1273,8 @@ def test_load__break_is_not_queued_or_listed(make_tape):
+     listed = world.player.tape.tracks()
+     assert len(listed) == len(world.player.playlist) == 3
+     assert "Set Break" not in [t.title for t in listed]
+-    assert [item["title"] for item in world.speaker.queue] == [t.title for t in listed]
++    # The third song is track 4 of the tape (the break is 3), the number the screen shows for it
++    assert [item["title"] for item in world.speaker.queue] == ["Track 1", "Track 2", "Track 4"]
+ 
+ 
+ def test_load__a_view_loads_the_tape_behind_it(loaded):
+diff --git a/test/test_sonos_length.py b/test/test_sonos_length.py
+index 9cfa932..5e42f18 100644
+--- a/test/test_sonos_length.py
++++ b/test/test_sonos_length.py
+@@ -65,7 +65,7 @@ def test_known_length(make_tape, length, shown):
+ def test_no_length(make_tape, length):
+     world = load(mp3_show(make_tape, length))
+     items = queued_items(world)
+-    assert [item.title for item in items] == [t.title for t in world.tape.tracks()]
++    assert [item.title for item in items] == ["Track 1", "Track 2", "Track 3"]  # file stems clean to numbered titles
+     assert len(items) == 3 and world.speaker.sent().count("add_uri_to_queue") == 0
+     for item in items:
+         assert item.resources[0].protocol_info == "http-get:*:audio/mpeg:*"
+diff --git a/test/test_ui_app.py b/test/test_ui_app.py
+index 2124309..b916e74 100644
+--- a/test/test_ui_app.py
++++ b/test/test_ui_app.py
+@@ -3540,6 +3540,7 @@ def test_date_parity__classic_passes_no_progress(monkeypatch):
+ # Only these two files may import outside timemachine.ui, the standard library, numpy and PIL.
+ WIRING_FILES = {"app.py", "adapters.py"}
+ THIRD_PARTY = {"numpy", "PIL"}
++PAIRS_ALLOWED = {"text.py": {"timemachine.showdata"}}  # the one module outside ui/ that a screen file may load
+ DISPLAY_HARDWARE = {"adafruit_rgb_display", "board", "digitalio", "gpiozero"}  # display.py, inside functions
+ 
+ 
+@@ -3569,7 +3570,7 @@ def module_level_outside(folder):
+             continue
+         tree = ast.parse(path.read_text())
+         names = [n for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom)) for n in import_names(node)]
+-        bad = [n for n in names if not allowed_anywhere(n)]
++        bad = [n for n in names if not allowed_anywhere(n) and n not in PAIRS_ALLOWED.get(path.name, ())]
+         if bad:
+             found[path.name] = bad
+     return found
+@@ -3622,6 +3623,17 @@ def test_import_bound__a_planted_import_is_refused_except_in_the_two_wiring_file
+     assert module_level_outside(folder) == {}
+ 
+ 
++def test_import_bound__showdata_is_allowed_in_text_py_and_nowhere_else(tmp_path):
++    folder = copy_of_ui(tmp_path)
++    (folder / "text.py").write_text("from timemachine import showdata\n")
++    assert module_level_outside(folder) == {}
++    (folder / "text.py").write_text("from timemachine import showdata, sonos\n")
++    assert module_level_outside(folder) == {"text.py": ["timemachine.sonos"]}
++    (folder / "text.py").unlink()
++    (folder / "states.py").write_text("from timemachine import showdata\n")
++    assert module_level_outside(folder) == {"states.py": ["timemachine.showdata"]}
++
++
+ @pytest.mark.parametrize("line", ["import timemachine.livemusic", "from timemachine import livemusic",
+                                   "from timemachine.livemusic import x"])
+ def test_import_bound__livemusic_is_refused_at_any_level(tmp_path, line):
+diff --git a/test/test_ui_polish.py b/test/test_ui_polish.py
+index 542abc7..bdb92a4 100644
+--- a/test/test_ui_polish.py
++++ b/test/test_ui_polish.py
+@@ -372,9 +372,19 @@ def queued_items(world):
+     return [args[0] for name, args, _ in world.speaker.calls if name == "add_to_queue"]
+ 
+ 
++SONGS = ("Rattlesnake", "Robot Stop", "Hot Water")
++
++
++def with_songs(tape):
++    """Gives the tape's three tracks real song titles, so a title that passes through is told from a numbered one."""
++    for track, song in zip(tape.tracks(), SONGS):
++        track.title = song
++    return tape
++
++
+ def check_music_tracks(world, mime, extension):
+     items = queued_items(world)
+-    assert [item.title for item in items] == [t.title for t in world.tape.tracks()]
++    assert [item.title for item in items] == list(SONGS)
+     assert [item.resources[0].uri for item in items] == [f"{ts.BASE}t{n}.{extension}" for n in (1, 2, 3)]
+     for item in items:
+         assert item.item_class == "object.item.audioItem.musicTrack"
+@@ -388,7 +398,7 @@ def check_music_tracks(world, mime, extension):
+ 
+ 
+ def test_sonos__a_flac_show_queues_music_tracks_with_the_flac_mime_type_and_each_title(make_tape):
+-    world = ts.World(flac_show(make_tape))
++    world = ts.World(with_songs(flac_show(make_tape)))
+     world.load()
+     check_music_tracks(world, "audio/flac", "flac")
+     assert world.speaker.sent().count("add_uri_to_queue") == 0
+@@ -396,7 +406,7 @@ def test_sonos__a_flac_show_queues_music_tracks_with_the_flac_mime_type_and_each
+ 
+ 
+ def test_sonos__an_mp3_show_queues_music_tracks_with_the_mpeg_mime_type_and_each_title(make_tape):
+-    world = ts.World(ts.three_tracks(make_tape))
++    world = ts.World(with_songs(ts.three_tracks(make_tape)))
+     world.load()
+     check_music_tracks(world, "audio/mpeg", "mp3")
+ 
+@@ -456,7 +466,7 @@ def test_sonos__an_address_with_another_extension_is_queued_as_before(make_tape)
+ 
+ 
+ def test_sonos__an_ogg_show_queues_music_tracks_with_the_ogg_mime_type(make_tape):
+-    world = ts.World(make_tape(sum([ts.track_files(f"t{n}", label=None, lossy=("Ogg Vorbis",)) for n in (1, 2, 3)], [])))
++    world = ts.World(with_songs(make_tape(sum([ts.track_files(f"t{n}", label=None, lossy=("Ogg Vorbis",)) for n in (1, 2, 3)], []))))
+     world.load()
+     check_music_tracks(world, "audio/ogg", "ogg")
+ 
+diff --git a/test/test_ui_screens.py b/test/test_ui_screens.py
+index b29dcda..d3612e1 100644
+--- a/test/test_ui_screens.py
++++ b/test/test_ui_screens.py
+@@ -18,6 +18,7 @@ import numpy as np
+ import pytest
+ from PIL import Image, ImageDraw, ImageFont, features
+ 
++from timemachine import showdata
+ from timemachine.ui import records, screens, text, theme
+ 
+ from . import ui_samples
+@@ -195,7 +196,7 @@ HARDWARE_MODULES = "board,digitalio,adafruit_rgb_display,gpiozero,mpv,spidev,RPi
+ 
+ # What each module may import, read from its source: nothing from the app, the player or the clock.
+ ALLOWED_IMPORTS = {
+-    "text": {"re", "unicodedata", "timemachine.ui.theme"},
++    "text": {"timemachine.showdata", "timemachine.ui.theme"},
+     # "timemachine.ui" stands for `from timemachine.ui import viz`.
+     "screens": {
+         "math", "dataclasses", "numpy", "PIL", "timemachine.ui",
+@@ -227,7 +228,9 @@ theme = sys.modules.get("timemachine.ui.theme")
+ assert theme is None or not theme._fonts, "a font was loaded"
+ records = sys.modules.get("timemachine.ui.records")
+ assert records is None or not records._art, "art was made"
+-others = sorted(n for n in sys.modules if n.startswith("timemachine.") and not n.startswith("timemachine.ui"))
++# showdata is the one module outside ui that text may load: pure, standard library only.
++others = sorted(n for n in sys.modules if n.startswith("timemachine.") and not n.startswith("timemachine.ui")
++                and n != "timemachine.showdata")
+ assert not others, "other timemachine modules loaded: %s" % others
+ print("ok")
+ """
+@@ -365,7 +368,7 @@ N = 7
+         pytest.param("gd1977-05-08s2t02 - 02 dark star.shn", "Dark star", id="prefix-then-number-then-capital"),
+         pytest.param("ph951231d1t01 punch you in the eye.flac", "Punch you in the eye", id="date-without-separators"),
+         pytest.param("gd1977-05-08d1t02.flac", "Track 7", id="prefix-is-the-whole-title"),
+-        pytest.param("gd1977-05-08.mp3", "gd1977-05-08", id="date-without-track-token-stays"),
++        pytest.param("gd1977-05-08.mp3", "Track 7", id="file-code-only-is-nameless"),
+         pytest.param("Live 1977-05-08", "Live 1977-05-08", id="date-not-glued-to-a-name"),
+         pytest.param("Sugaree (http://archive.org/x.mp3)", "Sugaree", id="url-in-brackets"),
+         pytest.param("Sugaree - www.archive.org", "Sugaree", id="url-at-the-end"),
+@@ -451,13 +454,15 @@ def test_clean_track__time_bound():
+ # --- tape_row -----------------------------------------------------------------------------
+ 
+ 
+-def test_tape_row__the_table_of_sources():
+-    assert text.SOURCES == {
++def test_tape_row__the_names_are_the_kind_names():
++    assert text.KIND_NAMES == showdata.KIND_NAMES
++    assert showdata.KIND_NAMES == {
+         "sbd": "SOUNDBOARD",
+-        "aud": "AUDIENCE",
+-        "mtx": "MATRIX",
+         "matrix": "MATRIX",
+-        "fm": "FM BROADCAST",
++        "aud": "AUDIENCE",
++        "fm": "FM",
++        "webcast": "WEBCAST",
++        "unknown": "RECORDING",
+     }
+ 
+ 
+@@ -468,11 +473,11 @@ def test_tape_row__the_table_of_sources():
+         pytest.param("gd77.aud.smith.1234.flac16", ("AUDIENCE", "smith.1234.flac16"), id="aud"),
+         pytest.param("gd77.mtx.jones.77", ("MATRIX", "jones.77"), id="mtx"),
+         pytest.param("gd77.matrix.jones.77", ("MATRIX", "jones.77"), id="matrix"),
+-        pytest.param("gd77.fm.radio.5", ("FM BROADCAST", "radio.5"), id="fm"),
++        pytest.param("gd77.fm.radio.5", ("FM", "radio.5"), id="fm"),
+         pytest.param("GD77.SBD.Hicks.4982", ("SOUNDBOARD", "Hicks.4982"), id="upper-case-sbd"),
+         pytest.param("gd77.Matrix.x", ("MATRIX", "x"), id="mixed-case-matrix"),
+         pytest.param("gd77.hicks.4982.shnf", ("RECORDING", "hicks.4982.shnf"), id="no-source-token"),
+-        pytest.param("gd77.sbd.aud.x", ("SOUNDBOARD", "x"), id="first-source-token-wins"),
++        pytest.param("gd77.sbd.aud.x", ("MATRIX", "x"), id="sbd-and-aud-tokens-name-a-matrix"),
+         pytest.param("gd77.sbd", ("SOUNDBOARD", "gd77.sbd"), id="nothing-left-gives-the-whole-identifier"),
+         pytest.param("gd77", ("RECORDING", "gd77"), id="single-token"),
+         pytest.param("sbd.hicks", ("SOUNDBOARD", "hicks"), id="source-in-the-first-token"),
+@@ -483,13 +488,24 @@ def test_tape_row(identifier, expected):
+     assert text.tape_row(identifier) == expected
+ 
+ 
++def test_tape_row__a_given_kind_wins_over_the_identifier():
++    assert text.tape_row("gd77.sbd.x.1", showdata.AUD) == ("AUDIENCE", "x.1")
++    assert text.tape_row("gd77.x.1", showdata.MATRIX) == ("MATRIX", "x.1")
++    assert text.tape_row("gd77.x.1", showdata.WEBCAST) == ("WEBCAST", "x.1")
++
++
++@pytest.mark.parametrize("kind", sorted(showdata.KIND_NAMES))
++def test_tape_row__every_kind_has_a_name(kind):
++    assert text.tape_row("gd77.x.1", kind)[0] == showdata.KIND_NAMES[kind]
++
++
+ # --- the references -----------------------------------------------------------------------
+ 
+ SCREEN_NAMES = (
+     "S01-boot-wifi S01b-boot-wifi-slow S02-loading S03-collecting S04a-dial-first-run S04b-dial "
+     "S04b2-dial-rolling S04c-dial-noshow S04d-dial-noyear S04e-dial-while-playing S04f-dial-today "
+     "S05-travel S06a-playing S06b-playing-sonos S06c-playing-generic S06d-playing-noband S06e-seek "
+-    "S06f-offline S06g-hold S07a-paused S07b-stopped S07c-ended S08-tape-list S09-travel-random "
++    "S06f-offline S06g-hold S07a-paused S07b-stopped S07c-ended S08-tape-list S08b-tape-list-stars S08c-tape-list-stars-5sel S08d-tape-list-stars-0sel S09-travel-random "
+     "S10a-menu S10b-menu-scrolled S10c-menu-end S11a-artist S11b-artist-scrolled S11c-switching "
+     "S12-info S13a-confirm-shutdown S13b-confirm-restart S13c-shutting-down S13d-restarting S13e-confirm-wifi "
+     "S15-dial-year-range S16a-speaker-searching S16b-speaker S16c-speaker-none S16d-speaker-set "
+@@ -523,9 +539,9 @@ def fresh(render, *args, **kwargs):
+     return render(*args, **kwargs)
+ 
+ 
+-def test_references_complete__the_names_are_the_58_and_6():
+-    assert len(SCREEN_NAMES) == 58
+-    assert len(set(SCREEN_NAMES)) == 58
++def test_references_complete__the_names_are_the_61_and_6():
++    assert len(SCREEN_NAMES) == 61
++    assert len(set(SCREEN_NAMES)) == 61
+     assert len(STRIP_SHAPES) == 6
+ 
+ 
+@@ -1342,7 +1358,112 @@ def test_text_stays_in_picture__the_count_takes_the_first_size_that_fits(count,
+ 
+ 
+ def chips_of(shots):
+-    return [s.text for s in shots if s.xy[1] == 110 and s.text in ("SBD", "FLAC", "OFFLINE")]
++    return [s.text for s in shots if s.xy[1] == 110 and s.text in ("SBD", "MTX", "FLAC", "OFFLINE")]
++
++
++# --- tape rows with stars -----------------------------------------------------------------
++
++MUTE = theme.MUTE
++
++
++def star_pixels(rows, row=0):
++    """How many pixels of the star area of one unselected tape row are drawn in the value colour."""
++    picture = screens.tape_list(["gd77.x.1"] * len(rows), len(rows), ACC, rows=rows)
++    y = 16 + 37 * row
++    area = picture.crop((8, y + 24, 8 + 50, y + 34))
++    return int((np.asarray(area) == MUTE).all(axis=2).sum())
++
++
++def test_tape_list__stars_grow_with_the_value():
++    counts = [star_pixels([(showdata.SBD, v, 3)]) for v in (0.0, 0.5, 2.0, 3.5, 5.0)]
++    assert counts == sorted(counts) and len(set(counts)) == 5
++
++
++def test_tape_list__a_value_under_half_is_five_empty_stars_and_a_half_is_a_half_star():
++    assert star_pixels([(showdata.SBD, 0.4, 1)]) == star_pixels([(showdata.SBD, 0.0, 1)]) > 0
++    assert star_pixels([(showdata.SBD, 0.5, 1)]) > star_pixels([(showdata.SBD, 0.0, 1)])
++    assert star_pixels([(showdata.SBD, 4.9, 1)]) == star_pixels([(showdata.SBD, 4.5, 1)])
++    assert star_pixels([(showdata.SBD, 9.0, 1)]) == star_pixels([(showdata.SBD, 5.0, 1)])
++
++
++@pytest.mark.parametrize("value", ["x", float("nan"), float("inf"), -3, None])
++def test_tape_list__a_bad_star_value_draws_without_raising(value):
++    screens.main_menu([ROW("A", "b", stars=value, reviews="many")], 0, ACC)
++
++
++def test_tape_list__no_stars_draws_no_star_area_and_no_count(shoot):
++    need_raqm()
++    picture, shots = shoot(lambda: screens.tape_list(["gd77.sbd.x.1"], 1, ACC, rows=[(None, None, 0)]))
++    assert "x.1" in texts_of(shots)
++    assert not any(t.startswith("(") for t in texts_of(shots))
++    assert picture.getpixel((60, 16 + 28)) != MUTE
++
++
++def test_tape_list__the_count_and_the_rest_follow_the_stars(shoot):
++    need_raqm()
++    _, shots = shoot(lambda: screens.tape_list(["gd77.sbd.hicks.4982"], 1, ACC, rows=[(showdata.SBD, 3.5, 12)]))
++    (value,) = [s for s in shots if s.text.startswith("(")]
++    assert value.text == "(12) hicks.4982"
++    assert value.xy[0] >= 8 + 5 * screens.STAR_PITCH and value.box[2] <= 160 - 12
++
++
++def test_tape_list__a_long_rest_is_cut_before_the_chevron(shoot):
++    need_raqm()
++    _, shots = shoot(lambda: screens.tape_list([f"gd77.sbd.{LONG_WORD}"], 0, ACC, rows=[(showdata.SBD, 5.0, 123456)]))
++    (value,) = [s for s in shots if s.text.startswith("(")]
++    assert value.box[2] <= 160 - 12
++
++
++def test_tape_list__rows_of_another_length_than_the_identifiers_are_ignored():
++    plain = screens.tape_list(["gd77.sbd.x", "gd77.aud.y"], 0, ACC)
++    assert screens.tape_list(["gd77.sbd.x", "gd77.aud.y"], 0, ACC, rows=[(showdata.SBD, 5.0, 1)]).tobytes() == plain.tobytes()
++
++
++def test_tape_list__the_kind_given_names_the_row(shoot):
++    need_raqm()
++    _, shots = shoot(lambda: screens.tape_list(["gd77.sbd.x.1"], 0, ACC, rows=[(showdata.WEBCAST, None, 0)]))
++    assert "WEBCAST" in texts_of(shots)
++
++
++# --- chips --------------------------------------------------------------------------------
++
++BARE = replace(GD, sbd=False, mtx=False, flac=False)  # the sample show has the SBD chip on
++
++
++@pytest.mark.parametrize(
++    "show, expected",
++    [
++        pytest.param(BARE, [], id="none"),
++        pytest.param(replace(BARE, sbd=True), ["SBD"], id="sbd"),
++        pytest.param(replace(BARE, mtx=True), ["MTX"], id="mtx"),
++        pytest.param(replace(BARE, flac=True), ["FLAC"], id="flac"),
++        pytest.param(replace(BARE, mtx=True, flac=True), ["MTX", "FLAC"], id="mtx-then-flac"),
++        pytest.param(replace(BARE, sbd=True, flac=True), ["SBD", "FLAC"], id="sbd-then-flac"),
++    ],
++)
++def test_tags__the_kind_comes_before_the_format(show, expected):
++    assert screens._tags(show) == expected
++
++
++def test_tags__the_view_has_the_new_field_last_and_off():
++    assert screens.ShowView.__dataclass_fields__["mtx"].default is False
++    assert list(screens.ShowView.__dataclass_fields__)[-1] == "mtx"
++
++
++def test_text_key__differs_on_mtx_and_between_kinds():
++    from timemachine.ui import prebuild
++
++    assert prebuild.text_key(replace(BARE, mtx=True)) != prebuild.text_key(BARE)
++    assert prebuild.text_key(replace(GD, mtx=True)) == prebuild.text_key(replace(GD, mtx=True))
++    assert prebuild.text_key(replace(BARE, sbd=True)) != prebuild.text_key(replace(BARE, mtx=True))
++
++
++def test_chips__mtx_is_drawn_and_leaves_the_offline_chip_room(shoot):
++    need_raqm()
++    _, shots = shoot(lambda: screens.playing(replace(BARE, mtx=True, flac=True), 0.3))
++    assert chips_of(shots) == ["MTX", "FLAC"]
++    _, shots = shoot(lambda: screens.playing(replace(BARE, mtx=True, flac=True, offline=True, n=9999, N=9999), 0.3))
++    assert chips_of(shots) == ["OFFLINE"]
+ 
+ 
+ @pytest.mark.parametrize(
+@@ -1762,7 +1883,7 @@ def full_run(tmp_path_factory):
+     return SimpleNamespace(done=done, out=out, before=before, after=tree_state(ROOT / "test"))
+ 
+ 
+-def test_tool_renders__one_full_run_writes_58_screens_6_strips_and_the_sheet(full_run):
++def test_tool_renders__one_full_run_writes_61_screens_6_strips_and_the_sheet(full_run):
+     need_raqm()
+     assert full_run.done.returncode == 0, full_run.done.stderr
+     expected = {f"screens/{n}.png" for n in SCREEN_NAMES} | {f"anim/{n}-strip.png" for n in STRIP_SHAPES}
+@@ -1786,18 +1907,18 @@ def test_tool_renders__the_table_has_a_line_for_each_picture_and_marks_none_here
+     need_raqm()
+     lines = full_run.done.stdout.splitlines()
+     table = [l for l in lines if l.startswith(tuple(SCREEN_NAMES + list(STRIP_SHAPES)))]
+-    assert len(table) == 64
++    assert len(table) == 67
+     assert all("mean" in l and "different pixels" in l for l in table)
+     assert sorted(l.split()[0] for l in table) == sorted(SCREEN_NAMES + list(STRIP_SHAPES))
+     assert not any("FAIL" in l for l in lines)
+-    assert lines[-1].startswith("64 pictures, 0 fail")
++    assert lines[-1].startswith("67 pictures, 0 fail")
+     assert {l.split()[0] for l in table if "worst frame" in l} == set(STRIP_SHAPES)
+ 
+ 
+ def test_tool_renders__the_sheet_holds_all_screens_at_3x(full_run):
+     sheet = Image.open(full_run.out / "contact-sheet.png")
+     assert sheet.width >= 480 and sheet.height >= 384
+-    assert sheet.width * sheet.height >= 58 * 480 * 384
++    assert sheet.width * sheet.height >= 61 * 480 * 384
+ 
+ 
+ def test_tool_renders__test_folder_is_unchanged(full_run):
+diff --git a/test/ui_samples.py b/test/ui_samples.py
+index 8d9e898..e9fbda7 100644
+--- a/test/ui_samples.py
++++ b/test/ui_samples.py
+@@ -11,6 +11,7 @@ from pathlib import Path
+ import numpy as np
+ from PIL import Image, features
+ 
++from timemachine import showdata
+ from timemachine.ui import screens, viz
+ from timemachine.ui.theme import BANDS, MON, NEUTRAL, band
+ from timemachine.wifi import qr
+@@ -115,6 +116,8 @@ TAPES = ["gd1977-05-08.sbd.hicks.4982.sbeok.shnf", "gd1977-05-08.sbd.miller.9706
+          "gd1977-05-08.aud.moore.berger.28354.sbeok.flac16", "gd1977-05-08.fm.gmb.96581.flac16",
+          "gd1977-05-08.sbd.unknown.11830.shnf", "gd77-05-08.aud.popi.8351.sbeok.shnf",
+          "gd1977-05-08.137684.sirmick.flac24"]
++# Kind, stars and review count per row of the tape list: 5, 3.5 and 0 stars, then a tape nobody has rated.
++TAPE_ROWS = [(showdata.SBD, 5.0, 12), (showdata.MATRIX, 3.5, 4), (showdata.AUD, 0.0, 2), (showdata.UNKNOWN, None, 0)]
+ INFO_PAIRS = [("Wi-Fi", "Ensor Home 5G"), ("IP address", "192.168.1.42"),
+               ("Version", "gizzstream 2.0 (7669dfe)"), ("MAC address", "dc:a6:32:4f:19:0b")]
+ WINTERLAND = replace(GD, date=(12, 31, 1978), venue="Winterland Arena, San Francisco, CA", tapes=6)
+@@ -157,6 +160,9 @@ SCREENS = {
+         replace(GD, n=13, track="Morning Dew", frac=.02), 6.0, sc=screens.scene_for(replace(GD, n=13), step=1), title=1.0),
+     "S20c-ambient-gizz": lambda: screens.ambient(KG, 5.0, sc=screens.scene_for(KG, step=1)),
+     "S08-tape-list": lambda: screens.tape_list(TAPES, 2, GD_ACC, playing_index=0),
++    "S08b-tape-list-stars": lambda: screens.tape_list(TAPES[:4], 1, GD_ACC, rows=TAPE_ROWS),
++    "S08c-tape-list-stars-5sel": lambda: screens.tape_list(TAPES[:4], 0, GD_ACC, rows=TAPE_ROWS),
++    "S08d-tape-list-stars-0sel": lambda: screens.tape_list(TAPES[:4], 2, GD_ACC, rows=TAPE_ROWS),
+     "S10a-menu": lambda: screens.main_menu(MAIN_ROWS, 0, GD_ACC),
+     "S10b-menu-scrolled": lambda: screens.main_menu(MAIN_ROWS, 3, GD_ACC),
+     "S10c-menu-end": lambda: screens.main_menu(MAIN_ROWS, 8, GD_ACC),
+diff --git a/timemachine/Archivary.py b/timemachine/Archivary.py
+index 5d95a7c..4b9743f 100644
+--- a/timemachine/Archivary.py
++++ b/timemachine/Archivary.py
+@@ -27,6 +27,7 @@ import os
+ import random
+ import re
+ import requests
++import shutil
+ import string
+ import tempfile
+ import time
+@@ -39,6 +40,7 @@ from typing import Callable, Optional
+ 
+ import pkg_resources
+ from timemachine import config
++from timemachine import showdata
+ from timemachine import utils
+ 
+ logging.basicConfig(
+@@ -98,6 +100,121 @@ def is_valid_iso_date(s):
+         return False
+ 
+ 
++# --- id folders: refresh without losing the old files --------------------------------------------------------
++# A refresh downloads into `<C>_ids.refresh` (never a name ending `_ids`: that would list as an installed
++# collection), checks it, then swaps it in with `.old` kept until the reload succeeds. Every step can be undone
++# or recovered from at the next load, so the old files survive a failure at any point.
++YEARLY_COLLECTIONS = ("etree", "georgeblood")  # ids are split per year; every other collection per decade
++FIELDS_MARKER = "fields-v2"  # file in an id folder downloaded with the venue and coverage fields
++REFRESH_SUFFIX = ".refresh"
++OLD_SUFFIX = ".old"
++FAILED_SUFFIX = ".failed"
++PIECE_TIMEOUT = 60  # seconds per archive.org request in a refresh: a background job must not hang on a dead socket
++MIN_KEEP = 0.98  # the new folder must hold at least this share of the old folder's tapes
++REQUIRED_KEYS = ("identifier", "date", "addeddate", "collection")  # read by key, not .get, in load_current_tapes
++
++
++def _period_files(path):
++    return sorted(x for x in os.listdir(path) if x.startswith("ids_") and x.endswith(".json"))
++
++
++def _remove_dir(path):
++    shutil.rmtree(path, ignore_errors=True)
++
++
++def ids_current(id_dir) -> bool:
++    return os.path.isfile(os.path.join(id_dir, FIELDS_MARKER))
++
++
++def write_marker(id_dir):
++    with open(os.path.join(id_dir, FIELDS_MARKER), "w"):
++        pass
++
++
++def count_id_dir(path) -> int:
++    """The number of tape records in a folder; ValueError when a file or a record could not be loaded later."""
++    n = 0
++    for name in _period_files(path):
++        with open(os.path.join(path, name), "r") as f:
++            records = json.load(f)
++        if not isinstance(records, list):
++            raise ValueError(f"{name} is not a list")
++        for r in records:
++            if not isinstance(r, dict) or any(k not in r for k in REQUIRED_KEYS):
++                raise ValueError(f"{name} holds a bad record")
++        n += len(records)
++    return n
++
++
++class _Incomplete(Exception):
++    """The downloaded folder failed a check; the log line names this type."""
++
++
++def refresh_id_dir(id_dir, download) -> bool:
++    """Download a fresh copy of `id_dir` beside it and check it; True when it can be swapped in.
++
++    `download(tmp)` fills the temporary folder. `id_dir` is never touched, and the temporary folder is
++    removed on any failure.
++    """
++    tmp = id_dir + REFRESH_SUFFIX
++    _remove_dir(tmp)
++    try:
++        os.makedirs(tmp)
++        download(tmp)
++        missing = set(_period_files(id_dir)) - set(os.listdir(tmp))
++        if missing:
++            raise _Incomplete("missing period file")
++        try:
++            old_count = count_id_dir(id_dir)
++        except Exception:
++            old_count = 0  # an old folder that does not load is no bound
++        new_count = count_id_dir(tmp)
++        if new_count < 1 or new_count < MIN_KEEP * old_count:
++            raise _Incomplete("too few tapes")
++        write_marker(tmp)
++    except Exception as e:
++        logger.warning(f"id refresh failed for {os.path.basename(id_dir)}: {type(e).__name__}; tried again at the next boot")
++        _remove_dir(tmp)
++        return False
++    return True
++
++
++def swap_id_dir(id_dir):
++    """Put the refreshed folder in place. `.old` stays until `drop_old_id_dir` or `unswap_id_dir`."""
++    os.rename(id_dir, id_dir + OLD_SUFFIX)
++    os.rename(id_dir + REFRESH_SUFFIX, id_dir)
++
++
++def drop_old_id_dir(id_dir):
++    _remove_dir(id_dir + OLD_SUFFIX)
++
++
++def unswap_id_dir(id_dir):
++    """Undo `swap_id_dir`. Crash-safe: the folder that failed is set aside before the old one comes back,
++    so a crash in between still ends with the old files in `id_dir` (see `recover_id_dir`)."""
++    old, failed = id_dir + OLD_SUFFIX, id_dir + FAILED_SUFFIX
++    if os.path.exists(old):
++        _remove_dir(failed)
++        if os.path.exists(id_dir):
++            os.rename(id_dir, failed)
++        os.rename(old, id_dir)
++        _remove_dir(failed)
++    _remove_dir(id_dir + REFRESH_SUFFIX)
++
++
++def recover_id_dir(id_dir):
++    """Settle what a crash mid-swap or mid-unswap left, before the folder is read."""
++    old, failed = id_dir + OLD_SUFFIX, id_dir + FAILED_SUFFIX
++    if os.path.exists(old):
++        if not os.path.exists(id_dir):
++            os.rename(old, id_dir)
++        elif ids_current(id_dir):
++            _remove_dir(old)  # the swap finished: the new folder passed its checks
++        else:
++            logger.warning(f"{os.path.basename(old)} left beside an unmarked folder; not touching it")
++    _remove_dir(failed)  # a folder that failed its reload is never kept
++
++
+ class BaseTapeDownloader(abc.ABC):
+     """Abstract base class for a tape downloader.
+ 
+@@ -344,6 +461,67 @@ class Archivary:
+         self.tape_dates = self.get_tape_dates()
+         self.dates = sorted(self.tape_dates.keys())
+ 
++    def refresh_ids(self, lock, ready=None, wait=None) -> list:
++        """Download the id folders that lack the newer fields, then swap them in. Returns the folder names swapped.
++
++        The download runs outside `lock`. The swap runs under it, and only while `ready()` is true (not playing);
++        `wait()` sleeps between checks and returns False to give up. A failure at any step leaves the old files and
++        the loaded tapes as they were.
++        """
++        owners = [(a, d) for a in self.archives for d in getattr(a, "stale_id_dirs", list)()]
++        done = []
++        for a, d in owners:
++            if os.path.exists(d + OLD_SUFFIX):
++                logger.warning(f"id refresh skipped for {os.path.basename(d)}: {os.path.basename(d + OLD_SUFFIX)} is there")
++            elif refresh_id_dir(d, lambda tmp, a=a, d=d: a.download_ids(d, tmp)):
++                done.append((a, d))
++        if not done:
++            return []
++        while True:  # Take the lock only while ready; a Play pressed in between must not stall behind a reload.
++            while ready is not None and not ready():
++                if wait is None or not wait():
++                    return []  # each .refresh stays; the next boot removes it and downloads again
++            lock.acquire()
++            if ready is None or ready():
++                break
++            lock.release()
++        try:
++            return self._swap_and_reload(done)
++        finally:
++            lock.release()
++
++    def _swap_and_reload(self, done):
++        archives = list(dict.fromkeys(a for a, _ in done))
++        saved = [(a, a.tapes, a.tape_dates, a.dates) for a in archives]
++        saved_own = (self.tape_dates, self.dates)
++        attempted = []
++        try:
++            for _, d in done:
++                attempted.append(d)
++                swap_id_dir(d)
++            for a in archives:
++                a.reload_from_disk()
++            tape_dates = self.get_tape_dates()
++            dates = sorted(tape_dates)
++            self.tape_dates = tape_dates
++            self.dates = dates
++        except Exception as e:
++            self.tape_dates, self.dates = saved_own
++            for a, tapes, tape_dates, dates in saved:
++                a.tapes, a.tape_dates, a.dates = tapes, tape_dates, dates
++            for _, d in reversed(done):
++                try:
++                    unswap_id_dir(d)
++                except Exception as e2:
++                    logger.warning(f"id refresh could not undo {os.path.basename(d)}: {type(e2).__name__}")
++            logger.warning(f"id refresh failed: {type(e).__name__}; tried again at the next boot")
++            return []
++        names = [os.path.basename(d) for _, d in done]
++        for _, d in done:
++            drop_old_id_dir(d)
++        logger.info(f"id refresh finished: {', '.join(names)}")
++        return names
++
+     def year_artists(self, start_year, end_year=None):
+         for a in self.archives:
+             tmp = a.year_artists(start_year, end_year)
+@@ -670,6 +848,8 @@ class IATapeDownloader(BaseTapeDownloader):
+             "subject",
+             "type",
+             "addeddate",
++            "venue",
++            "coverage",
+         ]
+         sorts = ["date asc", "avg_rating desc", "num_favorites desc", "downloads desc"]
+         self.parms = {
+@@ -729,12 +909,15 @@ class IATapeDownloader(BaseTapeDownloader):
+         logger.info(f"saved {current_rows} collection names to {collection_path}")
+         return j
+ 
+-    def get_all_tapes(self, iddir, min_addeddate=None, date_range=None, collection=None):
++    def get_all_tapes(self, iddir, min_addeddate=None, date_range=None, collection=None, period_func=None, timeout=None):
+         """Get a list of all tapes.  Write all tapes to a folder by time period
+         Args:
+             iddir (str) : path where id's metadata will be written
+             min_addeddate (str, optional): Only get data which was added after this date. Default None
+             date_range ([list of 2 ints or strings]): start and end year. Only tapes within this range will be retrieved
++            collection (str, optional): archive.org collection; default from the folder name
++            period_func (callable, optional): date -> period of the file; default from the folder name
++            timeout (float, optional): seconds for each request; default no timeout
+         Returns:
+             int : Number of tapes retrieved.
+         """
+@@ -742,7 +925,7 @@ class IATapeDownloader(BaseTapeDownloader):
+         n_tapes_added = 0
+         n_tapes_total = 0
+         tapes = []
+-        yearly_collections = ["etree", "georgeblood"]  # should this be in config?
++        yearly_collections = YEARLY_COLLECTIONS
+         collection = collection if collection is not None else os.path.basename(iddir).replace("_ids", "")
+ 
+         if not date_range:
+@@ -752,20 +935,24 @@ class IATapeDownloader(BaseTapeDownloader):
+             min_date = f"{date_range[0]}-01-01"
+             max_date = f"{date_range[1]}-12-31"
+         elif len(date_range) > 2:
+-            result_list = [self.get_all_tapes(iddir, min_addeddate, x) for x in date_range]
++            result_list = [
++                self.get_all_tapes(iddir, min_addeddate, [x], collection=collection, period_func=period_func, timeout=timeout)
++                for x in date_range
++            ]
+             return sum(result_list)
+         elif len(date_range) == 1:
+             min_date = f"{date_range[0]}-01-01"
+             max_date = f"{date_range[0]}-12-31"
+ 
+-        r = self._get_piece(min_date, max_date, min_addeddate, collection=collection)
++        r = self._get_piece(min_date, max_date, min_addeddate, collection=collection, timeout=timeout)
+         j = r.json()
+         total = j["total"]
+         logger.debug(f"total rows {total}")
+         current_rows += j["count"]
+         tapes = j["items"]
+ 
+-        period_func = to_year if os.path.basename(iddir).replace("_ids", "") in yearly_collections else to_decade
++        if period_func is None:
++            period_func = to_year if os.path.basename(iddir).replace("_ids", "") in yearly_collections else to_decade
+         logger.debug("Loading tapes")
+         n_tapes_added = self.store_metadata(iddir, tapes, period_func=period_func)
+         n_tapes_total = n_tapes_added
+@@ -774,7 +961,7 @@ class IATapeDownloader(BaseTapeDownloader):
+             logger.debug("in while loop")
+             min_date_field = tapes[-1]["date"]
+             min_date = min_date_field[:10]  # Should we subtract some days for overlap?
+-            r = self._get_piece(min_date, max_date, min_addeddate, collection=collection)
++            r = self._get_piece(min_date, max_date, min_addeddate, collection=collection, timeout=timeout)
+             j = r.json()
+             current_rows += j["count"]
+             tapes = j["items"]
+@@ -819,7 +1006,7 @@ class IATapeDownloader(BaseTapeDownloader):
+             tapes.extend(j["items"])
+         return tapes
+ 
+-    def _get_piece(self, min_date, max_date, min_addeddate=None, collection=None):
++    def _get_piece(self, min_date, max_date, min_addeddate=None, collection=None, timeout=None):
+         """Get one chunk of a year's tape information.
+         Returns a list of dictionaries of tape information
+         """
+@@ -834,7 +1021,7 @@ class IATapeDownloader(BaseTapeDownloader):
+             query = f"collection:{collection} AND date:[{min_date} TO {max_date}] AND addeddate:[{min_addeddate} TO {max_date}]"
+         parms["q"] = query
+         try:
+-            r = requests.get(self.api, params=parms)
++            r = requests.get(self.api, params=parms, timeout=timeout)
+         except Exception as e:
+             logger.exception(e)
+             need_retry = True
+@@ -845,7 +1032,7 @@ class IATapeDownloader(BaseTapeDownloader):
+                 need_retry = False
+             time.sleep(5 * n_tries)
+             try:
+-                r = requests.get(self.api, params=parms)
++                r = requests.get(self.api, params=parms, timeout=timeout)
+             except Exception as e:
+                 logger.exception(e)
+ 
+@@ -1717,6 +1904,27 @@ class GDArchive(BaseArchive):
+         self.tape_dates = self.get_tape_dates(sort_within=sort_within)
+         self.dates = sorted(self.tape_dates.keys())
+ 
++    def date_order(self, tapes, sort_within=True):
++        """The tapes grouped by date, best first, with each tape's date venue line set. Assigns nothing on self."""
++        tape_dates = {}
++        for tape in tapes:
++            tape_dates.setdefault(tape.date, []).append(tape)
++        for k, v in tape_dates.items():
++            if sort_within:
++                try:
++                    tape_dates[k] = v = rank_gd_tapes(v)
++                except Exception as e:
++                    logger.exception(f"{e}")
++                    logger.warning(f"Failed to sort tapes on {k}")
++            line = place_of(v)
++            for t in v:
++                t.place = line
++        return tape_dates
++
++    def get_tape_dates(self, sort_within=True):  # GDArchive
++        self.tape_dates = self.date_order(self.tapes, sort_within)
++        return self.tape_dates
++
+     def resort_tape_date(self, date):  # IA
+         """archive.org version of this method"""
+         if isinstance(date, datetime.date):
+@@ -1725,10 +1933,37 @@ class GDArchive(BaseArchive):
+             return [None]
+         tapes = self.tape_dates[date]
+         _ = [t.tracks() for t in tapes[:3]]  # load first 3 tapes' tracks. Decrease score of those without titles.
+-        tapes = sorted(tapes, key=methodcaller("compute_score"), reverse=True)
++        tapes = rank_gd_tapes(tapes)
+         tapes = [t for t in tapes if not t._remove_from_archive]  # eliminate missing tapes
+         return tapes
+ 
++    def stale_id_dirs(self):
++        """The id folders that hold tapes but were not downloaded with the venue and coverage fields."""
++        return [p for p in self.idpath if os.path.isdir(p) and not ids_current(p) and _period_files(p)]
++
++    def download_ids(self, id_dir, into):
++        """Download everything `id_dir` holds into the folder `into`, with the rules of `id_dir`'s own name."""
++        name = os.path.basename(id_dir)
++        collection = name[: -len("_ids")] if name.endswith("_ids") else name
++        period_func = to_year if collection in YEARLY_COLLECTIONS else to_decade
++        self.downloader.get_all_tapes(
++            into, date_range=self.date_range, collection=collection, period_func=period_func, timeout=PIECE_TIMEOUT
++        )
++
++    def reload_from_disk(self):
++        """Rebuild tapes, dates and order from the id files. Locals only until the end: an exception leaves the
++        archive as it was (`load_tapes` and `get_tape_dates` assign on self, and `load_tapes` can return the old
++        tapes when nothing was added)."""
++        records = []
++        for p in self.idpath:
++            records.extend(self.load_current_tapes(False, meta_path=p)[0])
++        tapes = [GDTape(self.dbpath, r, self.set_data, self.collection_list) for r in records]
++        tape_dates = self.date_order(tapes, "georgeblood" not in self.collection_list)
++        dates = sorted(tape_dates)
++        self.tapes = tapes
++        self.tape_dates = tape_dates
++        self.dates = dates
++
+     def best_tape(self, date, resort=True):  # IA
+         """archive.org version of this method"""
+         if isinstance(date, datetime.date):
+@@ -1749,7 +1984,7 @@ class GDArchive(BaseArchive):
+         tapes = []
+         addeddates = []
+         collection_path = os.path.join(os.getenv("HOME"), ".etree_collection_names.json")
+-        yearly_collections = ["etree", "georgeblood"]  # should this be in config?
++        yearly_collections = YEARLY_COLLECTIONS
+ 
+         if not self.date_range:
+             self.date_range = [1880, datetime.datetime.now().year]
+@@ -1762,12 +1997,16 @@ class GDArchive(BaseArchive):
+         meta_files = [x for x in meta_files if int(os.path.splitext(x)[0].split("_")[-1]) in years_to_load]
+ 
+         if reload_ids or len(meta_files) == 0:
++            # Marked only when the folder held no tape files before: files of other periods were not fetched with the new fields.
++            fresh = reload_ids or not (os.path.isdir(meta_path) and any(x.endswith(".json") for x in os.listdir(meta_path)))
+             if reload_ids:
+                 os.system(f"rm -rf {meta_path}")
+             logger.info("Loading Tapes from the Archive...this will take a few minutes")
+             n_tapes = self.downloader.get_all_tapes(meta_path, date_range=self.date_range)  # this will write chunks to folder
+             if n_tapes > 0:
+                 logger.info(f"Loaded {n_tapes} tapes from archive {meta_path}")
++                if fresh:
++                    write_marker(meta_path)
+ 
+         elif (len(meta_files) < len(years_to_load)) and os.path.basename(meta_path).replace("_ids", "") in yearly_collections:
+             for year in years_to_load:
+@@ -1807,6 +2046,7 @@ class GDArchive(BaseArchive):
+         all_loaded_tapes = []
+         for done, meta_path in enumerate(self.idpath, 1):
+             n_tapes = 0
++            recover_id_dir(meta_path)
+             loaded_tapes, max_addeddate = self.load_current_tapes(reload_ids, meta_path=meta_path)
+             if len(loaded_tapes) == 0:  # e.g. in case of an invalid collection
+                 if progress:
+@@ -1849,6 +2089,46 @@ class GDArchive(BaseArchive):
+         return id_dict
+ 
+ 
++SCRAPED_TEXT_MAX = 200  # archive text is free-form and can be huge; a venue or source line never needs more
++
++
++def _scraped_text(value):
++    """A scrape field as one short string: a list gives its first item, None gives ''."""
++    if isinstance(value, (list, tuple)):
++        value = value[0] if value else ""
++    return "" if value is None else str(value)[:SCRAPED_TEXT_MAX]
++
++
++def favored_taper():
++    """FAVORED_TAPER as {name: points}. It may be a name, a list of names or a dict, as set in the options."""
++    fav_taper = config.optd.get("FAVORED_TAPER", []) if "optd" in dir(config) else []
++    if isinstance(fav_taper, str):
++        fav_taper = [fav_taper]
++    if isinstance(fav_taper, (list, tuple)):
++        fav_taper = {x: 1 for x in fav_taper}
++    return fav_taper
++
++
++def gd_facts(tape, taper_points):
++    return tape.facts(taper_points)
++
++
++def rank_gd_tapes(tapes):
++    """The tapes of one date, best first (see showdata.rank). Reads FAVORED_TAPER once."""
++    fav = favored_taper()
++    by_id = {}
++    facts = []
++    for t in tapes:
++        facts.append(gd_facts(t, fav))
++        by_id.setdefault(t.identifier, []).append(t)
++    return [by_id[f.identifier].pop(0) for f in showdata.rank(facts)]
++
++
++def place_of(tapes_best_first):
++    """The one venue line of a date, from the scraped venue and city of its tapes."""
++    return showdata.place([(t.scraped_venue, t.scraped_city) for t in tapes_best_first])
++
++
+ class GDTape(BaseTape):
+     """A Grateful Dead Identifier Item -- does not contain tracks"""
+ 
+@@ -1881,44 +2161,60 @@ class GDTape(BaseTape):
+         date = to_date(self.date).date()
+         self.meta_path = os.path.join(self.dbpath, str(date.year), str(date.month), self.identifier + ".json")
+ 
+-        self.avg_rating = float(raw_json.get("avg_rating", 2))
+-        self.num_reviews = int(raw_json.get("num_reviews", 1))
++        # A missing rating is "unrated" (0 reviews), not a 2-star review. Old id files lack the fields below.
++        self.avg_rating = float(raw_json.get("avg_rating") or 0)
++        self.num_reviews = int(raw_json.get("num_reviews") or 0)
+         self.downloads = int(raw_json.get("downloads", 1))
+-        self.download_rate = self.downloads / max(100, (datetime.datetime.now() - self.addeddate).days)
++        self.num_favorites = int(raw_json.get("num_favorites") or 0)
++        self.source_text = _scraped_text(raw_json.get("source"))
++        self.scraped_venue = _scraped_text(raw_json.get("venue"))
++        self.scraped_city = _scraped_text(raw_json.get("coverage"))
++        self.kind = showdata.classify(self.identifier, self.source_text, self.stream_only())
++        self.place = ""  # the date's venue line, set by GDArchive.date_order
++        self._facts = None
+ 
+     def stream_only(self):
+         return "stream_only" in self.collection
+ 
+-    def compute_score(self):
+-        """compute a score for sorting the tape. High score means it should be played first"""
+-        if self._remove_from_archive:
+-            return -1
+-        score = 3
+-        if self.stream_only():
+-            score = score + 10
+-        if "optd" in dir(config):
+-            fav_taper = config.optd.get("FAVORED_TAPER", [])
+-            if isinstance(fav_taper, str):
+-                fav_taper = [fav_taper]
+-            if isinstance(fav_taper, (list, tuple)):
+-                fav_taper = {x: 1 for x in fav_taper}
+-            if len(fav_taper) > 0:
+-                for taper, points in fav_taper.items():
+-                    if taper.lower() in self.identifier.lower():
+-                        score = score + float(points)
++    def facts(self, taper_points):
++        """The ranking facts of this tape. `taper_points` maps a favoured taper's name to its points.
++
++        Cached while the metadata state (loaded, playable) and the points are the same.
++        """
+         self.get_metadata(only_if_cached=True)
++        if self.meta_loaded and not self._remove_from_archive and not self._has_sound():
++            self._remove_from_archive = True
++        key = (self.meta_loaded, self._remove_from_archive, tuple(sorted(taper_points.items())))
++        if self._facts is not None and self._facts[0] == key:
++            return self._facts[1]
++        ident = self.identifier.lower()
++        points = sum(float(p) for taper, p in taper_points.items() if taper.lower() in ident)
+         if self.meta_loaded:
+-            if not self.contains_sound():
+-                self._remove_from_archive = True
+-                return -1
+-            score = score + 3 * (self.title_fraction() - 1)  # reduce score for tapes without titles.
+-            score = score + min(20, len(self._tracks)) / 4
+-        score = score + self.download_rate
+-        score = score + math.log(1 + self.downloads)
+-        score = score + 0.5 * (
+-            self.avg_rating - 2.0 / math.sqrt(self.num_reviews)
+-        )  # down-weigh avg_rating: it's usually about the show, not the tape.
+-        return score
++            points += 0.5 * (self.title_fraction() - 1) + min(20, len(self._tracks)) / 400  # titles and track count
++        fmt = self.format or []
++        f = showdata.Facts(
++            self.identifier,
++            self.kind,
++            self.avg_rating,
++            self.num_reviews,
++            self.num_favorites,
++            self.downloads,
++            "Flac" in fmt or "24bit Flac" in fmt,
++            points,
++            not self._remove_from_archive,
++        )
++        self._facts = (key, f)
++        return f
++
++    def _has_sound(self):
++        try:
++            return self.contains_sound()
++        except TypeError:  # no format list on the record: nothing says it is silent
++            return True
++
++    def compute_score(self):
++        """compute a score for sorting the tape. High score means it should be played first"""
++        return showdata.solo_score(self.facts(favored_taper()))
+ 
+     def title_fraction(self):
+         n_tracks = len(self._tracks)
+@@ -2061,14 +2357,12 @@ class GDTape(BaseTape):
+ 
+         sd = self.set_data
+         if sd.n_sets == 0:
++            if self.place:
++                return self.place
+             self.get_metadata(only_if_cached=True)
+             if self.meta_loaded:
+-                venue_name = self.venue_name
+-                city_state = self.coverage
+-                venue_string = f"{venue_name}, {city_state}"
+-                return venue_string
+-        if sd.n_sets == 0:
+-            return self.identifier
++                return showdata.place([(self.venue_name, self.coverage)])
++            return ""  # never the identifier: it is not a place
+         # logger.warning(f'sd is {sd}. Tape is {self}')
+         try:
+             venue_string = ""
+@@ -2081,7 +2375,7 @@ class GDTape(BaseTape):
+             venue_string = f"{loc[0]}, {loc[1]}, {loc[2]}"
+         except:
+             logger.warning(f"failed to get venue for tape id {self.identifier}")
+-            return self.identifier
++            return ""
+         return venue_string
+ 
+     def _compute_breaks(self):
+diff --git a/timemachine/sonos.py b/timemachine/sonos.py
+index 425136f..d1a6870 100644
+--- a/timemachine/sonos.py
++++ b/timemachine/sonos.py
+@@ -12,7 +12,7 @@ import urllib.parse
+ 
+ import requests
+ 
+-from timemachine import Archivary, GD
++from timemachine import Archivary, GD, showdata
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -330,6 +330,15 @@ def _mime_type(url):
+     return MIME_TYPES.get(name[name.rfind("."):]) if "." in name else None
+ 
+ 
++def _numbers_of(show):
++    """{id(track): 1-based place in the whole tape} for the tracks of `show`. The room may hold fewer tracks than the
++    tape has, and `Track n` must name the number the screen shows. Empty when the tape cannot list its tracks."""
++    try:
++        return {id(track): n for n, track in enumerate(show.source.tracks(), 1)}
++    except Exception:
++        return {}
++
++
+ def _album_of(tape):
+     """"<date> <venue>" for the Sonos app, the date alone when the venue is unknown. Empty when neither is known."""
+     date = str(getattr(tape, "date", None) or "")[:10]
+@@ -763,15 +772,17 @@ class SonosPlayer:
+         album = _album_of(show.source)
+         extra = {key: value for key, value in (("creator", band), ("artist", band), ("album", album)) if value}
+         lengths = _lengths_of(show)
+-        for track, url in zip(show.tracks, show.urls):
++        numbers = _numbers_of(show)
++        for place, (track, url) in enumerate(zip(show.tracks, show.urls), 1):
++            title = showdata.clean_track(track.title, numbers.get(id(track), place))
+             mime = _mime_type(url)
+             if mime is None:
+-                coordinator.add_uri_to_queue(url, title=track.title, timeout=ADD_TIMEOUT)
++                coordinator.add_uri_to_queue(url, title=title, timeout=ADD_TIMEOUT)
+                 continue
+             # Sonos takes the song length from the item, so without one it shows 0:00:00 and no progress bar
+             duration = _length_text(lengths.get(url))
+             more = {"duration": duration} if duration else {}
+-            item = DidlMusicTrack(title=track.title, parent_id="0", item_id="1",
++            item = DidlMusicTrack(title=title, parent_id="0", item_id="1",
+                                   resources=[DidlResource(uri=url, protocol_info=f"http-get:*:{mime}:*", **more)], **extra)
+             coordinator.add_to_queue(item, timeout=ADD_TIMEOUT)
+         coordinator.play_from_queue(0, start=False)
+diff --git a/timemachine/ui/adapters.py b/timemachine/ui/adapters.py
+index 034c434..01fd5ba 100644
+--- a/timemachine/ui/adapters.py
++++ b/timemachine/ui/adapters.py
+@@ -212,6 +212,14 @@ class PlayerAdapter:
+     def insert_tape(self, tape):
+         self.player.insert_tape(tape)
+ 
++    def lossless(self):
++        """True when the room was given FLAC for every track of the show it has loaded. The jack never counts: it plays
++        what the options allow, which says nothing of the files it got."""
++        if not self.is_sonos:
++            return False
++        urls = getattr(getattr(self.player, "_show", None), "urls", None) or ()
++        return bool(urls) and all(sonos._mime_type(u) == sonos.MIME_TYPES[".flac"] for u in urls)
++
+     def play(self):
+         self.player.play()
+ 
+diff --git a/timemachine/ui/app.py b/timemachine/ui/app.py
+index 0c3198b..8b20259 100644
+--- a/timemachine/ui/app.py
++++ b/timemachine/ui/app.py
+@@ -10,7 +10,9 @@ Who does what (all daemons):
+                sudo step of Restart and Shut down, queued behind the state save.
+   ui-menu      the slow work of the menus (Info reads, discovery, the update, the Visuals save), in its own queue so a
+                ten-second search never holds up a skip.
+-  ui-loader    waits for an address, loads the archive, wires the knobs and the input, starts the updater, ends.
++  ui-loader    waits for an address, loads the archive, wires the knobs and the input, starts the updater and the
++               refresh, ends.
++  ui-refresh   downloads the show lists again in the background and swaps them in when nothing is playing, ends.
+   ui-renderer  and ui-prebuild belong to `Renderer` and `Builder`; `on_slow_scene` only queues a message here.
+ """
+ import dataclasses
+@@ -26,6 +28,7 @@ import threading
+ import time
+ 
+ from timemachine import config  # noqa: F401  (config before utils, as everywhere)
++from timemachine import showdata
+ from timemachine import updater as release
+ from timemachine.ui import adapters, menus
+ from timemachine.ui import settings as ui_settings
+@@ -49,6 +52,10 @@ UNKNOWN = "unknown"  # an Info value that could not be read
+ INFO_LIMIT = 5.0  # seconds one Info reader has before its value reads "unknown"
+ IP_WAIT, IP_POLL = 10.0, 1.0  # Update waits this long for an address, trying this often
+ FINAL_TEXTS = frozenset(release.STATUS_TEXTS[s] for s in release.FINAL_STATES if release.STATUS_TEXTS[s])
++PLAYER_TRIES = 3  # searches for the saved room before the box falls back to the jack
++PLAYER_TRY_SECONDS = 10.0  # each search is padded to this long, so a quick miss does not use up the tries
++NET_POLL = 0.5  # seconds ui-player waits for the network before it looks at stop again
++SWAP_POLL = 30.0  # seconds the refresh waits for a show to stop playing before it looks again
+ POWER_ARGV = {"reboot": ("sudo", "-n", "reboot"), "poweroff": ("sudo", "-n", "poweroff")}  # exactly the sudo rules
+ 
+ 
+@@ -171,7 +178,10 @@ class App:
+     `info_limit` seconds); `follow(show, clock=, sleep=)` is `updater.follow_update` and `sleep` waits for an address;
+     `find_rooms(on_found=)` is `sonos.find_rooms`, `make_room(speaker)` builds the player of a found room and
+     `make_jack()` the one jack player (made at most once, and only when the program did not start on it);
+-    `make_wifi(post, clock)` returns the Wi-Fi setup (or None, which keeps the plain wait for an address).
++    `make_wifi(post, clock)` returns the Wi-Fi setup (or None, which keeps the plain wait for an address);
++    `saved_room()` is the saved Sonos room's name ("" when there is none: `make_player` is then called at once) and
++    `find_player(name, post)` searches once and returns the room's player or None; `refresh_ids(archive, lock, ready,
++    wait)` downloads the show lists again and returns the folders it swapped in (None: no refresh).
+     """
+ 
+     def __init__(self, renderer, clock, settings, *, board, builder, get_ip, load_archive, make_player,
+@@ -179,7 +189,8 @@ class App:
+                  update_now=False, record_health=release.record_health,
+                  rollback_notice=release.take_rollback_notice, restart=exec_self, run=run_argv,
+                  info_readers=None, info_limit=INFO_LIMIT, follow=release.follow_update, sleep=time.sleep,
+-                 find_rooms=None, make_room=None, make_jack=None, make_wifi=None):
++                 find_rooms=None, make_room=None, make_jack=None, make_wifi=None, saved_room=None, find_player=None,
++                 refresh_ids=None):
+         self.renderer, self.clock, self.settings = renderer, clock, settings
+         self.board, self.builder = board, builder
+         self._get_ip, self._load_archive, self._make_player = get_ip, load_archive, make_player
+@@ -192,6 +203,8 @@ class App:
+         self._info_limit, self._follow, self._sleep = info_limit, follow, sleep
+         self._find_rooms, self._make_room, self._make_jack = (find_rooms or default_find_rooms,
+                                                               make_room or default_room, make_jack or default_jack)
++        self._saved_room, self._find_player = saved_room or (lambda: ""), find_player or default_find_player
++        self._refresh_ids = refresh_ids
+         self._wifi = make_wifi(self._post, clock) if make_wifi else None
+         self.installed = ()  # the installed collections; read by ui-loader before the archive is shown
+         self.archive_lock = threading.Lock()  # for the archive's readers and the updater; ui-app never takes it
+@@ -202,10 +215,12 @@ class App:
+         self.ready = threading.Event()  # set when ui-app has opened the Dial
+         self._ctl = threading.Lock()  # the controller belongs to one caller at a time
+         self._stop, self._wake = threading.Event(), threading.Event()
++        self._net = threading.Event()  # set by ui-loader once the box has an address: ui-player may search for the room
+         self._threads = []
+         self._snap = adapters.Snapshot()  # replaced whole, never changed
+         self._facts = {}  # date -> (venue, tape names), filled by ui-player
+         self._artists = {}  # date -> the artist of each tape, in the order of the names; filled with `_facts`
++        self._rows = {}  # date -> (kind, stars, reviews) of each tape, in the order of the names; filled with `_facts`
+         self._asked = set()
+         self._holders = {}  # (kind, collection, date) -> Prebuilt
+         self._cancelled = 0  # play commands made before this count are not run
+@@ -215,6 +230,8 @@ class App:
+         self._archive = None
+         self._saved = adapters.SavedState()
+         self._updater, self._seen_update = None, None
++        self._refreshed, self._seen_refresh = 0, 0  # refreshes that swapped files in (written by ui-refresh), and seen
++        self._refresh_thread = None
+         self._playing = None  # what is loaded in the player: (tape id, venue, date), or None
+         self._volume_set = False
+         self._adapter = None
+@@ -226,7 +243,8 @@ class App:
+         self._players_post = _PlayerPost(self)
+         self._poster = _Poster(renderer)
+         self.controller = Controller(self._poster, clock, self.lookup, settings, tapes_of=self.tapes_of,
+-                                     pre_for=self.pre_for, artists_of=self.artists_of, pre_ahead=self.pre_ahead)
++                                     pre_for=self.pre_for, artists_of=self.artists_of, pre_ahead=self.pre_ahead,
++                                     tape_rows=self.tape_rows)
+ 
+     # ------------------------------------------------------------------ what the controller reads (any thread, no lock)
+ 
+@@ -256,6 +274,10 @@ class App:
+             self._ask(iso)
+         return artists or ()
+ 
++    def tape_rows(self, iso):
++        """`(kind, stars, reviews)` of each tape of a date, in tape-list order; None until ui-player has read the date."""
++        return self._rows.get(iso)
++
+     def _ask(self, iso):
+         if iso not in self._asked:
+             self._asked.add(iso)
+@@ -341,6 +363,7 @@ class App:
+             self._snap = snap
+             self._facts.clear()
+             self._artists.clear()
++            self._rows.clear()
+             self._asked.clear()
+             # The years and counts follow the snapshot. The knobs keep the bounds set at boot: setup_knobs makes
+             # new GPIO devices, which cannot be done from here while the old ones hold the pins; the model clamps.
+@@ -464,6 +487,7 @@ class App:
+             if not ip:
+                 return
+             self._post(("ip", ip))
++            self._net.set()
+             archive = self._load_archive(lambda done, total, count: self._post(("collecting", done, count)))
+             self._archive = archive
+             with self.archive_lock:
+@@ -478,6 +502,7 @@ class App:
+             source = self._make_input(self.board, self.controller.label_for, lambda: self.controller.screen)
+             self._post(("loaded", model, date, snap, source))
+             self._start_updater(archive)
++            self._start_refresh(archive)
+         except Exception as e:
+             self._die("ui-loader", e)
+ 
+@@ -521,14 +546,67 @@ class App:
+             except Exception as e:  # offline, or a bad reply: the box goes on with the archive it has
+                 logger.warning("update at start failed: %s (code %s)", type(e).__name__, _code(e))
+ 
++    def _start_refresh(self, archive):
++        """Download the show lists again on ui-refresh, so the boot never waits for it. Runs whether or not there is an
++        updater."""
++        if self._refresh_ids is None or self._stop.is_set():
++            return
++        self._refresh_thread = threading.Thread(target=self._refresh, args=(archive,), name="ui-refresh", daemon=True)
++        self._refresh_thread.start()
++
++    def _refresh(self, archive):
++        try:
++            if self._refresh_ids(archive, self.archive_lock, self._swap_ready, self._swap_wait):
++                self._refreshed += 1  # ui-player sees the new count at its next idle read and rebuilds the snapshot
++        except Exception as e:  # the box goes on with the lists it has
++            logger.warning("id refresh failed: %s (code %s)", type(e).__name__, _code(e))
++
++    def _swap_ready(self):
++        """The swap may go in unless a show is playing; paused and stopped are ready, as for the updater."""
++        return self._play_state() != config.PLAYING
++
++    def _swap_wait(self):
++        """Wait before the next look at `_swap_ready`; False when the program is stopping."""
++        return not self._stop.wait(SWAP_POLL)
++
+     def _play_state(self):
+         return config.PLAYING if self.controller.play_state == "play" else config.PAUSED
+ 
+     # ------------------------------------------------------------------ ui-player
+ 
++    def _first_player(self):
++        """`(player, missing_room)` for the program's first output. With no saved room the player is made at once. With
++        one, the search waits for the network (it cannot find a room before then) and tries `PLAYER_TRIES` times; the
++        jack is made once, after the last miss. `(None, None)` when the program stops first."""
++        post = self._players_post
++        name = self._saved_room()
++        if not name:
++            return self._make_player(post)
++        while not self._net.wait(NET_POLL):
++            if self._stop.is_set():
++                return None, None
++        for _ in range(PLAYER_TRIES):
++            if self._stop.is_set():
++                return None, None
++            started = time.monotonic()
++            try:
++                found = self._find_player(name, post)
++            except Exception as e:  # a failed search is a miss, not the end of ui-player
++                logger.warning("room search failed: %s (code %s)", type(e).__name__, _code(e))
++                found = None
++            if found is not None:
++                return found, None
++            if self._stop.wait(max(0.0, PLAYER_TRY_SECONDS - (time.monotonic() - started))):
++                return None, None
++        jack = self._make_jack()
++        wire_player(jack, post, False)
++        return jack, name
++
+     def _player_loop(self):
+         try:
+-            player, missing = self._make_player(self._players_post)
++            player, missing = self._first_player()
++            if player is None:
++                return
+             self._adapter = adapters.PlayerAdapter(player)
+             if self._adapter.is_sonos:
+                 self._speaker_name = player.room_name
+@@ -575,16 +653,17 @@ class App:
+             tape = self._pick(iso, shownum, tapes, row)
+             artists = list(dict.fromkeys(t.artist for t in tapes))
+             titles = tuple(t.title for t in tape.tracks())
+-            venue, sbd = tape.venue(), bool(tape.stream_only())
+-            flac = "Flac" in (getattr(tape, "format", None) or ())
++            kind = getattr(tape, "kind", None) or showdata.classify(tape.identifier, "", bool(tape.stream_only()))
++            venue = tape.venue()
+         adapter.insert_tape(tape)
++        flac = adapter.is_sonos and adapter.lossless()  # only after the load: it is what the room was given
+         self._set_saved_volume()
+         adapter.play()
+         self._playing = (tape.identifier, venue, iso)
+         self._tape = tape
+         room = adapter.player.room_name if adapter.is_sonos else ""
+-        shown = Tape(tape.artist, datetime.date.fromisoformat(iso), artists.index(tape.artist), venue, titles, sbd,
+-                     flac, room, max(1, len(tapes)), tapes.index(tape))
++        shown = Tape(tape.artist, datetime.date.fromisoformat(iso), artists.index(tape.artist), venue, titles,
++                     kind == showdata.SBD, flac, room, max(1, len(tapes)), tapes.index(tape), kind == showdata.MATRIX)
+         self._post(("playing", shown, 0))
+ 
+     def _pick(self, iso, shownum, tapes, row=None):
+@@ -784,25 +863,40 @@ class App:
+             tapes, venue = archive.tapes(iso), archive.venue(iso)
+             names = tuple(t.identifier for t in tapes)
+             artists = tuple(t.artist for t in tapes)
++            rows = tuple(self._row_of(t) for t in tapes)
+         if len(self._facts) >= FACTS_KEPT:
+             self._facts.clear()
+             self._artists.clear()
++            self._rows.clear()
+         self._facts[iso] = (venue, names)
+         self._artists[iso] = artists
++        self._rows[iso] = rows
++
++    @staticmethod
++    def _row_of(tape):
++        """`(kind, stars, reviews)` of one tape for the Tapes list; a tape of an archive without ratings has none."""
++        avg, votes = getattr(tape, "avg_rating", 0), getattr(tape, "num_reviews", 0)
++        return getattr(tape, "kind", None), showdata.stars(avg, votes), showdata.starred(avg, votes)
+ 
+     def _do_health(self):
+         self._record_health()
+ 
+     def _idle(self):
+-        """Between commands: the position of the show that is loaded, and a rebuilt snapshot after an update."""
++        """Between commands: the position of the show that is loaded, and a rebuilt snapshot after an update or a
++        refresh."""
+         try:
+             if self._playing is not None:
+                 adapter = self._adapter
+                 position, duration, read_at = adapter.progress()
+                 self._post(("position", position, duration, read_at, adapter.track_index()))
+-            found = self._updater
++            found, changed = self._updater, False
+             if found is not None and found.last_update_time != self._seen_update:
+                 self._seen_update = found.last_update_time
++                changed = True
++            if self._refreshed != self._seen_refresh:
++                self._seen_refresh = self._refreshed
++                changed = True
++            if changed:
+                 with self.archive_lock:
+                     snap = adapters.Snapshot.of(self._archive)
+                 self._post(("snapshot", snap))
+@@ -940,8 +1034,9 @@ class App:
+             self._wifi.close()  # first: its hotspot comes down before the joins
+         self.work.put(None)
+         self.menu_work.put(None)
+-        for thread in self._threads:
+-            thread.join(timeout)
++        for thread in self._threads + [self._refresh_thread]:
++            if thread is not None:
++                thread.join(timeout)
+         if self.input is not None:
+             self.input.close()
+         self.builder.stop(timeout)
+@@ -959,6 +1054,27 @@ def default_player(post):
+     return player, missing
+ 
+ 
++def default_saved_room():
++    from timemachine import sonos  # inside: it loads mpv
++
++    return sonos.saved_speaker(config.optd)
++
++
++def default_find_player(name, post):
++    """One search for the room `name`: its player, wired, or None. The jack is not made on a miss."""
++    from timemachine import sonos
++
++    player, _ = sonos.choose_player(name, lambda: None, discover=sonos.soco_discover)
++    if player is not None:
++        wire_player(player, post, True)
++    return player
++
++
++def default_refresh(archive, lock, ready, wait):
++    """The folders `archive` swapped in; none when the archive cannot refresh (it is not the gizz archive)."""
++    return archive.refresh_ids(lock, ready, wait) if hasattr(archive, "refresh_ids") else []
++
++
+ def default_find_rooms(**kwargs):
+     from timemachine import sonos  # inside: it loads mpv
+ 
+@@ -1029,7 +1145,8 @@ def main(parms):
+     app = App(renderer, time.monotonic, settings, board=board, builder=Builder(display.rotation),
+               get_ip=adapters.get_ip, load_archive=default_archive, make_player=default_player,
+               make_updater=default_updater, collections=collections, update_now=bool(config.UPDATE_COLLECTIONS),
+-              make_wifi=wifi_setup.make)
++              make_wifi=wifi_setup.make, saved_room=default_saved_room, find_player=default_find_player,
++              refresh_ids=default_refresh)
+     made.append(app)
+     renderer.start()
+     app.start()
+diff --git a/timemachine/ui/prebuild.py b/timemachine/ui/prebuild.py
+index 2965b5d..f8e5e45 100644
+--- a/timemachine/ui/prebuild.py
++++ b/timemachine/ui/prebuild.py
+@@ -51,7 +51,7 @@ TEXT_UI = {"Landing": lambda i: (i - 11) / 4, "Opening": lambda i: 1 - (i + 1) /
+ def text_key(view):
+     """What a text frame draws of a view, bar aside: the show, the venue, the cleaned title, n/N, the tags, the room, offline."""
+     return (view.collection, tuple(view.date), view.venue or "", screens.clean_track(view.track, view.n),
+-            view.n, view.N, bool(view.sbd), bool(view.flac), view.room or "", bool(view.offline))
++            view.n, view.N, bool(view.sbd), bool(view.mtx), bool(view.flac), view.room or "", bool(view.offline))
+ 
+ 
+ def _opening_turns():
+diff --git a/timemachine/ui/screens.py b/timemachine/ui/screens.py
+index 0e3694a..b15e873 100644
+--- a/timemachine/ui/screens.py
++++ b/timemachine/ui/screens.py
+@@ -57,6 +57,7 @@ class ShowView:
+     offline: bool = False
+     tapes: int | None = 1  # tapes of this date; over 1 is shown on the Dial
+     year_text: str | None = None  # a year range such as "1977–79", in place of the year
++    mtx: bool = False
+ 
+ 
+ @dataclass(frozen=True)
+@@ -69,6 +70,8 @@ class RowView:
+     collection: str | None = None  # draws this band's mini record; list_menu only
+     palette: tuple | None = None  # for that mini record
+     scene: str | None = None  # for that mini record
++    stars: float | None = None  # main_menu: 0 to 5 in halves draws 5 stars before the value; None draws none
++    reviews: int = 0  # main_menu: the count shown beside the stars
+ 
+ 
+ # ---------------------------------------------------------------- shared pieces
+@@ -137,15 +140,20 @@ def _offline_width(d):
+     return int(d.textlength("OFFLINE", font=LABEL())) + 5
+ 
+ 
++def _tags(s):
++    """The chips of a show, in drawing order: the kind of source first, then the file format."""
++    return [t for t, on in (("SBD", s.sbd), ("MTX", s.mtx), ("FLAC", s.flac)) if on]
++
++
+ def _tags_before_offline(d, x, tags, offline):
+     """The tags that stay left of the OFFLINE chip (`offline` px wide, 0 when not shown), so that it ends by x 155:
+-    FLAC goes first, then SBD.
++    FLAC goes first, then MTX, then SBD.
+ 
+     Being offline is what the listener must see, and the kind of source says more than the file format.
+     """
+     tags = list(tags)
+     while tags and x + sum(int(d.textlength(t, font=LABEL())) + 10 for t in tags) + offline > 155:
+-        tags.remove("FLAC" if "FLAC" in tags else "SBD")
++        tags.remove(next(t for t in ("FLAC", "MTX", "SBD") if t in tags))
+     return tags
+ 
+ 
+@@ -192,8 +200,7 @@ def playing_ui(s, state="play", seek=None):
+         count = fit(d, f"{s.n}/{s.N}", LABEL(), 155 - 17 - 6 - (_offline_width(d) if s.offline else 0))
+         d.text((17, 110), count, font=LABEL(), fill=INK)
+         x = 17 + int(d.textlength(count, font=LABEL())) + 6
+-        tags = [t for t, on in (("SBD", s.sbd), ("FLAC", s.flac)) if on]
+-        tags = _tags_before_offline(d, x, tags, _offline_width(d) if s.offline else 0)
++        tags = _tags_before_offline(d, x, _tags(s), _offline_width(d) if s.offline else 0)
+         for tag in tags:
+             x = chip(d, x, 110, tag, acc)
+         room = one_line(s.room)
+@@ -583,10 +590,65 @@ def _scrollbar(d, top, visible, total, y0, y1):
+     d.rectangle((W - 2, yy, W - 1, yy + h), fill=MUTE)
+ 
+ 
++STAR_OUTER, STAR_INNER, STAR_PITCH = 4.5, 1.9, 10  # px: tip radius, notch radius, distance between star centres
++
++
++def _star_points(cx, cy):
++    """The ten corners of a five-pointed star with a tip straight up, tips and notches alternating."""
++    return [
++        (cx + r * math.cos(math.radians(-90 + 36 * i)), cy + r * math.sin(math.radians(-90 + 36 * i)))
++        for i, r in ((i, STAR_OUTER if i % 2 == 0 else STAR_INNER) for i in range(10))
++    ]
++
++
++def _left_half(points, x):
++    """The part of a polygon left of the vertical line `x` (Sutherland-Hodgman for one edge of the clip)."""
++    out = []
++    for i, (px, py) in enumerate(points):
++        qx, qy = points[(i + 1) % len(points)]
++        if px <= x:
++            out.append((px, py))
++        if (px <= x) != (qx <= x):
++            t = (x - px) / (qx - px)
++            out.append((x, py + t * (qy - py)))
++    return out
++
++
++def _stars(d, x, cy, value, fill):
++    """Draw 5 stars from x: whole ones filled, a half one filled on its left, the rest outlines; returns the next x.
++
++    There is no star glyph in the fonts, and the pictures are not antialiased: each star is one small polygon.
++    """
++    try:
++        value = float(value)
++    except (TypeError, ValueError, OverflowError):
++        value = 0.0
++    value = min(5.0, max(0.0, value)) if math.isfinite(value) else 0.0
++    whole, half = int(value), value - int(value) >= 0.5
++    for i in range(5):
++        cx = x + STAR_PITCH * i + STAR_PITCH / 2
++        pts = _star_points(cx, cy)
++        if i < whole:
++            d.polygon(pts, fill=fill)
++        else:
++            d.polygon(pts, outline=fill)
++            if i == whole and half:
++                d.polygon(_left_half(pts, cx), fill=fill)
++    return x + STAR_PITCH * 5
++
++
++def _count(n):
++    try:
++        return max(0, int(n))
++    except (TypeError, ValueError, OverflowError):
++        return 0
++
++
+ def main_menu(rows, sel, acc, title="Menu", current=None):
+     """S10 Menu: three 37 px rows, the name in League Gothic and its value under it. Also the tape list.
+ 
+-    rows: `RowView`s (text and value). current: the index of the row marked with a dot (the tape now playing).
++    rows: `RowView`s (text and value; `stars` and `reviews` draw 5 stars and a count before the value).
++    current: the index of the row marked with a dot (the tape now playing).
+     References: S10a-menu, S10b-menu-scrolled, S10c-menu-end.
+     """
+     sel = _clamped(sel, rows)
+@@ -602,7 +664,13 @@ def main_menu(rows, sel, acc, title="Menu", current=None):
+         name = fit(d, one_line(row.text).upper(), DISPLAY(24), W - 30)
+         d.text((7, y + 22), name, font=DISPLAY(24),
+                fill=MUTE if muted else (BLACK if on else (acc if i == current else INK)), anchor="ls")
+-        _put(d, (8, y + 22), row.value, TEXT(11, "Medium"), BLACK if on else MUTE, W - 20)
++        ink = BLACK if on else MUTE
++        if row.stars is None:
++            _put(d, (8, y + 22), row.value, TEXT(11, "Medium"), ink, W - 20)
++        else:
++            x = _stars(d, 8, y + 29, row.stars, ink)
++            text = f"({_count(row.reviews)}) {one_line(row.value)}"
++            _put(d, (x + 1, y + 22), text, TEXT(11, "Medium"), ink, W - 12 - x)
+         if on:
+             d.polygon([(W - 15, y + 12), (W - 15, y + 24), (W - 9, y + 18)], fill=BLACK)
+         elif i == current:
+@@ -721,9 +789,14 @@ def notice(title, message, hint=None, color=AMBER):
+ # ================================================================= S08 Tape list
+ 
+ 
+-def tape_list(identifiers, sel, acc, playing_index=None):
+-    """S08 Tapes: one row per tape (source and the rest of its identifier), then Back. Reference: S08-tape-list."""
+-    rows = [RowView(src, rest) for src, rest in map(tape_row, identifiers)]
++def tape_list(identifiers, sel, acc, playing_index=None, rows=None):
++    """S08 Tapes: one row per tape (kind and the rest of its identifier), then Back.
++
++    rows: `(kind, stars, reviews)` per identifier, or None (the kind is read from the identifier, no stars).
++    References: S08-tape-list, S08b-tape-list-stars, S08c-tape-list-stars-5sel, S08d-tape-list-stars-0sel.
++    """
++    facts = rows if rows is not None and len(rows) == len(identifiers) else [(None, None, 0)] * len(identifiers)
++    rows = [RowView(*tape_row(i, k), stars=st, reviews=n) for i, (k, st, n) in zip(identifiers, facts)]
+     rows.append(RowView("Back", "Keep the current tape", kind="back"))
+     return main_menu(rows, sel, acc, title="Tapes", current=playing_index)
+ 
+diff --git a/timemachine/ui/states.py b/timemachine/ui/states.py
+index 6658f6e..68aa30d 100644
+--- a/timemachine/ui/states.py
++++ b/timemachine/ui/states.py
+@@ -87,6 +87,7 @@ class Tape:
+     room: str = ""
+     tapes: int = 1
+     index: int = 0  # the tape's row among the date's tapes; `shownum` is the artist's number
++    mtx: bool = False
+ 
+ 
+ @dataclass
+@@ -101,7 +102,7 @@ class _Burst:
+ # `tape` is the row picked from the tape list, or None when the artist number (`shownum`) is the whole key.
+ Loading = namedtuple("Loading", "iso shownum started tape", defaults=(None,))
+ Notice = namedtuple("Notice", "kind left until")  # the screen it came from, and when it ends (None: never)
+-TapeList = namedtuple("TapeList", "iso ids sel left playing")
++TapeList = namedtuple("TapeList", "iso ids sel left playing rows", defaults=(None,))
+ SETUP_TITLE = ("WI-FI", "SETUP")  # the title of the Wi-Fi setup screens that turn the record
+ 
+ 
+@@ -139,10 +140,11 @@ class Controller:
+     TURN = {}
+ 
+     def __init__(self, renderer, clock, lookup, settings=None, today=datetime.date.today, tapes_of=None, rng=None,
+-                 pre_for=None, artists_of=None, pre_ahead=None):
++                 pre_for=None, artists_of=None, pre_ahead=None, tape_rows=None):
+         self.renderer, self.clock, self.lookup, self.today = renderer, clock, lookup, today
+         self.pre_for, self.pre_ahead = pre_for, pre_ahead
+         self.artists_of = artists_of  # iso -> the artist of each tape row, so a tape of another band shows its band
++        self.tape_rows = tape_rows  # iso -> (kind, stars, reviews) per tape row, or None until the date is read
+         self._power_at = None  # when ShutDown has run its course and the power-off may go; Restart: the earliest reboot
+         self._restart = None  # (Restart screen posted at the confirm, when to reboot without it) until the reboot goes
+         self._restart_shown = False  # the renderer reported that screen on the panel
+@@ -663,7 +665,7 @@ class Controller:
+         title = t.titles[self.track] if 0 <= self.track < len(t.titles) else ""
+         return ShowView(t.collection, (t.date.month, t.date.day, t.date.year), t.venue, title, self.track + 1,
+                         max(1, len(t.titles)), frac if frac is not None else 0.0, t.sbd, t.flac, t.room,
+-                        self.offline, t.tapes)
++                        self.offline, t.tapes, mtx=t.mtx)
+ 
+     def _shown_pos(self, now):
+         if self.play_state == "play" and not self.offline and self._known:
+@@ -812,7 +814,9 @@ class Controller:
+             return
+         playing = self.tape.index if self.tape and self.tape.date.isoformat() == iso else None
+         sel = playing if playing is not None and playing < len(ids) else 0
+-        self._tapes = TapeList(iso, ids, sel, left, playing)
++        rows = self.tape_rows(iso) if self.tape_rows is not None else None
++        rows = rows if rows is not None and len(rows) == len(ids) else None
++        self._tapes = TapeList(iso, ids, sel, left, playing, rows)
+         self._enter("tapes")
+         self._post_tapes()
+ 
+@@ -820,7 +824,7 @@ class Controller:
+         t = self._tapes
+         row = min(t.sel, len(t.ids) - 1)
+         acc = theme.band(self._row_collection(t.iso, row, self.lookup(t.iso, row)[0]), self.bands)[1]
+-        self._post(Static("Tapes", lambda: screens.tape_list(t.ids, t.sel, acc, t.playing)), knob=knob)
++        self._post(Static("Tapes", lambda: screens.tape_list(t.ids, t.sel, acc, t.playing, rows=t.rows)), knob=knob)
+ 
+     def _tapes_turn(self, e, now):
+         t = self._tapes
+diff --git a/timemachine/ui/text.py b/timemachine/ui/text.py
+index a604b78..585dc63 100644
+--- a/timemachine/ui/text.py
++++ b/timemachine/ui/text.py
+@@ -3,55 +3,11 @@
+ Every function that measures or draws text passes it through `one_line` first. Pillow's raqm layout
+ raises on a line break, and archive titles can hold one.
+ """
+-import re
+-import unicodedata
+-
++from timemachine.showdata import KIND_NAMES, classify, clean_track, one_line  # noqa: F401 (clean_track is re-exported)
+ from timemachine.ui.theme import BLACK, DISPLAY, LABEL
+ 
+-SOURCES = {"sbd": "SOUNDBOARD", "aud": "AUDIENCE", "mtx": "MATRIX", "matrix": "MATRIX", "fm": "FM BROADCAST"}
+-
+-# Line breaks and control characters: raqm refuses them, and the others draw as empty boxes.
+-_BREAK_CATEGORIES = frozenset(("Cc", "Zl", "Zp"))
+-
+-# Every pattern below is anchored, bounded or checked without backtracking over a long run, so a very long
+-# title is handled in linear time. The audio extension is cut by hand for that reason.
+-_URL = re.compile(r"(?<!\w)(?:https?://|www\.)[^\s()\[\]{}<>]*", re.IGNORECASE)
+-_SPACES = re.compile(r"\s+")
+-_OPENERS = {")": "(", "]": "[", "}": "{"}
+-_EDGE = " -_,;:|"
+-_EXTENSIONS = (".mp3", ".flac", ".ogg", ".shn", ".wav")
+-# A file-name prefix: a name glued to a date, an optional disc token, a track token, then separators or the end.
+-# With separators in the date the name may hold digits; a date without separators needs a name of letters only.
+-_PREFIX = re.compile(
+-    r"""(?:
+-            [A-Za-z][A-Za-z0-9_&'-]*(?:[0-9]{4}|[0-9]{2})([-_.])[0-9]{2}\1[0-9]{2}
+-          | [A-Za-z]+(?:[0-9]{8}|[0-9]{6})
+-        )
+-        (?:[ds][0-9]{1,2})?t[0-9]{1,3}
+-        (?:[ .\-_)]+|$)""",
+-    re.IGNORECASE | re.VERBOSE,
+-)
+-_NUMBER = re.compile(r"^(?:(d\d+t\d+)|(\d{1,3}))[\s.\-_)]+(\S.*)$", re.IGNORECASE)
+-_NAMELESS = ("audio track", "track", "untitled")
+-
+-
+-def one_line(t) -> str:
+-    """The text with each run of line breaks and control characters made one space, and the ends trimmed."""
+-    if t is None:
+-        return ""
+-    t = str(t)
+-    if t.isascii() and t.isprintable():
+-        return t.strip()
+-    chars, in_run = [], False
+-    for c in t:
+-        if unicodedata.category(c) in _BREAK_CATEGORIES:
+-            if not in_run:
+-                chars.append(" ")
+-            in_run = True
+-        else:
+-            chars.append(c)
+-            in_run = False
+-    return "".join(chars).strip()
++# Identifier tokens that name the source: `tape_row` leaves them out of the text after the kind.
++_SOURCE_TOKENS = frozenset(("sbd", "aud", "mtx", "matrix", "fm"))
+ 
+ 
+ def fit(d, t, f, w) -> str:
+@@ -108,64 +64,12 @@ def chip(d, x, y, t, bg, fg=BLACK) -> int:
+     return x + w + 10
+ 
+ 
+-def _drop_empty_pairs(t):
+-    """Remove bracket pairs that hold nothing, nested ones too, in one pass. `t` has single spaces only."""
+-    out = []
+-    for c in t:
+-        opener = _OPENERS.get(c)
+-        if opener is not None:
+-            j = len(out) - 1 if out and out[-1] == " " else len(out)
+-            if j and out[j - 1] == opener:
+-                del out[j - 1 :]
+-                continue
+-        out.append(c)
+-    return "".join(out)
+-
+-
+-def _without_urls(t):
+-    t, removed = _URL.subn("", t)
+-    if not removed:
+-        return t
+-    t = _drop_empty_pairs(_SPACES.sub(" ", t))
+-    return _SPACES.sub(" ", t).strip(_EDGE)
+-
+-
+-def _without_extensions(t):
+-    """Cut every trailing audio extension. Done by hand: a repeated-group pattern backtracks badly on `.mp3.mp3...x`."""
+-    end = len(t)
+-    while True:
+-        for e in _EXTENSIONS:
+-            if t[max(end - len(e), 0) : end].lower() == e:
+-                end -= len(e)
+-                break
+-        else:
+-            break
+-    return t if end == len(t) else t[:end].strip(_EDGE)
+-
+-
+-def clean_track(title, n) -> str:
+-    """GZ-D-015: drop file-name noise and track numbering, name the nameless. n is the 1-based position in the show."""
+-    t = one_line(title)
+-    t = _without_urls(t)
+-    t = _without_extensions(t)
+-    # The prefix goes before the number rule, because a track number can follow it.
+-    capitalise = False
+-    m = _PREFIX.match(t)
+-    if m:
+-        t = t[m.end() :]
+-        capitalise = t == t.lower()
+-    m = _NUMBER.match(t)
+-    if m and (m.group(1) or m.group(2).startswith("0") or int(m.group(2)) == n):
+-        t = m.group(3).strip()
+-    if capitalise:
+-        t = t[:1].upper() + t[1:]
+-    return t if t and t.lower() not in _NAMELESS else f"Track {n}"
+-
++def tape_row(identifier, kind=None) -> tuple:
++    """Menu row for a tape: (kind name, rest of the identifier), e.g. ("SOUNDBOARD", "hicks.4982.sbeok.shnf").
+ 
+-def tape_row(identifier) -> tuple:
+-    """Menu row for a tape: (source, rest of the identifier), e.g. ("SOUNDBOARD", "hicks.4982.sbeok.shnf")."""
++    `kind` is the tape's kind from the archive; without it the kind is read from the identifier alone.
++    """
+     identifier = one_line(identifier)
+     toks = identifier.split(".")
+-    src = next((SOURCES[t.lower()] for t in toks if t.lower() in SOURCES), "RECORDING")
+-    rest = ".".join(t for t in toks[1:] if t.lower() not in SOURCES)
+-    return src, rest or identifier
++    rest = ".".join(t for t in toks[1:] if t.lower() not in _SOURCE_TOKENS)
++    return KIND_NAMES[kind or classify(identifier)], rest or identifier

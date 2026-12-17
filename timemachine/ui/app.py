@@ -10,7 +10,9 @@ Who does what (all daemons):
                sudo step of Restart and Shut down, queued behind the state save.
   ui-menu      the slow work of the menus (Info reads, discovery, the update, the Visuals save), in its own queue so a
                ten-second search never holds up a skip.
-  ui-loader    waits for an address, loads the archive, wires the knobs and the input, starts the updater, ends.
+  ui-loader    waits for an address, loads the archive, wires the knobs and the input, starts the updater and the
+               refresh, ends.
+  ui-refresh   downloads the show lists again in the background and swaps them in when nothing is playing, ends.
   ui-renderer  and ui-prebuild belong to `Renderer` and `Builder`; `on_slow_scene` only queues a message here.
 """
 import dataclasses
@@ -26,6 +28,7 @@ import threading
 import time
 
 from timemachine import config  # noqa: F401  (config before utils, as everywhere)
+from timemachine import showdata
 from timemachine import updater as release
 from timemachine.ui import adapters, menus
 from timemachine.ui import settings as ui_settings
@@ -49,6 +52,10 @@ UNKNOWN = "unknown"  # an Info value that could not be read
 INFO_LIMIT = 5.0  # seconds one Info reader has before its value reads "unknown"
 IP_WAIT, IP_POLL = 10.0, 1.0  # Update waits this long for an address, trying this often
 FINAL_TEXTS = frozenset(release.STATUS_TEXTS[s] for s in release.FINAL_STATES if release.STATUS_TEXTS[s])
+PLAYER_TRIES = 3  # searches for the saved room before the box falls back to the jack
+PLAYER_TRY_SECONDS = 10.0  # each search is padded to this long, so a quick miss does not use up the tries
+NET_POLL = 0.5  # seconds ui-player waits for the network before it looks at stop again
+SWAP_POLL = 30.0  # seconds the refresh waits for a show to stop playing before it looks again
 POWER_ARGV = {"reboot": ("sudo", "-n", "reboot"), "poweroff": ("sudo", "-n", "poweroff")}  # exactly the sudo rules
 
 
@@ -171,7 +178,10 @@ class App:
     `info_limit` seconds); `follow(show, clock=, sleep=)` is `updater.follow_update` and `sleep` waits for an address;
     `find_rooms(on_found=)` is `sonos.find_rooms`, `make_room(speaker)` builds the player of a found room and
     `make_jack()` the one jack player (made at most once, and only when the program did not start on it);
-    `make_wifi(post, clock)` returns the Wi-Fi setup (or None, which keeps the plain wait for an address).
+    `make_wifi(post, clock)` returns the Wi-Fi setup (or None, which keeps the plain wait for an address);
+    `saved_room()` is the saved Sonos room's name ("" when there is none: `make_player` is then called at once) and
+    `find_player(name, post)` searches once and returns the room's player or None; `refresh_ids(archive, lock, ready,
+    wait)` downloads the show lists again and returns the folders it swapped in (None: no refresh).
     """
 
     def __init__(self, renderer, clock, settings, *, board, builder, get_ip, load_archive, make_player,
@@ -179,7 +189,8 @@ class App:
                  update_now=False, record_health=release.record_health,
                  rollback_notice=release.take_rollback_notice, restart=exec_self, run=run_argv,
                  info_readers=None, info_limit=INFO_LIMIT, follow=release.follow_update, sleep=time.sleep,
-                 find_rooms=None, make_room=None, make_jack=None, make_wifi=None):
+                 find_rooms=None, make_room=None, make_jack=None, make_wifi=None, saved_room=None, find_player=None,
+                 refresh_ids=None):
         self.renderer, self.clock, self.settings = renderer, clock, settings
         self.board, self.builder = board, builder
         self._get_ip, self._load_archive, self._make_player = get_ip, load_archive, make_player
@@ -192,6 +203,8 @@ class App:
         self._info_limit, self._follow, self._sleep = info_limit, follow, sleep
         self._find_rooms, self._make_room, self._make_jack = (find_rooms or default_find_rooms,
                                                               make_room or default_room, make_jack or default_jack)
+        self._saved_room, self._find_player = saved_room or (lambda: ""), find_player or default_find_player
+        self._refresh_ids = refresh_ids
         self._wifi = make_wifi(self._post, clock) if make_wifi else None
         self.installed = ()  # the installed collections; read by ui-loader before the archive is shown
         self.archive_lock = threading.Lock()  # for the archive's readers and the updater; ui-app never takes it
@@ -202,10 +215,12 @@ class App:
         self.ready = threading.Event()  # set when ui-app has opened the Dial
         self._ctl = threading.Lock()  # the controller belongs to one caller at a time
         self._stop, self._wake = threading.Event(), threading.Event()
+        self._net = threading.Event()  # set by ui-loader once the box has an address: ui-player may search for the room
         self._threads = []
         self._snap = adapters.Snapshot()  # replaced whole, never changed
         self._facts = {}  # date -> (venue, tape names), filled by ui-player
         self._artists = {}  # date -> the artist of each tape, in the order of the names; filled with `_facts`
+        self._rows = {}  # date -> (kind, stars, reviews) of each tape, in the order of the names; filled with `_facts`
         self._asked = set()
         self._holders = {}  # (kind, collection, date) -> Prebuilt
         self._cancelled = 0  # play commands made before this count are not run
@@ -215,6 +230,8 @@ class App:
         self._archive = None
         self._saved = adapters.SavedState()
         self._updater, self._seen_update = None, None
+        self._refreshed, self._seen_refresh = 0, 0  # refreshes that swapped files in (written by ui-refresh), and seen
+        self._refresh_thread = None
         self._playing = None  # what is loaded in the player: (tape id, venue, date), or None
         self._volume_set = False
         self._adapter = None
@@ -226,7 +243,8 @@ class App:
         self._players_post = _PlayerPost(self)
         self._poster = _Poster(renderer)
         self.controller = Controller(self._poster, clock, self.lookup, settings, tapes_of=self.tapes_of,
-                                     pre_for=self.pre_for, artists_of=self.artists_of, pre_ahead=self.pre_ahead)
+                                     pre_for=self.pre_for, artists_of=self.artists_of, pre_ahead=self.pre_ahead,
+                                     tape_rows=self.tape_rows)
 
     # ------------------------------------------------------------------ what the controller reads (any thread, no lock)
 
@@ -255,6 +273,10 @@ class App:
         if artists is None:
             self._ask(iso)
         return artists or ()
+
+    def tape_rows(self, iso):
+        """`(kind, stars, reviews)` of each tape of a date, in tape-list order; None until ui-player has read the date."""
+        return self._rows.get(iso)
 
     def _ask(self, iso):
         if iso not in self._asked:
@@ -341,6 +363,7 @@ class App:
             self._snap = snap
             self._facts.clear()
             self._artists.clear()
+            self._rows.clear()
             self._asked.clear()
             # The years and counts follow the snapshot. The knobs keep the bounds set at boot: setup_knobs makes
             # new GPIO devices, which cannot be done from here while the old ones hold the pins; the model clamps.
@@ -464,6 +487,7 @@ class App:
             if not ip:
                 return
             self._post(("ip", ip))
+            self._net.set()
             archive = self._load_archive(lambda done, total, count: self._post(("collecting", done, count)))
             self._archive = archive
             with self.archive_lock:
@@ -478,6 +502,7 @@ class App:
             source = self._make_input(self.board, self.controller.label_for, lambda: self.controller.screen)
             self._post(("loaded", model, date, snap, source))
             self._start_updater(archive)
+            self._start_refresh(archive)
         except Exception as e:
             self._die("ui-loader", e)
 
@@ -521,14 +546,67 @@ class App:
             except Exception as e:  # offline, or a bad reply: the box goes on with the archive it has
                 logger.warning("update at start failed: %s (code %s)", type(e).__name__, _code(e))
 
+    def _start_refresh(self, archive):
+        """Download the show lists again on ui-refresh, so the boot never waits for it. Runs whether or not there is an
+        updater."""
+        if self._refresh_ids is None or self._stop.is_set():
+            return
+        self._refresh_thread = threading.Thread(target=self._refresh, args=(archive,), name="ui-refresh", daemon=True)
+        self._refresh_thread.start()
+
+    def _refresh(self, archive):
+        try:
+            if self._refresh_ids(archive, self.archive_lock, self._swap_ready, self._swap_wait):
+                self._refreshed += 1  # ui-player sees the new count at its next idle read and rebuilds the snapshot
+        except Exception as e:  # the box goes on with the lists it has
+            logger.warning("id refresh failed: %s (code %s)", type(e).__name__, _code(e))
+
+    def _swap_ready(self):
+        """The swap may go in unless a show is playing; paused and stopped are ready, as for the updater."""
+        return self._play_state() != config.PLAYING
+
+    def _swap_wait(self):
+        """Wait before the next look at `_swap_ready`; False when the program is stopping."""
+        return not self._stop.wait(SWAP_POLL)
+
     def _play_state(self):
         return config.PLAYING if self.controller.play_state == "play" else config.PAUSED
 
     # ------------------------------------------------------------------ ui-player
 
+    def _first_player(self):
+        """`(player, missing_room)` for the program's first output. With no saved room the player is made at once. With
+        one, the search waits for the network (it cannot find a room before then) and tries `PLAYER_TRIES` times; the
+        jack is made once, after the last miss. `(None, None)` when the program stops first."""
+        post = self._players_post
+        name = self._saved_room()
+        if not name:
+            return self._make_player(post)
+        while not self._net.wait(NET_POLL):
+            if self._stop.is_set():
+                return None, None
+        for _ in range(PLAYER_TRIES):
+            if self._stop.is_set():
+                return None, None
+            started = time.monotonic()
+            try:
+                found = self._find_player(name, post)
+            except Exception as e:  # a failed search is a miss, not the end of ui-player
+                logger.warning("room search failed: %s (code %s)", type(e).__name__, _code(e))
+                found = None
+            if found is not None:
+                return found, None
+            if self._stop.wait(max(0.0, PLAYER_TRY_SECONDS - (time.monotonic() - started))):
+                return None, None
+        jack = self._make_jack()
+        wire_player(jack, post, False)
+        return jack, name
+
     def _player_loop(self):
         try:
-            player, missing = self._make_player(self._players_post)
+            player, missing = self._first_player()
+            if player is None:
+                return
             self._adapter = adapters.PlayerAdapter(player)
             if self._adapter.is_sonos:
                 self._speaker_name = player.room_name
@@ -575,16 +653,17 @@ class App:
             tape = self._pick(iso, shownum, tapes, row)
             artists = list(dict.fromkeys(t.artist for t in tapes))
             titles = tuple(t.title for t in tape.tracks())
-            venue, sbd = tape.venue(), bool(tape.stream_only())
-            flac = "Flac" in (getattr(tape, "format", None) or ())
+            kind = getattr(tape, "kind", None) or showdata.classify(tape.identifier, "", bool(tape.stream_only()))
+            venue = tape.venue()
         adapter.insert_tape(tape)
+        flac = adapter.is_sonos and adapter.lossless()  # only after the load: it is what the room was given
         self._set_saved_volume()
         adapter.play()
         self._playing = (tape.identifier, venue, iso)
         self._tape = tape
         room = adapter.player.room_name if adapter.is_sonos else ""
-        shown = Tape(tape.artist, datetime.date.fromisoformat(iso), artists.index(tape.artist), venue, titles, sbd,
-                     flac, room, max(1, len(tapes)), tapes.index(tape))
+        shown = Tape(tape.artist, datetime.date.fromisoformat(iso), artists.index(tape.artist), venue, titles,
+                     kind == showdata.SBD, flac, room, max(1, len(tapes)), tapes.index(tape), kind == showdata.MATRIX)
         self._post(("playing", shown, 0))
 
     def _pick(self, iso, shownum, tapes, row=None):
@@ -784,25 +863,40 @@ class App:
             tapes, venue = archive.tapes(iso), archive.venue(iso)
             names = tuple(t.identifier for t in tapes)
             artists = tuple(t.artist for t in tapes)
+            rows = tuple(self._row_of(t) for t in tapes)
         if len(self._facts) >= FACTS_KEPT:
             self._facts.clear()
             self._artists.clear()
+            self._rows.clear()
         self._facts[iso] = (venue, names)
         self._artists[iso] = artists
+        self._rows[iso] = rows
+
+    @staticmethod
+    def _row_of(tape):
+        """`(kind, stars, reviews)` of one tape for the Tapes list; a tape of an archive without ratings has none."""
+        avg, votes = getattr(tape, "avg_rating", 0), getattr(tape, "num_reviews", 0)
+        return getattr(tape, "kind", None), showdata.stars(avg, votes), showdata.starred(avg, votes)
 
     def _do_health(self):
         self._record_health()
 
     def _idle(self):
-        """Between commands: the position of the show that is loaded, and a rebuilt snapshot after an update."""
+        """Between commands: the position of the show that is loaded, and a rebuilt snapshot after an update or a
+        refresh."""
         try:
             if self._playing is not None:
                 adapter = self._adapter
                 position, duration, read_at = adapter.progress()
                 self._post(("position", position, duration, read_at, adapter.track_index()))
-            found = self._updater
+            found, changed = self._updater, False
             if found is not None and found.last_update_time != self._seen_update:
                 self._seen_update = found.last_update_time
+                changed = True
+            if self._refreshed != self._seen_refresh:
+                self._seen_refresh = self._refreshed
+                changed = True
+            if changed:
                 with self.archive_lock:
                     snap = adapters.Snapshot.of(self._archive)
                 self._post(("snapshot", snap))
@@ -940,8 +1034,9 @@ class App:
             self._wifi.close()  # first: its hotspot comes down before the joins
         self.work.put(None)
         self.menu_work.put(None)
-        for thread in self._threads:
-            thread.join(timeout)
+        for thread in self._threads + [self._refresh_thread]:
+            if thread is not None:
+                thread.join(timeout)
         if self.input is not None:
             self.input.close()
         self.builder.stop(timeout)
@@ -957,6 +1052,27 @@ def default_player(post):
     player, missing = sonos.choose_player(sonos.saved_speaker(config.optd), GD.GDPlayer, discover=sonos.soco_discover)
     wire_player(player, post, isinstance(player, sonos.SonosPlayer))
     return player, missing
+
+
+def default_saved_room():
+    from timemachine import sonos  # inside: it loads mpv
+
+    return sonos.saved_speaker(config.optd)
+
+
+def default_find_player(name, post):
+    """One search for the room `name`: its player, wired, or None. The jack is not made on a miss."""
+    from timemachine import sonos
+
+    player, _ = sonos.choose_player(name, lambda: None, discover=sonos.soco_discover)
+    if player is not None:
+        wire_player(player, post, True)
+    return player
+
+
+def default_refresh(archive, lock, ready, wait):
+    """The folders `archive` swapped in; none when the archive cannot refresh (it is not the gizz archive)."""
+    return archive.refresh_ids(lock, ready, wait) if hasattr(archive, "refresh_ids") else []
 
 
 def default_find_rooms(**kwargs):
@@ -1029,7 +1145,8 @@ def main(parms):
     app = App(renderer, time.monotonic, settings, board=board, builder=Builder(display.rotation),
               get_ip=adapters.get_ip, load_archive=default_archive, make_player=default_player,
               make_updater=default_updater, collections=collections, update_now=bool(config.UPDATE_COLLECTIONS),
-              make_wifi=wifi_setup.make)
+              make_wifi=wifi_setup.make, saved_room=default_saved_room, find_player=default_find_player,
+              refresh_ids=default_refresh)
     made.append(app)
     renderer.start()
     app.start()

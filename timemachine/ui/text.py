@@ -3,55 +3,11 @@
 Every function that measures or draws text passes it through `one_line` first. Pillow's raqm layout
 raises on a line break, and archive titles can hold one.
 """
-import re
-import unicodedata
-
+from timemachine.showdata import KIND_NAMES, classify, clean_track, one_line  # noqa: F401 (clean_track is re-exported)
 from timemachine.ui.theme import BLACK, DISPLAY, LABEL
 
-SOURCES = {"sbd": "SOUNDBOARD", "aud": "AUDIENCE", "mtx": "MATRIX", "matrix": "MATRIX", "fm": "FM BROADCAST"}
-
-# Line breaks and control characters: raqm refuses them, and the others draw as empty boxes.
-_BREAK_CATEGORIES = frozenset(("Cc", "Zl", "Zp"))
-
-# Every pattern below is anchored, bounded or checked without backtracking over a long run, so a very long
-# title is handled in linear time. The audio extension is cut by hand for that reason.
-_URL = re.compile(r"(?<!\w)(?:https?://|www\.)[^\s()\[\]{}<>]*", re.IGNORECASE)
-_SPACES = re.compile(r"\s+")
-_OPENERS = {")": "(", "]": "[", "}": "{"}
-_EDGE = " -_,;:|"
-_EXTENSIONS = (".mp3", ".flac", ".ogg", ".shn", ".wav")
-# A file-name prefix: a name glued to a date, an optional disc token, a track token, then separators or the end.
-# With separators in the date the name may hold digits; a date without separators needs a name of letters only.
-_PREFIX = re.compile(
-    r"""(?:
-            [A-Za-z][A-Za-z0-9_&'-]*(?:[0-9]{4}|[0-9]{2})([-_.])[0-9]{2}\1[0-9]{2}
-          | [A-Za-z]+(?:[0-9]{8}|[0-9]{6})
-        )
-        (?:[ds][0-9]{1,2})?t[0-9]{1,3}
-        (?:[ .\-_)]+|$)""",
-    re.IGNORECASE | re.VERBOSE,
-)
-_NUMBER = re.compile(r"^(?:(d\d+t\d+)|(\d{1,3}))[\s.\-_)]+(\S.*)$", re.IGNORECASE)
-_NAMELESS = ("audio track", "track", "untitled")
-
-
-def one_line(t) -> str:
-    """The text with each run of line breaks and control characters made one space, and the ends trimmed."""
-    if t is None:
-        return ""
-    t = str(t)
-    if t.isascii() and t.isprintable():
-        return t.strip()
-    chars, in_run = [], False
-    for c in t:
-        if unicodedata.category(c) in _BREAK_CATEGORIES:
-            if not in_run:
-                chars.append(" ")
-            in_run = True
-        else:
-            chars.append(c)
-            in_run = False
-    return "".join(chars).strip()
+# Identifier tokens that name the source: `tape_row` leaves them out of the text after the kind.
+_SOURCE_TOKENS = frozenset(("sbd", "aud", "mtx", "matrix", "fm"))
 
 
 def fit(d, t, f, w) -> str:
@@ -108,64 +64,12 @@ def chip(d, x, y, t, bg, fg=BLACK) -> int:
     return x + w + 10
 
 
-def _drop_empty_pairs(t):
-    """Remove bracket pairs that hold nothing, nested ones too, in one pass. `t` has single spaces only."""
-    out = []
-    for c in t:
-        opener = _OPENERS.get(c)
-        if opener is not None:
-            j = len(out) - 1 if out and out[-1] == " " else len(out)
-            if j and out[j - 1] == opener:
-                del out[j - 1 :]
-                continue
-        out.append(c)
-    return "".join(out)
+def tape_row(identifier, kind=None) -> tuple:
+    """Menu row for a tape: (kind name, rest of the identifier), e.g. ("SOUNDBOARD", "hicks.4982.sbeok.shnf").
 
-
-def _without_urls(t):
-    t, removed = _URL.subn("", t)
-    if not removed:
-        return t
-    t = _drop_empty_pairs(_SPACES.sub(" ", t))
-    return _SPACES.sub(" ", t).strip(_EDGE)
-
-
-def _without_extensions(t):
-    """Cut every trailing audio extension. Done by hand: a repeated-group pattern backtracks badly on `.mp3.mp3...x`."""
-    end = len(t)
-    while True:
-        for e in _EXTENSIONS:
-            if t[max(end - len(e), 0) : end].lower() == e:
-                end -= len(e)
-                break
-        else:
-            break
-    return t if end == len(t) else t[:end].strip(_EDGE)
-
-
-def clean_track(title, n) -> str:
-    """GZ-D-015: drop file-name noise and track numbering, name the nameless. n is the 1-based position in the show."""
-    t = one_line(title)
-    t = _without_urls(t)
-    t = _without_extensions(t)
-    # The prefix goes before the number rule, because a track number can follow it.
-    capitalise = False
-    m = _PREFIX.match(t)
-    if m:
-        t = t[m.end() :]
-        capitalise = t == t.lower()
-    m = _NUMBER.match(t)
-    if m and (m.group(1) or m.group(2).startswith("0") or int(m.group(2)) == n):
-        t = m.group(3).strip()
-    if capitalise:
-        t = t[:1].upper() + t[1:]
-    return t if t and t.lower() not in _NAMELESS else f"Track {n}"
-
-
-def tape_row(identifier) -> tuple:
-    """Menu row for a tape: (source, rest of the identifier), e.g. ("SOUNDBOARD", "hicks.4982.sbeok.shnf")."""
+    `kind` is the tape's kind from the archive; without it the kind is read from the identifier alone.
+    """
     identifier = one_line(identifier)
     toks = identifier.split(".")
-    src = next((SOURCES[t.lower()] for t in toks if t.lower() in SOURCES), "RECORDING")
-    rest = ".".join(t for t in toks[1:] if t.lower() not in SOURCES)
-    return src, rest or identifier
+    rest = ".".join(t for t in toks[1:] if t.lower() not in _SOURCE_TOKENS)
+    return KIND_NAMES[kind or classify(identifier)], rest or identifier

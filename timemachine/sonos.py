@@ -12,7 +12,7 @@ import urllib.parse
 
 import requests
 
-from timemachine import Archivary, GD
+from timemachine import Archivary, GD, showdata
 
 logger = logging.getLogger(__name__)
 
@@ -328,6 +328,15 @@ def _mime_type(url):
     """The MIME type of a queued address from its file name, or None for any other extension."""
     name = _queued_name(url).lower()
     return MIME_TYPES.get(name[name.rfind("."):]) if "." in name else None
+
+
+def _numbers_of(show):
+    """{id(track): 1-based place in the whole tape} for the tracks of `show`. The room may hold fewer tracks than the
+    tape has, and `Track n` must name the number the screen shows. Empty when the tape cannot list its tracks."""
+    try:
+        return {id(track): n for n, track in enumerate(show.source.tracks(), 1)}
+    except Exception:
+        return {}
 
 
 def _album_of(tape):
@@ -763,15 +772,17 @@ class SonosPlayer:
         album = _album_of(show.source)
         extra = {key: value for key, value in (("creator", band), ("artist", band), ("album", album)) if value}
         lengths = _lengths_of(show)
-        for track, url in zip(show.tracks, show.urls):
+        numbers = _numbers_of(show)
+        for place, (track, url) in enumerate(zip(show.tracks, show.urls), 1):
+            title = showdata.clean_track(track.title, numbers.get(id(track), place))
             mime = _mime_type(url)
             if mime is None:
-                coordinator.add_uri_to_queue(url, title=track.title, timeout=ADD_TIMEOUT)
+                coordinator.add_uri_to_queue(url, title=title, timeout=ADD_TIMEOUT)
                 continue
             # Sonos takes the song length from the item, so without one it shows 0:00:00 and no progress bar
             duration = _length_text(lengths.get(url))
             more = {"duration": duration} if duration else {}
-            item = DidlMusicTrack(title=track.title, parent_id="0", item_id="1",
+            item = DidlMusicTrack(title=title, parent_id="0", item_id="1",
                                   resources=[DidlResource(uri=url, protocol_info=f"http-get:*:{mime}:*", **more)], **extra)
             coordinator.add_to_queue(item, timeout=ADD_TIMEOUT)
         coordinator.play_from_queue(0, start=False)

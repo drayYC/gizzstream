@@ -3540,6 +3540,7 @@ def test_date_parity__classic_passes_no_progress(monkeypatch):
 # Only these two files may import outside timemachine.ui, the standard library, numpy and PIL.
 WIRING_FILES = {"app.py", "adapters.py"}
 THIRD_PARTY = {"numpy", "PIL"}
+PAIRS_ALLOWED = {"text.py": {"timemachine.showdata"}}  # the one module outside ui/ that a screen file may load
 DISPLAY_HARDWARE = {"adafruit_rgb_display", "board", "digitalio", "gpiozero"}  # display.py, inside functions
 
 
@@ -3569,7 +3570,7 @@ def module_level_outside(folder):
             continue
         tree = ast.parse(path.read_text())
         names = [n for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom)) for n in import_names(node)]
-        bad = [n for n in names if not allowed_anywhere(n)]
+        bad = [n for n in names if not allowed_anywhere(n) and n not in PAIRS_ALLOWED.get(path.name, ())]
         if bad:
             found[path.name] = bad
     return found
@@ -3620,6 +3621,17 @@ def test_import_bound__a_planted_import_is_refused_except_in_the_two_wiring_file
         states.write_text("from timemachine import config\n")
     states.write_text("def late():\n    import requests\n")  # inside a function: not module level
     assert module_level_outside(folder) == {}
+
+
+def test_import_bound__showdata_is_allowed_in_text_py_and_nowhere_else(tmp_path):
+    folder = copy_of_ui(tmp_path)
+    (folder / "text.py").write_text("from timemachine import showdata\n")
+    assert module_level_outside(folder) == {}
+    (folder / "text.py").write_text("from timemachine import showdata, sonos\n")
+    assert module_level_outside(folder) == {"text.py": ["timemachine.sonos"]}
+    (folder / "text.py").unlink()
+    (folder / "states.py").write_text("from timemachine import showdata\n")
+    assert module_level_outside(folder) == {"states.py": ["timemachine.showdata"]}
 
 
 @pytest.mark.parametrize("line", ["import timemachine.livemusic", "from timemachine import livemusic",

@@ -27,7 +27,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 ## Domain terms
 
 - **Show**: one concert by one band on one date.
-- **Tape**: one recording of a show. A date can have several. The box picks the best; holding Select steps through the others.
+- **Tape**: one recording of a show. A date can have several. The box picks the best (soundboard and matrix recordings first, then by star rating); holding Select steps through the others.
 - **Soundboard / audience**: recorded from the mixing desk, or by someone in the crowd.
 - **Collection**: the archive's name for a band's recordings, such as `GratefulDead`. The Artist menu shows friendlier names.
 - **Set break**: the pause between sets. The box plays silence there. On Sonos it is skipped. Encore, location and record-flip breaks work the same way.

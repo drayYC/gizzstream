@@ -27,6 +27,7 @@ import os
 import random
 import re
 import requests
+import shutil
 import string
 import tempfile
 import time
@@ -39,6 +40,7 @@ from typing import Callable, Optional
 
 import pkg_resources
 from timemachine import config
+from timemachine import showdata
 from timemachine import utils
 
 logging.basicConfig(
@@ -96,6 +98,121 @@ def is_valid_iso_date(s):
         return True
     except ValueError:
         return False
+
+
+# --- id folders: refresh without losing the old files --------------------------------------------------------
+# A refresh downloads into `<C>_ids.refresh` (never a name ending `_ids`: that would list as an installed
+# collection), checks it, then swaps it in with `.old` kept until the reload succeeds. Every step can be undone
+# or recovered from at the next load, so the old files survive a failure at any point.
+YEARLY_COLLECTIONS = ("etree", "georgeblood")  # ids are split per year; every other collection per decade
+FIELDS_MARKER = "fields-v2"  # file in an id folder downloaded with the venue and coverage fields
+REFRESH_SUFFIX = ".refresh"
+OLD_SUFFIX = ".old"
+FAILED_SUFFIX = ".failed"
+PIECE_TIMEOUT = 60  # seconds per archive.org request in a refresh: a background job must not hang on a dead socket
+MIN_KEEP = 0.98  # the new folder must hold at least this share of the old folder's tapes
+REQUIRED_KEYS = ("identifier", "date", "addeddate", "collection")  # read by key, not .get, in load_current_tapes
+
+
+def _period_files(path):
+    return sorted(x for x in os.listdir(path) if x.startswith("ids_") and x.endswith(".json"))
+
+
+def _remove_dir(path):
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def ids_current(id_dir) -> bool:
+    return os.path.isfile(os.path.join(id_dir, FIELDS_MARKER))
+
+
+def write_marker(id_dir):
+    with open(os.path.join(id_dir, FIELDS_MARKER), "w"):
+        pass
+
+
+def count_id_dir(path) -> int:
+    """The number of tape records in a folder; ValueError when a file or a record could not be loaded later."""
+    n = 0
+    for name in _period_files(path):
+        with open(os.path.join(path, name), "r") as f:
+            records = json.load(f)
+        if not isinstance(records, list):
+            raise ValueError(f"{name} is not a list")
+        for r in records:
+            if not isinstance(r, dict) or any(k not in r for k in REQUIRED_KEYS):
+                raise ValueError(f"{name} holds a bad record")
+        n += len(records)
+    return n
+
+
+class _Incomplete(Exception):
+    """The downloaded folder failed a check; the log line names this type."""
+
+
+def refresh_id_dir(id_dir, download) -> bool:
+    """Download a fresh copy of `id_dir` beside it and check it; True when it can be swapped in.
+
+    `download(tmp)` fills the temporary folder. `id_dir` is never touched, and the temporary folder is
+    removed on any failure.
+    """
+    tmp = id_dir + REFRESH_SUFFIX
+    _remove_dir(tmp)
+    try:
+        os.makedirs(tmp)
+        download(tmp)
+        missing = set(_period_files(id_dir)) - set(os.listdir(tmp))
+        if missing:
+            raise _Incomplete("missing period file")
+        try:
+            old_count = count_id_dir(id_dir)
+        except Exception:
+            old_count = 0  # an old folder that does not load is no bound
+        new_count = count_id_dir(tmp)
+        if new_count < 1 or new_count < MIN_KEEP * old_count:
+            raise _Incomplete("too few tapes")
+        write_marker(tmp)
+    except Exception as e:
+        logger.warning(f"id refresh failed for {os.path.basename(id_dir)}: {type(e).__name__}; tried again at the next boot")
+        _remove_dir(tmp)
+        return False
+    return True
+
+
+def swap_id_dir(id_dir):
+    """Put the refreshed folder in place. `.old` stays until `drop_old_id_dir` or `unswap_id_dir`."""
+    os.rename(id_dir, id_dir + OLD_SUFFIX)
+    os.rename(id_dir + REFRESH_SUFFIX, id_dir)
+
+
+def drop_old_id_dir(id_dir):
+    _remove_dir(id_dir + OLD_SUFFIX)
+
+
+def unswap_id_dir(id_dir):
+    """Undo `swap_id_dir`. Crash-safe: the folder that failed is set aside before the old one comes back,
+    so a crash in between still ends with the old files in `id_dir` (see `recover_id_dir`)."""
+    old, failed = id_dir + OLD_SUFFIX, id_dir + FAILED_SUFFIX
+    if os.path.exists(old):
+        _remove_dir(failed)
+        if os.path.exists(id_dir):
+            os.rename(id_dir, failed)
+        os.rename(old, id_dir)
+        _remove_dir(failed)
+    _remove_dir(id_dir + REFRESH_SUFFIX)
+
+
+def recover_id_dir(id_dir):
+    """Settle what a crash mid-swap or mid-unswap left, before the folder is read."""
+    old, failed = id_dir + OLD_SUFFIX, id_dir + FAILED_SUFFIX
+    if os.path.exists(old):
+        if not os.path.exists(id_dir):
+            os.rename(old, id_dir)
+        elif ids_current(id_dir):
+            _remove_dir(old)  # the swap finished: the new folder passed its checks
+        else:
+            logger.warning(f"{os.path.basename(old)} left beside an unmarked folder; not touching it")
+    _remove_dir(failed)  # a folder that failed its reload is never kept
 
 
 class BaseTapeDownloader(abc.ABC):
@@ -343,6 +460,67 @@ class Archivary:
         # reload the tape dates, so that the Time Machine knows about the new stuff.
         self.tape_dates = self.get_tape_dates()
         self.dates = sorted(self.tape_dates.keys())
+
+    def refresh_ids(self, lock, ready=None, wait=None) -> list:
+        """Download the id folders that lack the newer fields, then swap them in. Returns the folder names swapped.
+
+        The download runs outside `lock`. The swap runs under it, and only while `ready()` is true (not playing);
+        `wait()` sleeps between checks and returns False to give up. A failure at any step leaves the old files and
+        the loaded tapes as they were.
+        """
+        owners = [(a, d) for a in self.archives for d in getattr(a, "stale_id_dirs", list)()]
+        done = []
+        for a, d in owners:
+            if os.path.exists(d + OLD_SUFFIX):
+                logger.warning(f"id refresh skipped for {os.path.basename(d)}: {os.path.basename(d + OLD_SUFFIX)} is there")
+            elif refresh_id_dir(d, lambda tmp, a=a, d=d: a.download_ids(d, tmp)):
+                done.append((a, d))
+        if not done:
+            return []
+        while True:  # Take the lock only while ready; a Play pressed in between must not stall behind a reload.
+            while ready is not None and not ready():
+                if wait is None or not wait():
+                    return []  # each .refresh stays; the next boot removes it and downloads again
+            lock.acquire()
+            if ready is None or ready():
+                break
+            lock.release()
+        try:
+            return self._swap_and_reload(done)
+        finally:
+            lock.release()
+
+    def _swap_and_reload(self, done):
+        archives = list(dict.fromkeys(a for a, _ in done))
+        saved = [(a, a.tapes, a.tape_dates, a.dates) for a in archives]
+        saved_own = (self.tape_dates, self.dates)
+        attempted = []
+        try:
+            for _, d in done:
+                attempted.append(d)
+                swap_id_dir(d)
+            for a in archives:
+                a.reload_from_disk()
+            tape_dates = self.get_tape_dates()
+            dates = sorted(tape_dates)
+            self.tape_dates = tape_dates
+            self.dates = dates
+        except Exception as e:
+            self.tape_dates, self.dates = saved_own
+            for a, tapes, tape_dates, dates in saved:
+                a.tapes, a.tape_dates, a.dates = tapes, tape_dates, dates
+            for _, d in reversed(done):
+                try:
+                    unswap_id_dir(d)
+                except Exception as e2:
+                    logger.warning(f"id refresh could not undo {os.path.basename(d)}: {type(e2).__name__}")
+            logger.warning(f"id refresh failed: {type(e).__name__}; tried again at the next boot")
+            return []
+        names = [os.path.basename(d) for _, d in done]
+        for _, d in done:
+            drop_old_id_dir(d)
+        logger.info(f"id refresh finished: {', '.join(names)}")
+        return names
 
     def year_artists(self, start_year, end_year=None):
         for a in self.archives:
@@ -670,6 +848,8 @@ class IATapeDownloader(BaseTapeDownloader):
             "subject",
             "type",
             "addeddate",
+            "venue",
+            "coverage",
         ]
         sorts = ["date asc", "avg_rating desc", "num_favorites desc", "downloads desc"]
         self.parms = {
@@ -729,12 +909,15 @@ class IATapeDownloader(BaseTapeDownloader):
         logger.info(f"saved {current_rows} collection names to {collection_path}")
         return j
 
-    def get_all_tapes(self, iddir, min_addeddate=None, date_range=None, collection=None):
+    def get_all_tapes(self, iddir, min_addeddate=None, date_range=None, collection=None, period_func=None, timeout=None):
         """Get a list of all tapes.  Write all tapes to a folder by time period
         Args:
             iddir (str) : path where id's metadata will be written
             min_addeddate (str, optional): Only get data which was added after this date. Default None
             date_range ([list of 2 ints or strings]): start and end year. Only tapes within this range will be retrieved
+            collection (str, optional): archive.org collection; default from the folder name
+            period_func (callable, optional): date -> period of the file; default from the folder name
+            timeout (float, optional): seconds for each request; default no timeout
         Returns:
             int : Number of tapes retrieved.
         """
@@ -742,7 +925,7 @@ class IATapeDownloader(BaseTapeDownloader):
         n_tapes_added = 0
         n_tapes_total = 0
         tapes = []
-        yearly_collections = ["etree", "georgeblood"]  # should this be in config?
+        yearly_collections = YEARLY_COLLECTIONS
         collection = collection if collection is not None else os.path.basename(iddir).replace("_ids", "")
 
         if not date_range:
@@ -752,20 +935,24 @@ class IATapeDownloader(BaseTapeDownloader):
             min_date = f"{date_range[0]}-01-01"
             max_date = f"{date_range[1]}-12-31"
         elif len(date_range) > 2:
-            result_list = [self.get_all_tapes(iddir, min_addeddate, x) for x in date_range]
+            result_list = [
+                self.get_all_tapes(iddir, min_addeddate, [x], collection=collection, period_func=period_func, timeout=timeout)
+                for x in date_range
+            ]
             return sum(result_list)
         elif len(date_range) == 1:
             min_date = f"{date_range[0]}-01-01"
             max_date = f"{date_range[0]}-12-31"
 
-        r = self._get_piece(min_date, max_date, min_addeddate, collection=collection)
+        r = self._get_piece(min_date, max_date, min_addeddate, collection=collection, timeout=timeout)
         j = r.json()
         total = j["total"]
         logger.debug(f"total rows {total}")
         current_rows += j["count"]
         tapes = j["items"]
 
-        period_func = to_year if os.path.basename(iddir).replace("_ids", "") in yearly_collections else to_decade
+        if period_func is None:
+            period_func = to_year if os.path.basename(iddir).replace("_ids", "") in yearly_collections else to_decade
         logger.debug("Loading tapes")
         n_tapes_added = self.store_metadata(iddir, tapes, period_func=period_func)
         n_tapes_total = n_tapes_added
@@ -774,7 +961,7 @@ class IATapeDownloader(BaseTapeDownloader):
             logger.debug("in while loop")
             min_date_field = tapes[-1]["date"]
             min_date = min_date_field[:10]  # Should we subtract some days for overlap?
-            r = self._get_piece(min_date, max_date, min_addeddate, collection=collection)
+            r = self._get_piece(min_date, max_date, min_addeddate, collection=collection, timeout=timeout)
             j = r.json()
             current_rows += j["count"]
             tapes = j["items"]
@@ -819,7 +1006,7 @@ class IATapeDownloader(BaseTapeDownloader):
             tapes.extend(j["items"])
         return tapes
 
-    def _get_piece(self, min_date, max_date, min_addeddate=None, collection=None):
+    def _get_piece(self, min_date, max_date, min_addeddate=None, collection=None, timeout=None):
         """Get one chunk of a year's tape information.
         Returns a list of dictionaries of tape information
         """
@@ -834,7 +1021,7 @@ class IATapeDownloader(BaseTapeDownloader):
             query = f"collection:{collection} AND date:[{min_date} TO {max_date}] AND addeddate:[{min_addeddate} TO {max_date}]"
         parms["q"] = query
         try:
-            r = requests.get(self.api, params=parms)
+            r = requests.get(self.api, params=parms, timeout=timeout)
         except Exception as e:
             logger.exception(e)
             need_retry = True
@@ -845,7 +1032,7 @@ class IATapeDownloader(BaseTapeDownloader):
                 need_retry = False
             time.sleep(5 * n_tries)
             try:
-                r = requests.get(self.api, params=parms)
+                r = requests.get(self.api, params=parms, timeout=timeout)
             except Exception as e:
                 logger.exception(e)
 
@@ -1717,6 +1904,27 @@ class GDArchive(BaseArchive):
         self.tape_dates = self.get_tape_dates(sort_within=sort_within)
         self.dates = sorted(self.tape_dates.keys())
 
+    def date_order(self, tapes, sort_within=True):
+        """The tapes grouped by date, best first, with each tape's date venue line set. Assigns nothing on self."""
+        tape_dates = {}
+        for tape in tapes:
+            tape_dates.setdefault(tape.date, []).append(tape)
+        for k, v in tape_dates.items():
+            if sort_within:
+                try:
+                    tape_dates[k] = v = rank_gd_tapes(v)
+                except Exception as e:
+                    logger.exception(f"{e}")
+                    logger.warning(f"Failed to sort tapes on {k}")
+            line = place_of(v)
+            for t in v:
+                t.place = line
+        return tape_dates
+
+    def get_tape_dates(self, sort_within=True):  # GDArchive
+        self.tape_dates = self.date_order(self.tapes, sort_within)
+        return self.tape_dates
+
     def resort_tape_date(self, date):  # IA
         """archive.org version of this method"""
         if isinstance(date, datetime.date):
@@ -1725,9 +1933,36 @@ class GDArchive(BaseArchive):
             return [None]
         tapes = self.tape_dates[date]
         _ = [t.tracks() for t in tapes[:3]]  # load first 3 tapes' tracks. Decrease score of those without titles.
-        tapes = sorted(tapes, key=methodcaller("compute_score"), reverse=True)
+        tapes = rank_gd_tapes(tapes)
         tapes = [t for t in tapes if not t._remove_from_archive]  # eliminate missing tapes
         return tapes
+
+    def stale_id_dirs(self):
+        """The id folders that hold tapes but were not downloaded with the venue and coverage fields."""
+        return [p for p in self.idpath if os.path.isdir(p) and not ids_current(p) and _period_files(p)]
+
+    def download_ids(self, id_dir, into):
+        """Download everything `id_dir` holds into the folder `into`, with the rules of `id_dir`'s own name."""
+        name = os.path.basename(id_dir)
+        collection = name[: -len("_ids")] if name.endswith("_ids") else name
+        period_func = to_year if collection in YEARLY_COLLECTIONS else to_decade
+        self.downloader.get_all_tapes(
+            into, date_range=self.date_range, collection=collection, period_func=period_func, timeout=PIECE_TIMEOUT
+        )
+
+    def reload_from_disk(self):
+        """Rebuild tapes, dates and order from the id files. Locals only until the end: an exception leaves the
+        archive as it was (`load_tapes` and `get_tape_dates` assign on self, and `load_tapes` can return the old
+        tapes when nothing was added)."""
+        records = []
+        for p in self.idpath:
+            records.extend(self.load_current_tapes(False, meta_path=p)[0])
+        tapes = [GDTape(self.dbpath, r, self.set_data, self.collection_list) for r in records]
+        tape_dates = self.date_order(tapes, "georgeblood" not in self.collection_list)
+        dates = sorted(tape_dates)
+        self.tapes = tapes
+        self.tape_dates = tape_dates
+        self.dates = dates
 
     def best_tape(self, date, resort=True):  # IA
         """archive.org version of this method"""
@@ -1749,7 +1984,7 @@ class GDArchive(BaseArchive):
         tapes = []
         addeddates = []
         collection_path = os.path.join(os.getenv("HOME"), ".etree_collection_names.json")
-        yearly_collections = ["etree", "georgeblood"]  # should this be in config?
+        yearly_collections = YEARLY_COLLECTIONS
 
         if not self.date_range:
             self.date_range = [1880, datetime.datetime.now().year]
@@ -1762,12 +1997,16 @@ class GDArchive(BaseArchive):
         meta_files = [x for x in meta_files if int(os.path.splitext(x)[0].split("_")[-1]) in years_to_load]
 
         if reload_ids or len(meta_files) == 0:
+            # Marked only when the folder held no tape files before: files of other periods were not fetched with the new fields.
+            fresh = reload_ids or not (os.path.isdir(meta_path) and any(x.endswith(".json") for x in os.listdir(meta_path)))
             if reload_ids:
                 os.system(f"rm -rf {meta_path}")
             logger.info("Loading Tapes from the Archive...this will take a few minutes")
             n_tapes = self.downloader.get_all_tapes(meta_path, date_range=self.date_range)  # this will write chunks to folder
             if n_tapes > 0:
                 logger.info(f"Loaded {n_tapes} tapes from archive {meta_path}")
+                if fresh:
+                    write_marker(meta_path)
 
         elif (len(meta_files) < len(years_to_load)) and os.path.basename(meta_path).replace("_ids", "") in yearly_collections:
             for year in years_to_load:
@@ -1807,6 +2046,7 @@ class GDArchive(BaseArchive):
         all_loaded_tapes = []
         for done, meta_path in enumerate(self.idpath, 1):
             n_tapes = 0
+            recover_id_dir(meta_path)
             loaded_tapes, max_addeddate = self.load_current_tapes(reload_ids, meta_path=meta_path)
             if len(loaded_tapes) == 0:  # e.g. in case of an invalid collection
                 if progress:
@@ -1849,6 +2089,46 @@ class GDArchive(BaseArchive):
         return id_dict
 
 
+SCRAPED_TEXT_MAX = 200  # archive text is free-form and can be huge; a venue or source line never needs more
+
+
+def _scraped_text(value):
+    """A scrape field as one short string: a list gives its first item, None gives ''."""
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else ""
+    return "" if value is None else str(value)[:SCRAPED_TEXT_MAX]
+
+
+def favored_taper():
+    """FAVORED_TAPER as {name: points}. It may be a name, a list of names or a dict, as set in the options."""
+    fav_taper = config.optd.get("FAVORED_TAPER", []) if "optd" in dir(config) else []
+    if isinstance(fav_taper, str):
+        fav_taper = [fav_taper]
+    if isinstance(fav_taper, (list, tuple)):
+        fav_taper = {x: 1 for x in fav_taper}
+    return fav_taper
+
+
+def gd_facts(tape, taper_points):
+    return tape.facts(taper_points)
+
+
+def rank_gd_tapes(tapes):
+    """The tapes of one date, best first (see showdata.rank). Reads FAVORED_TAPER once."""
+    fav = favored_taper()
+    by_id = {}
+    facts = []
+    for t in tapes:
+        facts.append(gd_facts(t, fav))
+        by_id.setdefault(t.identifier, []).append(t)
+    return [by_id[f.identifier].pop(0) for f in showdata.rank(facts)]
+
+
+def place_of(tapes_best_first):
+    """The one venue line of a date, from the scraped venue and city of its tapes."""
+    return showdata.place([(t.scraped_venue, t.scraped_city) for t in tapes_best_first])
+
+
 class GDTape(BaseTape):
     """A Grateful Dead Identifier Item -- does not contain tracks"""
 
@@ -1881,44 +2161,60 @@ class GDTape(BaseTape):
         date = to_date(self.date).date()
         self.meta_path = os.path.join(self.dbpath, str(date.year), str(date.month), self.identifier + ".json")
 
-        self.avg_rating = float(raw_json.get("avg_rating", 2))
-        self.num_reviews = int(raw_json.get("num_reviews", 1))
+        # A missing rating is "unrated" (0 reviews), not a 2-star review. Old id files lack the fields below.
+        self.avg_rating = float(raw_json.get("avg_rating") or 0)
+        self.num_reviews = int(raw_json.get("num_reviews") or 0)
         self.downloads = int(raw_json.get("downloads", 1))
-        self.download_rate = self.downloads / max(100, (datetime.datetime.now() - self.addeddate).days)
+        self.num_favorites = int(raw_json.get("num_favorites") or 0)
+        self.source_text = _scraped_text(raw_json.get("source"))
+        self.scraped_venue = _scraped_text(raw_json.get("venue"))
+        self.scraped_city = _scraped_text(raw_json.get("coverage"))
+        self.kind = showdata.classify(self.identifier, self.source_text, self.stream_only())
+        self.place = ""  # the date's venue line, set by GDArchive.date_order
+        self._facts = None
 
     def stream_only(self):
         return "stream_only" in self.collection
 
+    def facts(self, taper_points):
+        """The ranking facts of this tape. `taper_points` maps a favoured taper's name to its points.
+
+        Cached while the metadata state (loaded, playable) and the points are the same.
+        """
+        self.get_metadata(only_if_cached=True)
+        if self.meta_loaded and not self._remove_from_archive and not self._has_sound():
+            self._remove_from_archive = True
+        key = (self.meta_loaded, self._remove_from_archive, tuple(sorted(taper_points.items())))
+        if self._facts is not None and self._facts[0] == key:
+            return self._facts[1]
+        ident = self.identifier.lower()
+        points = sum(float(p) for taper, p in taper_points.items() if taper.lower() in ident)
+        if self.meta_loaded:
+            points += 0.5 * (self.title_fraction() - 1) + min(20, len(self._tracks)) / 400  # titles and track count
+        fmt = self.format or []
+        f = showdata.Facts(
+            self.identifier,
+            self.kind,
+            self.avg_rating,
+            self.num_reviews,
+            self.num_favorites,
+            self.downloads,
+            "Flac" in fmt or "24bit Flac" in fmt,
+            points,
+            not self._remove_from_archive,
+        )
+        self._facts = (key, f)
+        return f
+
+    def _has_sound(self):
+        try:
+            return self.contains_sound()
+        except TypeError:  # no format list on the record: nothing says it is silent
+            return True
+
     def compute_score(self):
         """compute a score for sorting the tape. High score means it should be played first"""
-        if self._remove_from_archive:
-            return -1
-        score = 3
-        if self.stream_only():
-            score = score + 10
-        if "optd" in dir(config):
-            fav_taper = config.optd.get("FAVORED_TAPER", [])
-            if isinstance(fav_taper, str):
-                fav_taper = [fav_taper]
-            if isinstance(fav_taper, (list, tuple)):
-                fav_taper = {x: 1 for x in fav_taper}
-            if len(fav_taper) > 0:
-                for taper, points in fav_taper.items():
-                    if taper.lower() in self.identifier.lower():
-                        score = score + float(points)
-        self.get_metadata(only_if_cached=True)
-        if self.meta_loaded:
-            if not self.contains_sound():
-                self._remove_from_archive = True
-                return -1
-            score = score + 3 * (self.title_fraction() - 1)  # reduce score for tapes without titles.
-            score = score + min(20, len(self._tracks)) / 4
-        score = score + self.download_rate
-        score = score + math.log(1 + self.downloads)
-        score = score + 0.5 * (
-            self.avg_rating - 2.0 / math.sqrt(self.num_reviews)
-        )  # down-weigh avg_rating: it's usually about the show, not the tape.
-        return score
+        return showdata.solo_score(self.facts(favored_taper()))
 
     def title_fraction(self):
         n_tracks = len(self._tracks)
@@ -2061,14 +2357,12 @@ class GDTape(BaseTape):
 
         sd = self.set_data
         if sd.n_sets == 0:
+            if self.place:
+                return self.place
             self.get_metadata(only_if_cached=True)
             if self.meta_loaded:
-                venue_name = self.venue_name
-                city_state = self.coverage
-                venue_string = f"{venue_name}, {city_state}"
-                return venue_string
-        if sd.n_sets == 0:
-            return self.identifier
+                return showdata.place([(self.venue_name, self.coverage)])
+            return ""  # never the identifier: it is not a place
         # logger.warning(f'sd is {sd}. Tape is {self}')
         try:
             venue_string = ""
@@ -2081,7 +2375,7 @@ class GDTape(BaseTape):
             venue_string = f"{loc[0]}, {loc[1]}, {loc[2]}"
         except:
             logger.warning(f"failed to get venue for tape id {self.identifier}")
-            return self.identifier
+            return ""
         return venue_string
 
     def _compute_breaks(self):
