@@ -1,0 +1,27 @@
+{
+  "pack": 1,
+  "title": "Built-in art (original drawings)",
+  "stencils": [
+    {
+      "file": "burst-stencil.png",
+      "size": 110
+    },
+    {
+      "file": "bolt-stencil.png",
+      "size": 106
+    }
+  ],
+  "sprites": [
+    {
+      "file": "firecracker.png",
+      "frames": 2,
+      "height": 40,
+      "count": 4,
+      "lane": "bottom",
+      "speed": 7,
+      "bob": 2,
+      "gap": 16,
+      "fps": 6
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "viz-scenes",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_viz_scenes.py has a passing test for each of R1 to R26 and for each scene of R1, R2 and R3, none fail, none are skipped",
+      "kind": "script",
+      "run": ["python3", "plans/viz-scenes/validation/v1-viz-scenes-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test passed from test/test_viz_scenes.py" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/viz-scenes/validation/v1-viz-scenes-tests-pass.py", "--xml", "plans/viz-scenes/validation/v1-planted-pass.xml"],
+        "from": "base-output"
+      },
+      "timeout_s": 1560
+    },
+    {
+      "id": "H1",
+      "title": "Speed: every scene draws at 19.5 fps or better on unit 1",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1 (Wi-Fi \"This One\", Sonos room \"Office\"), on the build branch, once the pull request for build/viz-scenes is open and before you merge it. Run the checks in order, H1 to H4; H1 puts the build branch on the box. Record each result in the build session (`record viz-scenes H1 pass` or `record viz-scenes H1 fail`) or from a Terminal tab. If a command reports an error, stop and report what it says. Use Menu > Restart, never pull the power. This branch lacks show-end's jack fix: if the box freezes at the end of a show, `sudo systemctl restart timemachine` gets it going. Needs: sudo over SSH, the box. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/viz-scenes && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/viz-scenes\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. No installer re-run is needed (no service change). (3) On the Pi run `sudo systemctl stop timemachine`. (4) On the Pi run `cd ~/gizzstream && ~/tm-env/bin/python tools/pi_bench.py --screen`. (5) On the Pi run `sudo systemctl start timemachine`. (6) Paste the last block that step 4 printed into the build session.",
+        "pass_when": "Every scene is at 19.5 fps or better in the last block of `tools/pi_bench.py --screen`."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "The look: 5/8/1977 is a tie-dye-family look in the 1972 era colors, a cue song melts to its scene, no melt stutters, and Billy Strings and Widespread Panic show their new accents",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1 (the box runs build/viz-scenes). At the box. Record the result in the build session (`record viz-scenes H2 pass` or `record viz-scenes H2 fail`) or from a Terminal tab. (1) Play 5/8/1977 (Grateful Dead) and look at the record. (2) Leave the controls alone for 45 s and look at the ambient scene. (3) On a Dead date of your choice, start the track just before a cue song (such as `Dark Star` or `Scarlet Begonias`), leave the controls alone so that ambient comes up, and let that track run out. Do not skip to the cue song: any control closes ambient, and it comes back on the home scene. (4) Watch the melt when the cue song starts. (5) Open the Playing screen of a Billy Strings show, then of a Widespread Panic show.",
+        "pass_when": "On 5/8/1977 the record and, after 45 s idle, the ambient scene are a tie-dye-family look in the 1972 red, white and blue era. When the cue song starts, the melt goes to `stars` (Dark Star) or `roses` (Scarlet Begonias). No visible stutter at any melt. The Billy Strings and Widespread Panic Playing screens show the new accents (Billy red-orange, no longer pink; Panic a redder orange than before)."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "Eras and records: Gizz 2017 and 2022 differ in color, and a Dead & Co show keeps its record, colors and scene list",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2. At the box. Record the result in the build session (`record viz-scenes H3 pass` or `record viz-scenes H3 fail`) or from a Terminal tab. (1) Play a King Gizzard show from 2017; look at the record, then leave the controls alone for 45 s and look at the ambient scene. (2) Do the same with a King Gizzard show from 2022. (3) Do the same with a Dead & Co show.",
+        "pass_when": "The record and ambient colors differ between the 2017 and the 2022 show. The Dead & Co show has the same record, colors and scene list as before; its song-cue melts and its melts after 9 minutes can differ, and that is not a fail."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "Your art, read only: the wallpaper shows your images among the built-in roses, dvd bounces your icon, and the art folder survives an update",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H3. Needs: SSH (to copy the art), the box. Record the result in the build session (`record viz-scenes H4 pass` or `record viz-scenes H4 fail`) or from a Terminal tab. Use Menu > Restart, never pull the power. (1) On the Mac run `rsync -av ~/Desktop/gizzcast_images/gizz-art/ drayensor@timemachine1.local:.gizzstream/art/`. (2) At the box, Menu > Restart. (3) Play a Dead show and let ambient run: start the track before a rose song (such as `Scarlet Begonias`), or wait for the list to reach `roses`. (4) Let ambient run on until the list reaches `dvd`, the bouncing icon; the scene changes at each track and every 3 minutes. (5) At the box, Menu > Update. (6) On the Pi (`ssh drayensor@timemachine1.local`) run `ls ~/.gizzstream/art`.",
+        "pass_when": "The `roses` wallpaper shows your images among the built-in roses, and `dvd` bounces your icon. After Menu > Update the art folder is still there."
+      }
+    }
+  ]
+}
