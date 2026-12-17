@@ -1,0 +1,40 @@
+{
+  "schema": "mason-validation-waivers/1",
+  "feature": "this-day",
+  "waivers": [
+    {
+      "checkId": "H1",
+      "validationSha256": "632e4449ffd95c315d589c6af866a5de65dfd3f9655b8151e8c83d4f32da80b1",
+      "ruling": "OP-1",
+      "reason": "no shows on Dec 17, rechecked in show-end",
+      "recordedAt": "2026-12-17T13:15:05.672Z",
+      "recordCode": {
+        "head": "bf3527b8cb3c218e36a34370c806a1331894cff5",
+        "clean": true,
+        "statusSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "human": true,
+      "entrySha256": "3f5ebec6e366b4bed848029db486a92e983f7c9c8f07407eb50e6f9b6bb91dd6",
+      "route": "phrase",
+      "session": "4521bd04-dc48-4cb2-8b3a-d816aae71c18",
+      "prompt": "waive this-day H1 no shows on Dec 17, rechecked in show-end"
+    },
+    {
+      "checkId": "H2",
+      "validationSha256": "632e4449ffd95c315d589c6af866a5de65dfd3f9655b8151e8c83d4f32da80b1",
+      "ruling": "OP-2",
+      "reason": "jack end-of-show bug, fixed in show-end",
+      "recordedAt": "2026-12-17T13:15:18.527Z",
+      "recordCode": {
+        "head": "bf3527b8cb3c218e36a34370c806a1331894cff5",
+        "clean": true,
+        "statusSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "human": true,
+      "entrySha256": "f2a897a1271759e8eee1a67b6db63cc507568fdf371a977a1592d32e445576a7",
+      "route": "phrase",
+      "session": "4521bd04-dc48-4cb2-8b3a-d816aae71c18",
+      "prompt": "waive this-day H2 jack end-of-show bug, fixed in show-end"
+    }
+  ]
+}
