@@ -38,9 +38,12 @@ def load_engine():
     import numpy as np
     from PIL import Image
 
-    from timemachine.ui import records, scenes, theme, viz
+    from timemachine.ui import artpack, overlay, records, scenes, screens, theme, viz
 
-    return SimpleNamespace(np=np, Image=Image, records=records, scenes=scenes, theme=theme, viz=viz)
+    return SimpleNamespace(
+        np=np, Image=Image, artpack=artpack, overlay=overlay, records=records, scenes=scenes, screens=screens,
+        theme=theme, viz=viz,
+    )
 
 
 def parse_args(argv):
@@ -102,6 +105,78 @@ def math_lines(draw, record_ms, art_ms):
     return [
         "scenes ms: " + " ".join(f"{name}={value:.1f}" for name, value in draw.items()),
         f"record ms: {record_ms:.1f}   new-show art ms: {art_ms:.0f}",
+    ]
+
+
+def resident_mb():
+    """This process's memory in MB. Linux: the current resident set. Elsewhere only the peak is known (macOS
+    reports it in bytes, other systems in KB), so growth measured with it shows the peak's growth."""
+    try:
+        with open("/proc/self/status") as status:
+            for line in status:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) / 1024
+    except OSError:
+        pass
+    import resource
+
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak / (1024 * 1024 if sys.platform == "darwin" else 1024)
+
+
+def run_packs(eng):
+    """Convert every band's art pack from scratch and return the `art packs:` line.
+
+    Must run before anything else that draws a scene: roses, flash and dvd convert packs too, and a pack that is
+    already in the cache would be counted as free.
+    """
+    bands = sorted(
+        name for name in os.listdir(eng.artpack.BUILTIN_ROOT)
+        if os.path.isdir(os.path.join(eng.artpack.BUILTIN_ROOT, name))
+    )
+    eng.artpack.clear()
+    before = resident_mb()
+    start = time.perf_counter()
+    for band in bands:
+        eng.artpack.pack_for(band)  # default roots, so a box's own packs are counted too
+    spent = 1000 * (time.perf_counter() - start)
+    grown = max(0.0, resident_mb() - before)  # a dip from the allocator's give-backs is not a negative cost
+    return f"art packs: {len(bands)} bands converted in {spent:.0f} ms, +{grown:.1f} MB"
+
+
+def run_art(eng):
+    """Time the first frame of every scene, the band art over a swirl, and the whole ambient picture.
+
+    Returns the three paste-back lines. A band with no pack prints `-` for the values that need one.
+    """
+    colors = eng.theme.band(COLLECTION)[2]
+    firsts = []
+    for name in eng.scenes.SCENES:
+        scene = eng.viz.make_scene(name, COLLECTION, DATE, colors)
+        start = time.perf_counter()
+        scene.frame(0.0)
+        firsts.append(f"{name}={1000 * (time.perf_counter() - start):.0f}")
+
+    swirl = eng.viz.make_scene("swirl", COLLECTION, DATE, colors)
+    art = eng.overlay.prepare(eng.artpack.pack_for(COLLECTION))
+
+    def whole(t, overlay):
+        return eng.viz.to_panel(eng.screens.scene_frame(swirl, t, overlay))
+
+    plain = f"{ms(lambda i: whole(55 + i / 20, None)):.1f}"
+    stencil = sprites = stencil_whole = sprites_whole = "-"
+    if art is not None:
+        ov = eng.overlay.Overlay(art, "swirl", COLLECTION, DATE)
+        idx = swirl.frame(1.0)
+        im = eng.Image.new("RGB", (eng.viz.W, eng.viz.H))
+        stencil = f"{ms(lambda i: ov.index(idx, 20 + i / 20)):.2f}"
+        sprites = f"{ms(lambda i: ov.paint(im, 55 + i / 20)):.2f}"
+        stencil_whole = f"{ms(lambda i: whole(20 + i / 20, ov)):.1f}"
+        sprites_whole = f"{ms(lambda i: whole(55 + i / 20, ov)):.1f}"
+    return [
+        "first-frame ms: " + " ".join(firsts),
+        f"overlay ms: stencil={stencil} sprites={sprites}",
+        f"ambient picture ms: plain={plain} stencil={stencil_whole} sprites={sprites_whole}",
     ]
 
 
@@ -175,8 +250,9 @@ def main(argv=None, scene_seconds=6.0):
     args = parse_args(argv)
     rotation = 270 if args.flip else 90
     eng = load_engine()
+    packs = run_packs(eng)  # first: the scenes timed next would convert the packs and hide the cost
     draw, record_ms, art_ms = run_math(eng, rotation)
-    lines = math_lines(draw, record_ms, art_ms)
+    lines = math_lines(draw, record_ms, art_ms) + run_art(eng) + [packs]
     if args.screen:
         lines += run_screen(eng, args, rotation, scene_seconds)
     print("\n--- paste this back ---")

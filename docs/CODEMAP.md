@@ -3,7 +3,7 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (432) root
+## . (699) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
@@ -15,7 +15,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (109) the device program
+## timemachine/ (110) the device program
 
 - `main.py`: command entry; loads options, picks the app module and, for `livemusic`, the screen (`config.pick_ui`)
 - `livemusic.py`: the main app; buttons, menus, event loop
@@ -36,13 +36,14 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `.latest_tag`: version number
 - `__init__.py`: empty
 
-### timemachine/ui/ (19) the new UI: engine, input model, screens, renderer, the app and the menus; classic uses only the press guard in `input.py` and `screen_flags` in `display.py`
+### timemachine/ui/ (20) the new UI: engine, input model, screens, renderer, the app and the menus; classic uses only the press guard in `input.py` and `screen_flags` in `display.py`
 
 - `viz.py`: engine core; random stream, palettes and color styles, geometry, panel conversion
 - `input.py`: input model, GPIO adapter and press guard; standard library only
 - `theme.py`: colors, band table, era palettes, fonts, date format
 - `scenes.py`: 28 art scenes, each band's list, and the rules for the next ambient scene
-- `artpack.py`: reads band art (the owner's, then the built-in); read only; reads nothing at import
+- `artpack.py`: reads band art (the owner's, then the built-in); read only; reads nothing at import; `peek`, `inspect` and `preview` serve the overlay and `tools/art_pack.py`
+- `overlay.py`: the band's stencil and parade over an ambient scene, the 80 s clock and the fade tables
 - `records.py`: record art, the zoomed record and their cache
 - `text.py`: one-line text, fitting, chips, title cleaning (through `showdata`), tape rows
 - `screens.py`: every screen as a pure function; `ShowView` and `RowView`
@@ -55,7 +56,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `optionsfile.py`: `update_options`, which changes keys in the options file and keeps the rest; standard library only
 - `adapters.py`: date logic, archive and player adapters, saved state, the updater's lock
 - `settings.py`: `~/.gizzstream/ui.json` and the band overrides
-- `prebuild.py`: the transitions built ahead as panel bytes, and the next ambient scene made ahead, on their own thread
+- `prebuild.py`: the transitions built ahead as panel bytes, and the next ambient scene and the band's art pack made ahead, on their own thread
 - `__init__.py`: docstring only
 
 #### timemachine/ui/art/ (27) built-in band drawings
@@ -107,7 +108,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (86)
+## test/ (108)
 
 - `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -121,6 +122,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_showdata.py`: kind, ranking, stars, venue line and title cleaning
 - `test_best_tape.py`: the pick on real records, the venue, the id refresh and its rollback
 - `test_best_tape_app.py`: the app's refresh thread, the Sonos wait, chips, Tapes rows and queue titles
+- `test_art_packs.py`: the overlay against the design's reference, its clock, where it draws, the `art` key, `tools/art_pack.py` (`add`, `check`, `sheet`, `push` on an injected runner) and the overlay's speed
 - `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix, long titles and empty bars
 - `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share
 - `test_ui_app.py`: the app, the switch, the Sonos skip window, settings, pre-built frames and the import bound
@@ -133,11 +135,12 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `wifi_fakes.py`: `FakeNmcli` and `FakeMachine`; not a test file
 - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
 - `fixtures/`: stored UI frames and the script that makes them; `best_tape/` holds real archive.org records and track titles (`gizz-table.json`, `gd1977-05-08.json`, `titles.json`)
-- `reference/ui/` (67): reference pictures of the new screens, `screens/` (61 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
+- `reference/ui/` (71): reference pictures of the new screens, `screens/` (65 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
 
-## tools/ (4)
+## tools/ (5)
 
-- `pi_bench.py`: times the UI engine on Mac or Pi
+- `art_pack.py`: the owner's band-art tool, run on the Mac: `add` makes pack files from a picture, `check` lists problems, `sheet` draws a preview, `push` copies the folder to a box and restarts it
+- `pi_bench.py`: times the UI engine on Mac or Pi, including the band art
 - `render_screens.py`: renders every new screen, compares it with its reference, writes a contact sheet and difference pictures
 - `ui_demo.py`: plays a tour of the new screen on the panel through the renderer and prints the timings of each animation, the frames skipped and how many were built ahead
 - `ui_switch.py`: sets `UI` to `gizz` or `classic` in the options file, keeping every other key through `optionsfile.py`, and restarts the service
@@ -146,7 +149,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 
 - `CONTEXT.md`, `ARCHITECTURE.md`, `TECHSTACK.md`, `DEPENDENCIES.md`, `CODEMAP.md`, `ASSUMPTIONS.md`: workspace context
 - `Trixie Setup.md`: device setup, pin map, gizzstream features
-- `UI.md`: the new UI engine, the bands, scenes and era colors, how to add scenes, and the app (screens, threads, settings)
+- `UI.md`: the new UI engine, the bands, scenes and era colors, how to add scenes, the app (screens, threads, settings), art packs and the bench
 - `AddingArchives.md`: adding a collection
 - `Building Pi Image.md`: upstream image steps, stale
 - `front_panel.eps`, `front_panel.fig`: front panel drawing
@@ -157,9 +160,9 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `MEMORY.md`: lessons from agent sessions
 - `init-workspace-flow-state.md`: working notes of the workspace setup
 
-## plans/ (207) Mason build records, one folder per feature
+## plans/ (431) Mason build records, one folder per feature
 
-- `test-harness/` (10), `sonos/` (19), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20), `ui-render/` (19), `ui-app/` (21): brief, spec, amendments, reviews, report, `validation/`
+- `test-harness/` (10), `sonos/` (19), `sonos-length/` (12), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20), `ui-render/` (19), `ui-app/` (22), `ui-menus/` (24), `ui-polish/` (13), `wifi-setup/` (20), `best-tape/` (23), `this-day/` (19), `show-end/` (11), `viz-scenes/` (82), `art-packs/` (19): brief, spec, amendments, reviews, report, `validation/`
 - `init-workspace/` (1): the spec for these context docs
 - `ui-engine/design/` (63): the design package for all six UI builds; `SPEC.md`, reference code and pictures. Do not edit.
 

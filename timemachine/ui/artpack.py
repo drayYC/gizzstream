@@ -7,6 +7,7 @@ nothing raised here reaches a scene: a bad file or entry is dropped with one log
 the band, the entry and a fixed reason, never a path, an exception's text or a value from the owner's files.
 The files are owner-supplied and untrusted: sizes are bounded before anything is decoded.
 """
+import contextlib
 import json
 import logging
 import math
@@ -38,6 +39,8 @@ _PNG = b"\x89PNG\r\n\x1a\n"
 _lock = threading.Lock()
 _arts = {}
 _logged = set()
+_record = None  # the list `inspect` is filling, else None; only touched with _lock held
+PREVIEW_ROOTS = None  # set only by `preview` (the art tool): the roots a default lookup uses instead of home's
 
 
 class _Bad(Exception):
@@ -79,6 +82,62 @@ def pack_for(collection, roots=None):
             return None
 
 
+def peek(collection, roots=None):
+    """(True, Pack or None) if the band is already built, else (False, None). For the render thread: it never waits
+    for the lock (a build holds it), reads no file and logs nothing. A name that cannot be a folder is done: no pack."""
+    key = _key(collection, roots)
+    if key is None:
+        return True, None
+    if not _lock.acquire(blocking=False):
+        return False, None
+    try:
+        art = _arts.get(key)
+        return (True, art.pack) if art is not None and art.built else (False, None)
+    finally:
+        _lock.release()
+
+
+def inspect(collection, roots):
+    """(Pack or None, [(kind, number, reason)]): the band read afresh from `roots`, with every problem found,
+    the icon's included, even one already logged, each once. Leaves no cache entry behind."""
+    global _record
+    key = _key(collection, roots)
+    if key is None:
+        return None, []
+    found, pack = [], None
+    with _lock:
+        _arts.pop(key, None)
+        _record = found
+        try:
+            try:
+                art = _art(key)
+                art.built = True
+                pack = art.pack = _build(art)
+            except Exception as e:
+                _note(key[0], -1, "pack", 0, type(e).__name__)
+            try:
+                _icon_for(key)
+            except Exception as e:
+                _note(key[0], -1, "icon", 0, type(e).__name__)
+        finally:
+            _record = None
+            _arts.pop(key, None)
+    return pack, list(dict.fromkeys(found))  # a stencil that fails once for the pack and once as icon is one problem
+
+
+@contextlib.contextmanager
+def preview(root):
+    """For the art tool: default lookups read `root` first, then the built-in art, never the owner's home folder."""
+    global PREVIEW_ROOTS
+    PREVIEW_ROOTS = (os.fspath(root), BUILTIN_ROOT)
+    clear()
+    try:
+        yield
+    finally:
+        PREVIEW_ROOTS = None
+        clear()
+
+
 def wallpaper_motifs(collection, own):
     """The first frame (RGBA) of each wallpaper sprite of the band's pack; if it has none, of `own`'s; else []."""
     for name in (collection, own):
@@ -97,13 +156,17 @@ def icon_mask(collection, box_w, box_h, roots=None):
         return None
     with _lock:
         try:
-            art = _art(key)
-            if (box_w, box_h) not in art.icons:
-                art.icons[(box_w, box_h)] = _icon(art, box_w, box_h)
-            return art.icons[(box_w, box_h)]
+            return _icon_for(key, box_w, box_h)
         except Exception as e:
             _note(key[0], -1, "icon", 0, type(e).__name__)
             return None
+
+
+def _icon_for(key, box_w=46, box_h=30):
+    art = _art(key)
+    if (box_w, box_h) not in art.icons:
+        art.icons[(box_w, box_h)] = _icon(art, box_w, box_h)
+    return art.icons[(box_w, box_h)]
 
 
 # ---------------------------------------------------------------- looking up and reading
@@ -114,14 +177,17 @@ def _key(collection, roots):
                 or any(c in "/\\" or ord(c) < 32 for c in collection)):
             return None
         if roots is None:
-            roots = (os.path.expanduser(os.path.join("~", ".gizzstream", "art")), BUILTIN_ROOT)
+            roots = PREVIEW_ROOTS if PREVIEW_ROOTS is not None else (
+                os.path.expanduser(os.path.join("~", ".gizzstream", "art")), BUILTIN_ROOT)
         return collection, tuple(os.fspath(r) for r in roots)
     except Exception:
         return None
 
 
 def _note(collection, root, kind, number, reason):
-    """Log a problem once per process; callers hold the lock."""
+    """Log a problem once per process; callers hold the lock. An active `inspect` hears every one, logged or not."""
+    if _record is not None:
+        _record.append((kind, number, reason))
     key = (collection, root, kind, number, reason)
     if key not in _logged:
         _logged.add(key)

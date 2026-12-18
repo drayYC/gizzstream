@@ -247,9 +247,15 @@ class SceneWarm:
         """Make the scene and its first frame, and keep it unless the holder was cancelled meanwhile."""
         from timemachine.ui import anim
 
+        from timemachine.ui import overlay
+
         scene = anim.warmed_scene(self.show, self.step, self.name or None)
         if not self.cancelled:
             self.frames[0] = scene
+        try:
+            overlay.warm(self.show.collection)
+        except Exception as e:  # the scene is made already: it runs with no art rather than not at all
+            LOG.warning("art pack warm-up for %s stopped: %s", self.show.collection, type(e).__name__)
 
     def cancel(self):
         """The step is not wanted: build no more and keep no scene. The flag goes first, so a build that ends later sees it."""
@@ -261,6 +267,39 @@ class SceneWarm:
         if not self.finished.is_set() or self.cancelled:
             return None
         return self.frames.pop(0, None)
+
+
+class ArtWarm:
+    """A band's art pack read and its fade tables made on the builder thread, so the render thread only looks them up.
+
+    Holds no frames of its own: `frames[0]` is a flag that the work is done.
+    """
+
+    kind = "Art pack"  # what the builder logs if the build fails
+    view = None  # no text frames
+
+    def __init__(self, collection):
+        self.collection = collection
+        self.frames = {}
+        self.finished = threading.Event()
+        self._cancelled = threading.Event()
+
+    @property
+    def cancelled(self):
+        return self._cancelled.is_set()
+
+    def missing(self):
+        return [] if self.cancelled or 0 in self.frames else [0]
+
+    def build(self, i, ctx):
+        from timemachine.ui import overlay
+
+        overlay.warm(self.collection)
+        self.frames[0] = True
+
+    def cancel(self):
+        self._cancelled.set()
+        self.frames.clear()
 
 
 class Builder:
