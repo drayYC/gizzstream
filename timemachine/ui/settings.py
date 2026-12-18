@@ -4,7 +4,7 @@ A missing or broken file means the defaults and one log line, and a key of the w
 hand-edited file never stops the box. The band overrides are checked field by field before they reach drawing
 code, because a bad scene name or colour would otherwise fail inside a frame.
 
-Imports only `scenes` (for the scene names), `theme` and the standard library.
+Imports only `scenes` (for the scene names), `theme`, `overlay` (for the `art` switch) and the standard library.
 """
 import copy
 import dataclasses
@@ -14,7 +14,7 @@ import math
 import os
 import tempfile
 
-from timemachine.ui import scenes, theme
+from timemachine.ui import overlay, scenes, theme
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ BAND_FIELDS = ("name", "accent", "palette", "scenes", "years", "eras", "cues")
 MAX_ERAS = 32
 MAX_CUES = 64
 MAX_CUE_WORDS = 32
-SETTING_KEYS = ("visuals", "ambient_delay_s", "fps_cap", "seen_dial_hint", "brightness", "tour", "bands")
+SETTING_KEYS = ("visuals", "ambient_delay_s", "fps_cap", "seen_dial_hint", "brightness", "tour", "art", "bands")
 
 
 @dataclasses.dataclass
@@ -38,6 +38,7 @@ class Settings:
     seen_dial_hint: bool = False
     brightness: float = 0.65
     tour: bool = False
+    art: bool = True  # the band's stencils and sprite parades over ambient scenes
     bands: dict = dataclasses.field(default_factory=dict)
     # The file as loaded, and the checked values it gave: `save` keeps whatever the owner wrote and writes only a
     # key that is new or that the app has changed since.
@@ -172,6 +173,7 @@ def load(path=None, known=None):
         logger.warning("ui.json is not a JSON object; using the defaults")
         return result
     checks = {"visuals": lambda v: isinstance(v, bool), "tour": lambda v: isinstance(v, bool),
+              "art": lambda v: isinstance(v, bool),
               "seen_dial_hint": lambda v: isinstance(v, bool),
               "ambient_delay_s": _is_number, "brightness": _is_number, "fps_cap": _is_int}
     for key, ok in checks.items():
@@ -189,8 +191,10 @@ def load(path=None, known=None):
 
 
 def apply(settings):
-    """Hand the checked band overrides to the theme. An empty mapping means the built-in values."""
+    """Hand the checked band overrides to the theme (an empty mapping means the built-in values) and the `art`
+    switch to the overlay."""
     theme.set_overrides(settings.bands or None)
+    overlay.set_enabled(settings.art)
 
 
 def _keep_broken(path):
@@ -230,7 +234,12 @@ def save(settings, path=None):
     out = dict(settings.file)
     for key in SETTING_KEYS:
         value = getattr(settings, key)
-        if key not in settings.loaded or value != settings.loaded[key]:
+        if key == "art":
+            # The app never adds `art` by itself: a new, broken or art-less file stays without it unless it changed,
+            # and an owner's own `art` line is already in `out`.
+            if value != settings.loaded.get(key, True):
+                out[key] = value
+        elif key not in settings.loaded or value != settings.loaded[key]:
             out[key] = value
     folder = os.path.dirname(path)
     temp = None

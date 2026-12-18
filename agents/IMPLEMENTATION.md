@@ -15,6 +15,10 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
 
+### 2026-12-17 art-packs
+
+Added the band's own art over ambient scenes (`timemachine/ui/overlay.py`, new; `screens.py`, `anim.py`, `prebuild.py`, `app.py`, `settings.py`, `artpack.py`): a stencil that fades in at 10 s, holds to 38 s and fades out at 40 s, and a parade from 44 s to 78 s, on an 80 s clock from when the scene comes on screen. Packs and fade tables are made only on `ui-prebuild` (`ArtWarm`, `SceneWarm`), so no render frame pays for them; a pack not yet ready gives that visit no overlay. `ui.json` gains `art` (default true; `false` turns stencils and parades off, never written by the app unless the file has it). New `tools/art_pack.py` (`add`, `check`, `sheet`, `push`) runs on the Mac and puts a pack on a box with `rsync --delete` into `.gizzstream/art/` only, then restarts the service; `tools/pi_bench.py` prints four more lines. No reference picture changes. The owner's checks on a real box are still to do. Details: `plans/art-packs/` (decisions D-626 to D-634).
+
 ### 2026-12-17 show-end
 
 Fixed the end of a show on the jack in the new screen (`timemachine/ui/states.py`, `adapters.py`, `app.py`, `menus.py`): mpv reports -1, not `None`, so the show never ended. `Controller.on_player_idle()` now ends it when the last track was playing and nothing is loading, jumping or switching; Play after the end restarts the show, and the saved track is `null`. Waits for the jack are bounded to 10 s (`PLAY_WAIT`), and a slow load shows Playing only once sound starts. THIS DAY rows (S22) show the band as the name and `<year> · <venue>` as the value; `S22a` and `S22b` regenerated. `GD.py`, Sonos and classic are unchanged. The owner's checks on a real box are still to do. Details: `plans/show-end/` (decision GZ-D-029, D-517 to D-543).

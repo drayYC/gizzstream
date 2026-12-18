@@ -2743,7 +2743,7 @@ def test_transitions__the_landing_is_queued_when_the_dial_settles_on_a_show_and_
     (holder,) = builder.queued
     assert holder.key == ("Landing", "Grateful Dead", (day.month, day.day, day.year))
     tr_select(app)  # at Select at the latest: the holder is the one the Dial already queued
-    assert builder.queued == [holder] and not holder.cancelled
+    assert tr_queued(builder) == ["Landing", "Art pack"] and builder.queued[0] is holder and not holder.cancelled
 
 
 def test_transitions__a_new_settled_date_drops_the_old_landing_and_leaves_one_landing_holder():
@@ -2761,15 +2761,15 @@ def test_transitions__a_new_settled_date_drops_the_old_landing_and_leaves_one_la
 def test_transitions__the_opening_is_queued_at_playing_start_only_while_the_visuals_are_on():
     app, builder = tr_rig()
     tr_select(app)
-    assert tr_queued(builder) == ["Landing"]
+    assert tr_queued(builder) == ["Landing", "Art pack"]
     app.controller.on_playing(tr_tape())
-    assert tr_queued(builder) == ["Landing", "Opening"]  # record and scene frames: no text is asked for
+    assert tr_queued(builder) == ["Landing", "Art pack", "Opening"]  # record and scene frames: no text is asked for
     opening = next(p for p in builder.queued if p.kind == "Opening")
     assert opening.view is None and opening.key[1:] == ("Grateful Dead", (5, 8, 1977))
     off, off_builder = tr_rig(visuals=False)
     tr_select(off)
     off.controller.on_playing(tr_tape())
-    assert tr_queued(off_builder) == ["Landing"]  # no Ambient will open, so nothing is built for it
+    assert tr_queued(off_builder) == ["Landing", "Art pack"]  # no Ambient will open, so nothing is built for it
 
 
 def test_transitions__there_is_one_holder_per_kind_and_a_holder_of_another_show_replaces_it():

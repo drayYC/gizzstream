@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 
 from PIL import Image, ImageDraw
 
-from timemachine.ui import screens, viz
+from timemachine.ui import overlay, screens, viz
 from timemachine.ui.display import pack565
 from timemachine.ui.records import REC_C, REC_R, art, record
 from timemachine.ui.records import neutral_art
@@ -526,7 +526,13 @@ class _Live:
 
     The clock follows the frame numbers of the run that shows it, but never back and never by more than
     SCENE_LEAP seconds in one frame: a stall must not make `trails` build its history again in view.
+
+    `overlay` is the band's art for this scene and goes with it, on the same clock. `pending` is True while it
+    was withheld only because the pack was not ready yet, so a later visit asks again.
     """
+
+    overlay = None
+    pending = False
 
     def __init__(self, show, scene):
         self.show, self.scene = show, scene
@@ -563,11 +569,14 @@ def _live(shared, show, step, scene="", warm=None):
     kept = shared.get(HOME)
     if kept is not None and kept[0] == key:
         kept[1].show = show
+        if kept[1].pending:
+            kept[1].overlay, kept[1].pending = overlay.for_scene(kept[1].scene, show, step)
         return kept[1], None
     made = warm.take() if warm is not None else None
     if made is None:
         made = warmed_scene(show, step, scene or None)
     live = _Live(show, made)
+    live.overlay, live.pending = overlay.for_scene(made, show, step)
     shared[HOME] = (key, live)
     return live, kept[1] if kept is not None else None
 
@@ -651,13 +660,13 @@ class _AmbientRun:
     def frame(self, i):
         show, live, old = self._request.show, self._live, self._old
         t = live.at(i, self.rate)
-        image = screens.ambient(show, t, sc=live.scene, title=self._caption(i))
+        image = screens.ambient(show, t, sc=live.scene, title=self._caption(i), overlay=live.overlay)
         if old is not None:
             if i >= MELT_FRAMES:
                 self._old = None
                 self._shared.pop(OLD, None)  # the melt is over: the old scene goes
             else:
-                before = screens.ambient(old.show, old.at(i, self.rate), sc=old.scene)
+                before = screens.ambient(old.show, old.at(i, self.rate), sc=old.scene, overlay=old.overlay)
                 image = Image.blend(before.convert("RGB"), image.convert("RGB"), (i + 1) / MELT_FRAMES)
         return Frame(image)
 

@@ -32,7 +32,8 @@ The package is `timemachine/ui/` (GZ-D-022).
 | `theme.py` | Colors, bands, their era palettes and overrides, date format, fonts. | exists |
 | `viz.py` | The engine core: random stream, palettes and color styles, geometry, `Scene` base class, panel conversion. | exists |
 | `scenes.py` | The 28 art scenes, which scenes each band uses, and which one ambient melts to next. | exists |
-| `artpack.py` | Reads the band art (the owner's, then the built-in) for `roses`, `flash` and `dvd`. Read only. | exists |
+| `artpack.py` | Reads the band art (the owner's, then the built-in) for `roses`, `flash`, `dvd` and the overlay. Read only. | exists |
+| `overlay.py` | The band's stencil and parade over an ambient scene, on an 80 s clock, and the fade tables they need. | exists |
 | `records.py` | Record art, the round record and the cached art of a show. | exists |
 | `input.py` | Dial and button input. | exists |
 | `text.py` | Text drawing helpers, title cleaning and tape rows. | exists |
@@ -59,7 +60,8 @@ no art file and touches no hardware. `display.py` loads only the standard librar
 (`config`, the players, the updater), so importing them loads `mpv` and the archive code. `controls` and the panel
 libraries load when `main` runs. Nothing in the package imports `livemusic`, which builds the classic screen on import.
 The one link back from `viz` to `scenes` is made inside `show_scenes` and `make_scene`, so there is no import circle.
-`scenes` imports `artpack` inside the methods that need it, so importing `scenes` opens no image.
+`scenes` imports `artpack` inside the methods that need it, so importing `scenes` opens no image. `overlay` imports
+`artpack` and `viz`; `anim` and `settings` import `overlay`. Importing `overlay` converts nothing.
 
 ## Bands
 
@@ -312,7 +314,8 @@ Draw random numbers only in `setup()`. Their order fixes every later value, so m
   restart. Nothing is ever written there. `roses` and `flash` draw the show's band's sprites and fall back to their
   own set. `dvd` bounces the band's icon, else a stencil, else a small record. `"replace": true` in the owner's
   `pack.json` keeps the built-in drawings out. A bad file or entry is skipped with one log line.
-- **GZ-D-040 (in part).** `ui.json` gains the band fields `eras` and `cues`. The `art` key is not built yet.
+- **GZ-D-037, GZ-D-038.** The stencil and the parade, and the 80 s clock that times them; see "Art packs".
+- **GZ-D-040.** `ui.json` gains the band fields `eras` and `cues`, and the `art` switch (see "Settings").
 - **GZ-D-041.** No heavy effect and no new pre-built frames. A new scene's `frame()` may take at most twice what the
   design's takes.
 - **GZ-D-042.** A scene knows its band: `Scene.collection`, passed on by `make_scene`.
@@ -872,7 +875,7 @@ handler returns in a few milliseconds even when the player is stuck.
 | `ui-loader` | Waits for an address, loads the archive with a progress callback, builds the Dial snapshot and the date model, wires the knobs and input, starts the updater and the refresh, then ends |
 | `ui-refresh` | Once after the archive loads: refreshes the downloaded show lists in the background and swaps them in while no show plays, then ends. A failure is logged and the old lists stay |
 | `ui-renderer` | The renderer. `on_slow_scene` only puts a message in the inbox |
-| `ui-prebuild` | Builds the pre-built frames, one at a time, and makes and warms the next ambient scene |
+| `ui-prebuild` | Builds the pre-built frames, one at a time, and makes and warms the next ambient scene and the band's art pack (`ArtWarm`) |
 | `wifi-setup`, `wifi-web` | The Wi-Fi setup machine (menu start; at boot it runs on `ui-loader`) and the phone page's server. They post `("wifi", ...)` messages and never draw; see "The phone page: adding a page" |
 | `ui-input-tick` | The input model's timer |
 
@@ -908,6 +911,9 @@ frame byte for byte.
   the renderer touches it, and it takes the scene once (`take()`). A holder that is cancelled keeps no scene, whether
   that happens before, during or after its build. The controller asks for one when a step is wanted (`warm_for`, which
   is `App.warm_scene`) and only polls it. A scene that fails to build is logged by type, as any step is.
+- The band's art pack is warmed here too. `App._warm` (when a show is chosen) queues an `ArtWarm`, and `SceneWarm.build`
+  warms the pack after it has made the scene. A warm that fails never loses the scene: it logs one line and the scene
+  runs with no overlay. See "Art packs".
 
 ### Settings
 
@@ -922,6 +928,7 @@ wrong type gets its default.
 | `fps_cap` | `20` | Highest frame rate, 1 to 20 |
 | `seen_dial_hint` | `false` | Set to `true` after the first Select that starts a show |
 | `brightness` | `0.65` | The backlight, 0.1 to 1.0 |
+| `art` | `true` | The band's stencil and parade over ambient scenes; `false` turns them off (see "Art packs") |
 | `bands` | `{}` | Band overrides, as in "Overrides" |
 
 Each `bands` entry is checked before it reaches drawing code: a known collection, `accent` and palette colors as three
@@ -929,7 +936,8 @@ whole numbers from 0 to 255, four palette colors, scene names that exist, `years
 32 rows of a year and four colors, and `cues` as 1 to 64 rows of words and a scene name. A bad field (one bad row of
 `eras` or `cues` drops that whole field) is dropped with one log line and the rest of the entry stays. The app saves with a temp file and `os.replace`, and the
 file keeps what was written in it: unknown keys, a bad band entry and a wrong-typed value stay as they were, and only
-a key the app changed (`seen_dial_hint`, `visuals`) is rewritten. A broken file (not JSON, or not an object) is renamed to
+a key the app changed (`seen_dial_hint`, `visuals`) is rewritten. The app never writes `art` into a file that has no
+`art` line, nor into a new or broken file; it keeps the owner's line as written. A broken file (not JSON, or not an object) is renamed to
 `ui.json.broken` by the first save, which replaces an older `.broken`, and then the defaults are written. A file that
 exists but cannot be read (for example, no permission) is left as it is: the save is skipped and logged, and the
 defaults run until it can be read.
@@ -1062,6 +1070,110 @@ the absolute `http://<bound>/<path>`, so it works on a probe page fetched under 
 Host on any `POST`. Keep a body under 4096 bytes. `join` runs on `POST` only. The list is not refreshed by the page
 ("Scan again" is out: scanning drops the phone while the box is the access point).
 
+## Art packs
+
+A pack is a band's own pictures: `<root>/<Collection>/pack.json` and the PNG files it names. The box reads two roots,
+in this order: `~/.gizzstream/art` (the owner's), then `timemachine/ui/art` (built in). `artpack.py` reads them once,
+under one lock, and keeps the result. It writes nothing, and an update never touches the owner's folder. The repo ships
+only original drawings. A band's logo, mascot or album art is never committed, and the owner's images stay on the
+owner's box (GZ-D-036).
+
+`pack.json` is format 1 and is at most 64 KB. The fields, with their limits:
+
+```text
+pack       1 (required)
+title      text
+replace    true: the folders after this one are not read (the built-in drawings stay out)
+icon       a file name: the picture the dvd scene bounces
+stencils   up to 8 of { file, size 40-112 (96), invert, scenes [names] }
+sprites    up to 8 of { file, frames 1-8, height 0-48, count 1-8, lane top|mid|bottom, speed 2-14,
+             dir 1|-1, bob 0-10, gap 0-80, fps 0.5-6, colors keep|band|accent, outline, wallpaper,
+             scenes [names] }
+```
+
+An image is at most 300 KB and 1024 px a side; a sprite is at most 48 px high and 120 px wide. `scenes` limits an item to
+those scenes. A bad file or entry is dropped with one log line (the band, the entry and a fixed reason, never a path).
+
+**The four uses.** A stencil is a one-color shape. A sprite is a small flat-color picture.
+
+- Stencil: the band's mark, laid into a scene's index image so it shows in the scene's shifted colors (the `SHIFT`
+  scenes) or as a flat glow (the `GLOW` scenes). `lino` swaps its inks inside the shape and cannot fade, so its mark is
+  on or off.
+- Parade: a row of sprites crossing the finished picture.
+- Wallpaper: `roses` and `flash` draw the band's sprites as a drifting sheet.
+- Icon: `dvd` bounces the band's icon, else a stencil, else a small record.
+
+`roses`, `flash` and `dvd` take no stencil and no parade (`overlay.BARE`), and `drip`, `stars` and `fuse` take a parade
+only.
+
+**The 80 s clock.** The overlay's time is the live scene's own, in seconds since it came on screen, and it repeats every
+80 s (a scene that runs on keeps its clock, so its cycle advances).
+
+```text
+  0-10 s    nothing
+ 10-12 s    the stencil fades in, in 8 steps
+ 12-38 s    it holds
+ 38-40 s    it fades out
+ 40-44 s    nothing
+ 44-78 s    the parade crosses (sped up if it must, to be off screen by 78 s)
+ 78-80 s    nothing
+```
+
+Stencil rows stay above y 118 and sprites never go below y 121, so the progress line is never covered. The pick of
+stencil and sprite is fixed by the collection, the date, the track, the step and the cycle, so the same show looks the
+same on every box. While the caption shows, nothing is drawn. In a melt the old scene keeps its own overlay.
+
+**Where it is made.** `overlay.py` holds the tables and `Overlay`. `screens.scene_frame(sc, t, overlay=None)` calls
+`overlay.index` on the index image before `smooth_rgb` and `overlay.paint` after `fog`. Only the ambient run passes an
+overlay (`anim._AmbientRun`); Opening, its pre-built frames, Travel, Landing and Closing draw none, and the pre-built
+frames are unchanged. `anim._live` makes the overlay with the live scene and drops it with it.
+
+**Never on the render thread.** Converting a pack and making the fade tables (`mask * k // 8`, k = 0 to 8, uint8, once
+per converted pack) run only on `ui-prebuild`: `ArtWarm` when a show is chosen, and `SceneWarm.build` for each next
+scene. The render thread uses `artpack.peek`, `overlay.prepared` and `overlay.for_scene`, which never wait, read a file
+or convert. If the pack is not ready, that visit has no overlay and a kept scene asks again on its next visit. A frame
+allocates no float array.
+
+**`art` in `ui.json`.** A bool, default `true`, read at start and applied by `settings.apply`. `false` turns stencils
+and parades off. Wallpapers and the `dvd` icon still use the packs. A value that is not a bool gets the default and one
+log line.
+
+**The tool.** `tools/art_pack.py` runs on the Mac, from the repo root, in Terminal (paths such as `~/Desktop` and
+`~/Downloads` are on the Mac, not over SSH). It uses the repo's own reader, so the Mac and the box agree:
+
+```text
+~/.venvs/gizzstream/bin/python tools/art_pack.py add ~/gizz-art GratefulDead ~/Downloads/stealie.png
+~/.venvs/gizzstream/bin/python tools/art_pack.py sheet ~/gizz-art ~/Desktop/sheet.png
+~/.venvs/gizzstream/bin/python tools/art_pack.py push ~/gizz-art USER@BOX
+```
+
+- `add <root> <Collection> <image> [stencil|sprite] [<frames>] [dark]` cuts the picture's background, writes the files
+  and the `pack.json` entries (and an icon) only inside `<root>/<Collection>/`, and prints what it made. It refuses a
+  name that is not a plain band folder name, and writes nothing. It also refuses an existing `pack.json` it cannot use
+  (not valid JSON, not an object, or `stencils` / `sprites` that is not a list, or an entry that is not an object): it prints
+  `pack.json in <folder> is not valid; fix it or remove it`, exits 1 and writes nothing. A missing one starts a new pack.
+- `check <root>` lists, for each band folder, its stencils and sprites, its size and every problem, with `artpack`'s own
+  reasons. Exit 0 when clean, 1 on any problem or when no band folder holds a `pack.json`. A root that is itself one
+  pack is not read.
+- `sheet <root> <out.png>` draws the picture of how the packs look over the band's scenes, with the repo's scenes and
+  `overlay.py`. It reads `<root>`, then the built-in art, and never `~/.gizzstream/art` (`artpack.preview`).
+- `push <root> <user@host> [--dry-run]` runs `check` and stops if it fails, refuses a root with no pack, then runs two
+  commands, each printed first, with no shell:
+
+```text
+rsync -av --delete [-n] <absolute root>/ <user@host>:.gizzstream/art/
+ssh <user@host> sudo -n systemctl restart --no-block timemachine.service
+```
+
+  `--delete` only ever targets `.gizzstream/art/`, never `.gizzstream/`, which holds `ui.json` and the updater's files.
+  A failed rsync stops before the restart. If the restart is refused it prints one line pointing to Menu > Restart and
+  exits 1. `--dry-run` adds `-n` and skips the restart. Push copies everything under `<root>` (hidden files and other
+  folders too) and `--delete` makes the box's `art/` folder match it, so keep only band folders in `<root>`; `check`'s
+  total counts only band folders.
+
+Exit codes: 0 done, 1 refused or failed (one plain line says why), 2 the command line is wrong. A bare call or `--help`
+prints the flow in plain English.
+
 ## Timing the engine with `tools/pi_bench.py`
 
 `tools/pi_bench.py` times the engine. It changes nothing on the device. Run it from the repo root, with no install.
@@ -1096,7 +1208,25 @@ Flags:
   `~/.screen_desc`, as the classic screen does.
 
 The output ends with a block that starts `--- paste this back ---`. Paste that block into the design thread; it sets
-the frame rates and scene lists of the later builds.
+the frame rates and scene lists of the later builds. After the two math lines the block has four lines for the band
+art (the numbers here are an example from a Mac):
+
+```text
+first-frame ms: swirl=0 sunburst=0 ... fuse=2
+overlay ms: stencil=0.03 sprites=0.01
+ambient picture ms: plain=0.5 stencil=0.6 sprites=0.6
+art packs: 5 bands converted in 42 ms, +3.5 MB
+```
+
+- `first-frame ms`: the first frame of a fresh scene, for every name in `scenes.SCENES` (28), Grateful Dead 5/8/1977.
+- `overlay ms`: `Overlay.index` (stencil) and `Overlay.paint` (sprites) alone, over `swirl`.
+- `ambient picture ms`: the whole scene picture over `swirl` (`screens.scene_frame` and the panel conversion), plain,
+  with the stencil and with the sprites. The target on the Pi is 6 ms or less with the stencil or the sprites.
+- `art packs`: how many bands' packs were converted from scratch (every folder in the built-in art, plus the box's own
+  art for the same bands), the time, and the growth in memory. On the Pi that is the resident memory (`VmRSS`); on the
+  Mac only the peak is available, so it is the peak's growth.
+- A stencil or sprites value reads `-` when the band has no pack. The pack lines run first, before the math lines, so
+  the conversion is timed from cold.
 
 ## The parity fixture
 

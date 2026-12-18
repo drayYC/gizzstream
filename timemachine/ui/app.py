@@ -34,7 +34,7 @@ from timemachine.ui import adapters, menus
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Boot, Opening
 from timemachine.ui.input import GpioInput
-from timemachine.ui.prebuild import Builder, Prebuilt, SceneWarm
+from timemachine.ui.prebuild import ArtWarm, Builder, Prebuilt, SceneWarm
 from timemachine.ui.states import COUNTED, Controller, Tape
 from timemachine.wifi import setup as wifi_setup
 
@@ -332,6 +332,7 @@ class App:
         for key in [k for k in self._holders if k[1:] != (collection, date)]:
             self._holders.pop(key).cancel()
         self._holder("Landing", collection, date)
+        self.builder.queue(ArtWarm(collection))
 
     # ------------------------------------------------------------------ ui-app
 

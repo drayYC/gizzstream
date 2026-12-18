@@ -3163,10 +3163,10 @@ def test_prebuilt__the_landing_is_queued_at_the_play_dispatch_and_its_text_when_
     app, builder = pre_queue_rig()
     assert pre_queued(builder) == []
     select(app)
-    assert pre_queued(builder) == ["Landing"] and pre_text_views(builder, "Landing") == []  # no track yet: record frames
+    assert pre_queued(builder) == ["Landing", "Art pack"] and pre_text_views(builder, "Landing") == []  # no track yet: record frames
     app.controller.on_playing(pre_app_tape())
     app.tick()
-    assert pre_queued(builder) == ["Landing", "Opening"]  # the Opening's record and scene start with the show
+    assert pre_queued(builder) == ["Landing", "Art pack", "Opening"]  # the Opening's record and scene start with the show
     (view,) = pre_text_views(builder, "Landing")
     assert view.track == "Scarlet Begonias" and pre_text_views(builder, "Opening") == []
     assert len({id(p) for p in builder.queued if p.kind == "Landing"}) == 1  # the same holder, asked again
@@ -3178,10 +3178,10 @@ def test_prebuilt__the_opening_text_is_queued_3_s_before_the_ambient_delay_and_t
     app.controller.on_playing(pre_app_tape())
     app.clock.advance(6.9)
     app.tick()
-    assert pre_queued(builder) == ["Landing", "Opening"] and pre_text_views(builder, "Opening") == []
+    assert pre_queued(builder) == ["Landing", "Art pack", "Opening"] and pre_text_views(builder, "Opening") == []
     app.clock.advance(0.2)  # 7.1 s idle: delay less 3 s
     app.tick()
-    assert pre_queued(builder) == ["Landing", "Opening"]
+    assert pre_queued(builder) == ["Landing", "Art pack", "Opening"]
     assert [v.track for v in pre_text_views(builder, "Opening")] == ["Scarlet Begonias"]
     queued = len(builder.queued)
     app.clock.advance(2.0)
@@ -3189,7 +3189,7 @@ def test_prebuilt__the_opening_text_is_queued_3_s_before_the_ambient_delay_and_t
     assert len(builder.queued) == queued and app.controller.state == "playing"  # not asked twice
     app.clock.advance(1.0)  # 10.1 s: Ambient opens
     app.tick()
-    assert app.controller.state == "ambient" and pre_queued(builder) == ["Landing", "Opening", "Closing"]
+    assert app.controller.state == "ambient" and pre_queued(builder) == ["Landing", "Art pack", "Opening", "Closing"]
     opening = next(r for r in app.renderer.requests() if isinstance(r, fl_anim.Opening))
     assert opening.pre is next(p for p in builder.queued if p.kind == "Opening")  # the one it was built ahead as
 
@@ -3204,7 +3204,7 @@ def test_prebuilt__input_in_the_idle_spell_moves_the_opening_ask_to_the_new_spel
     app.handle(InputEvent("press", "play_pause", app.clock(), app.controller.screen))
     app.clock.advance(7.5)
     app.tick()
-    assert pre_queued(builder) == ["Landing", "Opening"]  # the holder of that show is the same one
+    assert pre_queued(builder) == ["Landing", "Art pack", "Opening"]  # the holder of that show is the same one
 
 
 def test_prebuilt__an_ambient_that_only_repeats_the_openings_hand_over_is_not_posted_and_the_opening_stays():

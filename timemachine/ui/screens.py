@@ -259,20 +259,29 @@ def scene_for(s, step=0, name=None):
     return viz.make_scene(name, s.collection, s.date, colors, track)
 
 
-def scene_frame(sc, t):
-    """One full-screen frame of a scene as an RGB image (undithered; `viz.to_panel` dithers at the end)."""
+def scene_frame(sc, t, overlay=None):
+    """One full-screen frame of a scene as an RGB image (undithered; `viz.to_panel` dithers at the end).
+
+    An `overlay` (the band's art) lays its stencil into the index image before the palette lookup and pastes its
+    sprites on the finished picture after the fog.
+    """
     idx = sc.frame(t)
-    return Image.fromarray(np.clip(viz.fog(sc, viz.smooth_rgb(sc, idx)), 0, 255).astype(np.uint8))
+    if overlay is not None:
+        idx = overlay.index(idx, t)
+    im = Image.fromarray(np.clip(viz.fog(sc, viz.smooth_rgb(sc, idx)), 0, 255).astype(np.uint8))
+    return im if overlay is None else overlay.paint(im, t)
 
 
-def ambient(s, t, sc=None, title=0.0):
+def ambient(s, t, sc=None, title=0.0, overlay=None):
     """S20 Ambient: full-screen art with a 3 px progress line; title is the 0..1 opacity of the caption.
+
+    The `overlay` is withheld while the caption shows, so the track's name is never read over the band's art.
 
     References: S20a-ambient, S20b-ambient-title, S20c-ambient-gizz.
     """
     acc = band(s.collection)[1]
     sc = sc or scene_for(s)
-    im = scene_frame(sc, t)
+    im = scene_frame(sc, t, overlay if title <= 0 else None)
     d = ImageDraw.Draw(im)
     if title > 0:
         cap = Image.new("RGBA", (W, H), (0, 0, 0, 0))
