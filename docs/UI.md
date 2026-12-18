@@ -1150,7 +1150,7 @@ log line.
 - `add <root> <Collection> <image> [stencil|sprite] [<frames>] [dark]` cuts the picture's background, writes the files
   and the `pack.json` entries (and an icon) only inside `<root>/<Collection>/`, and prints what it made. It refuses a
   name that is not a plain band folder name, and writes nothing. It also refuses an existing `pack.json` it cannot use
-  (not valid JSON, not an object, or `stencils` / `sprites` that is not a list): it prints
+  (not valid JSON, not an object, or `stencils` / `sprites` that is not a list, or an entry that is not an object): it prints
   `pack.json in <folder> is not valid; fix it or remove it`, exits 1 and writes nothing. A missing one starts a new pack.
 - `check <root>` lists, for each band folder, its stencils and sprites, its size and every problem, with `artpack`'s own
   reasons. Exit 0 when clean, 1 on any problem or when no band folder holds a `pack.json`. A root that is itself one

@@ -120,7 +120,7 @@ def _cannot_write(error):
 
 def _load_manifest(path, collection):
     """The pack.json at `path` ready to add to; a new one when the file is missing; None when it cannot be used
-    (unreadable, not JSON, not an object, or `stencils` / `sprites` that is not a list)."""
+    (unreadable, not JSON, not an object, or `stencils` / `sprites` that is not a list of objects)."""
     try:
         with open(path, encoding="utf-8") as f:
             manifest = json.load(f)
@@ -131,7 +131,8 @@ def _load_manifest(path, collection):
     if not isinstance(manifest, dict):
         return None
     for key in ("stencils", "sprites"):
-        if not isinstance(manifest.setdefault(key, []), list):
+        entries = manifest.setdefault(key, [])
+        if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
             return None
     return manifest
 

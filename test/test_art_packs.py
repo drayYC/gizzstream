@@ -950,6 +950,15 @@ def test_r9_save_broken_file_has_no_art(tmp_path):
     assert "art" not in json.loads(path.read_text())
 
 
+def test_r9_save_keeps_a_non_bool_art_as_written(tmp_path):
+    path = write_ui(tmp_path, {"art": "yes"})
+    loaded = settings.load(path)
+    assert loaded.art is True
+    loaded.tour = True
+    assert settings.save(loaded, path)
+    assert json.loads(path.read_text()) == {"art": "yes", "tour": True}
+
+
 def test_r9_save_keeps_owner_art(tmp_path):
     path = write_ui(tmp_path, {"art": False})
     loaded = settings.load(path)
@@ -1090,8 +1099,10 @@ def test_r10_add_refuses_what_it_cannot_use(tool, tmp_path, capsys):
     assert not root.exists()
 
 
-@pytest.mark.parametrize("text", ['{"pack": 1, "stencils": [],}', '["a", "b"]', '{"pack": 1, "sprites": "x"}'],
-                         ids=["trailing-comma", "json-list", "sprites-not-a-list"])
+@pytest.mark.parametrize("text", ['{"pack": 1, "stencils": [],}', '["a", "b"]', '{"pack": 1, "sprites": "x"}',
+                                  '{"pack": 1, "sprites": ["x"]}', '{"pack": 1, "stencils": [1]}'],
+                         ids=["trailing-comma", "json-list", "sprites-not-a-list", "sprite-entry-not-an-object",
+                              "stencil-entry-not-an-object"])
 def test_r10_add_refuses_a_pack_json_it_cannot_use(text, tool, tmp_path, capsys):
     # a missing pack.json starts a new one (the first add in the test above); one that exists but cannot be used is
     # left alone, and nothing is written beside it
@@ -1105,7 +1116,7 @@ def test_r10_add_refuses_a_pack_json_it_cannot_use(text, tool, tmp_path, capsys)
     assert (folder / "pack.json").read_text() == text
 
 
-def test_r10_add_refusing_a_bad_pack_json_makes_no_new_folder(tool, tmp_path):
+def test_r10_add_refusing_a_bad_pack_json_adds_no_files_beside_it(tool, tmp_path):
     root = tmp_path / "art"
     root.mkdir()
     assert tool.main(["add", str(root), "Phish", draw("clear", tmp_path / "a.png")]) == 0
@@ -1210,6 +1221,13 @@ def test_r11_bad_icon_reported(tool, tmp_path, capsys):
     assert tool.main(["check", str(root)]) == 1
     out = capsys.readouterr().out
     assert "    PROBLEM icon " in out and "Test: 0 stencils, 1 sprites" in out
+
+
+def test_r11_check_of_a_missing_root_is_one_plain_line(tool, tmp_path, capsys):
+    missing = tmp_path / "missing"
+    assert tool.main(["check", str(missing)]) == 1
+    assert capsys.readouterr().out == f"no band folder with a pack.json in {missing}\n"
+    assert not missing.exists()
 
 
 def test_r11_no_band_folder_exits_1(tool, tmp_path, capsys):
