@@ -33,15 +33,19 @@ DESIGN = os.path.join(REPO, "plans", "viz-scenes", "design")
 # ---------------------------------------------------------------- shared fixtures and helpers
 @pytest.fixture(autouse=True)
 def empty_home(tmp_path, monkeypatch):
-    """HOME is an empty temporary folder and the art caches are fresh, before and after each test."""
+    """HOME is an empty temporary folder, the art caches are fresh, no preview root is set and the pack reader's log
+    level is unset, before and after each test."""
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(artpack, "PREVIEW_ROOTS", None)
+    artpack.logger.setLevel(logging.NOTSET)
     artpack.clear()
     overlay.clear()
     yield home
     artpack.clear()
     overlay.clear()
+    artpack.logger.setLevel(logging.NOTSET)
 
 
 def png_bytes(size=(8, 8), color=(200, 40, 40, 255)):
@@ -277,6 +281,8 @@ DEAD = "GratefulDead"
 DEAD_DATE = (5, 8, 1977)
 R1_TIMES = (0, 9.9, 10.5, 11, 20, 38.5, 39.9, 44, 60, 77.9, 80, 90.5)
 R1_SCENES = sorted(overlay.SHIFT) + sorted(overlay.GLOW) + ["roses", "drip"]
+# roses draws nothing over itself; drip takes no stencil, only the sprites
+NO_INDEX_DRAWING, NO_PAINT_DRAWING = ("roses", "drip"), ("roses",)
 
 
 def clone(image):
@@ -289,7 +295,8 @@ def ambient_base(scene, idx):
 
 
 def run_both(ref, art, name, kind, times=R1_TIMES):
-    """Yield (t, port result, reference result) of `kind` ("index" or "paint") for one scene, in time order."""
+    """Yield (t, port result, reference result, input) of `kind` ("index" or "paint") for one scene, in time order.
+    The input is what both were given, untouched, so a caller can tell whether the overlay drew anything."""
     colors = theme.band(DEAD)[2]
     scene = viz.make_scene(name, DEAD, DEAD_DATE, colors)
     mine = overlay.Overlay(art, name, DEAD, DEAD_DATE)
@@ -297,10 +304,10 @@ def run_both(ref, art, name, kind, times=R1_TIMES):
     for t in times:
         idx = np.array(scene.frame(t))
         if kind == "index":
-            yield t, mine.index(idx.copy(), t), theirs.index(idx.copy(), t)
+            yield t, mine.index(idx.copy(), t), theirs.index(idx.copy(), t), idx
         else:
             base = ambient_base(scene, idx)
-            yield t, mine.paint(clone(base), t), theirs.paint(clone(base), t)
+            yield t, mine.paint(clone(base), t), theirs.paint(clone(base), t), base
 
 
 # ---------------------------------------------------------------- overlay: port parity with the design
@@ -312,14 +319,22 @@ def test_r1_tables_equal_reference(ref):
 
 @pytest.mark.parametrize("scene", R1_SCENES)
 def test_r1_index_matches_reference(scene, ref, dead_art):
-    for t, mine, theirs in run_both(ref, dead_art, scene, "index"):
+    drew = False
+    for t, mine, theirs, before in run_both(ref, dead_art, scene, "index"):
         assert mine.dtype == theirs.dtype and np.array_equal(mine, theirs), f"{scene} differs at t={t}"
+        drew = drew or not np.array_equal(mine, before)
+    if scene not in NO_INDEX_DRAWING:  # equal to a reference that draws nothing would prove nothing
+        assert drew, f"{scene}: the overlay changed no index frame"
 
 
 @pytest.mark.parametrize("scene", R1_SCENES)
 def test_r1_paint_matches_reference(scene, ref, dead_art):
-    for t, mine, theirs in run_both(ref, dead_art, scene, "paint"):
+    drew = False
+    for t, mine, theirs, before in run_both(ref, dead_art, scene, "paint"):
         assert mine.tobytes() == theirs.tobytes(), f"{scene} differs at t={t}"
+        drew = drew or mine.tobytes() != before.tobytes()
+    if scene not in NO_PAINT_DRAWING:
+        assert drew, f"{scene}: the overlay changed no painted frame"
 
 
 def test_r1_hard_lino_matches_reference(ref, dead_art):
@@ -627,6 +642,9 @@ def test_r5_only_ambient_passes_an_overlay(monkeypatch):
     closing = anim.Closing(SHOW).start({})
     for i in range(anim.CLOSING_FRAMES):
         closing.frame(i)
+    landing = anim.Landing(SHOW).start({})
+    for i in range(anim.LANDING_FRAMES):  # its late frames blend in the ambient picture, which must come without art
+        landing.frame(i)
     assert seen and all(ov is None for ov in seen)
     seen.clear()
     ambient = anim.Ambient(SHOW).start(shared)
@@ -816,7 +834,10 @@ def test_r8_slow_pack_no_long_render_frame(make_panel, fake_clock, monkeypatch, 
         builder.queue(held)
         assert started.wait(LIMIT)
         renderer.post(anim.Ambient(SHOW, 1, False, "swirl"))  # a visit made while the pack is converting
+        deadline = time.monotonic() + 5
         while not held.finished.is_set():
+            if time.monotonic() > deadline:
+                pytest.fail("the art warm-up did not finish within 5 s")
             drawn_step()
             time.sleep(0.005)
         assert held.finished.wait(LIMIT) and held.frames == {0: True}
@@ -918,11 +939,20 @@ def test_r9_false_no_stencil_or_parade():
     assert shared[anim.HOME][1].overlay is None and shared[anim.HOME][1].pending is False
 
 
-def test_r9_false_keeps_wallpapers_and_icon():
+def test_r9_false_keeps_wallpapers_and_icon(monkeypatch):
     settings.apply(settings.Settings(art=False))
     assert artpack.wallpaper_motifs(DEAD, "") and artpack.icon_mask(DEAD, 46, 30) is not None
-    roses = viz.make_scene("roses", DEAD, DEAD_DATE, theme.band(DEAD)[2])
-    assert roses.frame(0.0) is not None
+    asked = []
+    real = artpack.wallpaper_motifs
+    monkeypatch.setattr(artpack, "wallpaper_motifs", lambda *a: asked.append((a, real(*a))) or asked[-1][1])
+
+    def roses_frame():
+        return np.array(viz.make_scene("roses", DEAD, DEAD_DATE, theme.band(DEAD)[2]).frame(0.0))
+
+    off = roses_frame()
+    assert len(asked) == 1 and asked[0][0][0] == DEAD and asked[0][1]  # the band's own motifs were read, art off
+    settings.apply(settings.Settings(art=True))
+    assert np.array_equal(roses_frame(), off)  # and the picture is the one the art-on setting makes
 
 
 def test_r9_save_does_not_add_art(tmp_path):
@@ -1116,6 +1146,39 @@ def test_r10_add_refuses_a_pack_json_it_cannot_use(text, tool, tmp_path, capsys)
     assert (folder / "pack.json").read_text() == text
 
 
+@pytest.mark.parametrize("how", ["directory", "not-utf8", "permission-denied"])
+def test_r10_add_refuses_a_pack_json_it_cannot_read(how, tool, tmp_path, capsys, monkeypatch):
+    # the file is there but cannot be read as text: the same refusal, and it is neither replaced nor started over
+    root = tmp_path / "art"
+    folder = root / "Phish"
+    folder.mkdir(parents=True)
+    target = folder / "pack.json"
+    if how == "directory":
+        target.mkdir()
+    elif how == "not-utf8":
+        target.write_bytes(b"\xff\xfe\x00")
+    else:
+        target.write_text('{"pack": 1}')
+        real_open = open
+
+        def deny(file, *args, **kwargs):
+            if os.fspath(file) == str(target):
+                raise PermissionError(13, "Permission denied", str(target))
+            return real_open(file, *args, **kwargs)
+
+        monkeypatch.setattr("builtins.open", deny)
+    picture = draw("clear", tmp_path / "a.png")
+    assert tool.main(["add", str(root), "Phish", picture]) == 1
+    assert capsys.readouterr().out == f"pack.json in {folder} is not valid; fix it or remove it\n"
+    assert [p.name for p in folder.iterdir()] == ["pack.json"]  # nothing written beside it
+    if how == "directory":
+        assert target.is_dir() and list(target.iterdir()) == []
+    elif how == "not-utf8":
+        assert target.read_bytes() == b"\xff\xfe\x00"
+    else:
+        assert target.read_text() == '{"pack": 1}'
+
+
 def test_r10_add_refusing_a_bad_pack_json_adds_no_files_beside_it(tool, tmp_path):
     root = tmp_path / "art"
     root.mkdir()
@@ -1261,17 +1324,17 @@ def test_r11_reads_root_alone(tool, tmp_path, capsys, empty_home):
 
 def test_r11_main_restores_artpack_log_level(tool, tmp_path):
     logger = logging.getLogger(artpack.logger.name)
-    for before in (logging.NOTSET, logging.INFO):
-        logger.setLevel(before)
-        seen = []
-        original = tool.check
+    original = tool.check
+    try:
+        for before in (logging.NOTSET, logging.INFO):
+            logger.setLevel(before)
+            seen = []
 
-        def spy(root, _seen=seen, _original=original):
-            _seen.append(logger.level)
-            return _original(root)
+            def spy(root, _seen=seen):
+                _seen.append(logger.level)
+                return original(root)
 
-        tool.check = spy
-        try:
+            tool.check = spy
             assert tool.main(["check", str(clean_root(tmp_path))]) == 0
             assert seen == [logging.ERROR]
             assert logger.level == before
@@ -1281,19 +1344,21 @@ def test_r11_main_restores_artpack_log_level(tool, tmp_path):
             assert logger.level == before
             assert tool.main(["--help"]) == 0
             assert logger.level == before
-        finally:
-            tool.check = original
-    logger.setLevel(logging.NOTSET)
+    finally:
+        tool.check = original
+        logger.setLevel(logging.NOTSET)
 
 
 def test_r11_main_restores_the_log_level_when_a_command_raises(tool, tmp_path, monkeypatch):
     logger = logging.getLogger(artpack.logger.name)
-    logger.setLevel(logging.INFO)
     monkeypatch.setattr(tool, "check", lambda root: 1 / 0)
-    with pytest.raises(ZeroDivisionError):
-        tool.main(["check", str(tmp_path)])
-    assert logger.level == logging.INFO
-    logger.setLevel(logging.NOTSET)
+    try:
+        logger.setLevel(logging.INFO)
+        with pytest.raises(ZeroDivisionError):
+            tool.main(["check", str(tmp_path)])
+        assert logger.level == logging.INFO
+    finally:
+        logger.setLevel(logging.NOTSET)
 
 
 def test_r14_help_names_the_flow(tool, capsys, monkeypatch):
@@ -1319,6 +1384,45 @@ def test_r12_sheet_writes_png(tool, tmp_path, capsys):
         assert im.size[0] >= 2 * (viz.W + tool.GAP)
         assert im.getbbox() is not None
     assert artpack.PREVIEW_ROOTS is None
+
+
+def test_r12_sheet_first_tile_is_the_stencil_over_its_scene(tool, tmp_path):
+    # One band, one stencil: the first tile of the row is the first stencil scene at t=24, drawn by hand here and
+    # enlarged as the sheet does, and it is not the same scene drawn without the art.
+    root = clean_root(tmp_path)
+    out = tmp_path / "sheet.png"
+    assert tool.main(["sheet", str(root), str(out)]) == 0
+    band, date = "Phish", tool.SHEET_DATE
+    name = next(n for n in scenes.band_scenes(band) if n in overlay.SHIFT or n in overlay.GLOW)
+    pack = artpack.pack_for(band, (str(root), artpack.BUILTIN_ROOT))
+    art = overlay.prepare(pack)
+    over = overlay.Overlay(art, name, band, date)
+    over.stencils = [art.stencils[0]]
+
+    def tile(ov):
+        scene = viz.make_scene(name, band, date, theme.show_colors(band, date))
+        return viz.to_panel(screens.scene_frame(scene, 24.0, ov)).convert("RGB").resize(
+            (2 * viz.W, 2 * viz.H), Image.NEAREST)
+
+    with Image.open(out) as sheet:
+        box = (tool.GAP, tool.GAP, tool.GAP + 2 * viz.W, tool.GAP + 2 * viz.H)  # tile 0 of row 0, at x2
+        got = sheet.convert("RGB").crop(box)
+    assert got.tobytes() == tile(over).tobytes()
+    assert got.tobytes() != tile(None).tobytes()
+
+
+def test_r12_sheet_band_without_a_pack_is_one_row_of_bare_scenes(tool, tmp_path, capsys):
+    # pack.json is there but holds no usable pack ("pack": 2): the row is the scenes drawn from the band's own art
+    root = tmp_path / "art"
+    put_pack(root, "Nobody", {"pack": 2})
+    out = tmp_path / "sheet.png"
+    assert tool.main(["sheet", str(root), str(out)]) == 0
+    assert capsys.readouterr().out.strip() == f"wrote {out}"
+    bare = [n for n in scenes.band_scenes("Nobody") if n in overlay.BARE]
+    assert bare
+    with Image.open(out) as sheet:
+        assert sheet.size == (2 * len(bare) * (viz.W + tool.GAP), 2 * (viz.H + tool.GAP))
+        assert sheet.getbbox() is not None
 
 
 def test_sheet_unwritable_output_is_one_plain_line(tool, tmp_path, capsys):
@@ -1383,14 +1487,18 @@ def test_r12_sheet_resets_preview_after_error(tool, tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- the tool: push
 class RunRecorder:
-    """Stands in for subprocess.run: records each argv and answers with the next code (0 once they run out)."""
+    """Stands in for subprocess.run: records each argv and answers with the next code (0 once they run out).
+    Given `printed` (a function returning all that was printed so far), it also records, at the moment of each call,
+    the last `$ ` line printed: `shown[i]` is the line that was on screen when `calls[i]` ran."""
 
-    def __init__(self, codes=(), missing=()):
-        self.calls, self.codes, self.missing = [], list(codes), missing
+    def __init__(self, codes=(), missing=(), printed=None):
+        self.calls, self.codes, self.missing, self.printed, self.shown = [], list(codes), missing, printed, []
 
     def __call__(self, argv, **kwargs):
         assert isinstance(argv, list) and not kwargs  # a list, no shell, no check=True
         self.calls.append(argv)
+        if self.printed:
+            self.shown.append(([ln for ln in self.printed().splitlines() if ln.startswith("$ ")] or [None])[-1])
         if argv[0] in self.missing:
             raise FileNotFoundError(argv[0])
         return types.SimpleNamespace(returncode=self.codes.pop(0) if self.codes else 0)
@@ -1500,8 +1608,10 @@ def test_r13_bad_host_exits_2(tool, tmp_path, host):
 
 def test_r13_prints_each_command(tool, tmp_path, capsys):
     root = clean_root(tmp_path)
-    run = RunRecorder()
+    run = RunRecorder(printed=lambda: sys.stdout.getvalue())  # capsys's own stream, read without emptying it
     assert pushed(tool, root, run) == 0
+    assert len(run.calls) == 2
+    assert run.shown == ["$ " + shlex.join(c) for c in run.calls]  # each was printed before its program ran
     lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("$ ")]
     assert lines == ["$ " + shlex.join(c) for c in run.calls]
     assert lines[0].startswith("$ rsync -av --delete ") and lines[1].startswith("$ ssh gizz@box.local sudo -n ")

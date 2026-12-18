@@ -1596,15 +1596,16 @@ def test_pi_bench_screen_on_fakes(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))  # never the real ~/.screen_desc
     desc_file = tmp_path / ".screen_desc"
     # The math part is timed by the subprocess test above; here it is replaced so that five runs stay fast.
-    monkeypatch.setattr(bench, "run_math", lambda eng, rotation: ({"swirl": 1.0}, 2.0, 3.0))
+    order = []  # what main calls, in the order it calls them
+    monkeypatch.setattr(bench, "run_math", lambda eng, rotation: order.append("math") or ({"swirl": 1.0}, 2.0, 3.0))
     art_lines = [
         "first-frame ms: swirl=4",
         "overlay ms: stencil=5.00 sprites=6.00",
         "ambient picture ms: plain=7.0 stencil=8.0 sprites=9.0",
     ]
     packs_line = "art packs: 5 bands converted in 10 ms, +1.0 MB"
-    monkeypatch.setattr(bench, "run_art", lambda eng: art_lines)
-    monkeypatch.setattr(bench, "run_packs", lambda eng: packs_line)
+    monkeypatch.setattr(bench, "run_art", lambda eng: order.append("art") or art_lines)
+    monkeypatch.setattr(bench, "run_packs", lambda eng: order.append("packs") or packs_line)
     display_class = sys.modules["adafruit_rgb_display.st7735"].ST7735R
     assert not hasattr(display_class, "_block")  # the harness's display has none
     pushes = []
@@ -1624,6 +1625,7 @@ def test_pi_bench_screen_on_fakes(monkeypatch, tmp_path, capsys):
         patch.setattr(display_class, "_block", block, raising=False)
         for argv, desc, rotation, bgr in cases:
             pushes.clear()
+            order.clear()
             built = display_class.instances
             before = len(built)
             if desc is None:
@@ -1633,6 +1635,8 @@ def test_pi_bench_screen_on_fakes(monkeypatch, tmp_path, capsys):
             assert bench.main(argv, scene_seconds=0.05) == 0
             out = capsys.readouterr().out
             label = f"{argv} desc={desc!r}"
+            # the packs are converted before any scene is drawn, or the later scenes would convert them unseen
+            assert order == ["packs", "math", "art"], label
 
             assert len(built) == before + 1, label
             disp = built[-1]
@@ -1666,6 +1670,37 @@ def test_pi_bench_screen_on_fakes(monkeypatch, tmp_path, capsys):
                 assert re.fullmatch(r"\w+: \d+\.\d fps, worst \d+ ms", line), line
     assert not hasattr(display_class, "_block")  # removed again, so no other test sees it
     assert pushes  # the cases ran
+
+
+def test_pi_bench_run_art_for_a_band_with_no_pack(monkeypatch):
+    bench = load_bench(monkeypatch)
+    real = bench.load_engine()
+    # a band with no pack, and one scene so that the plain picture is the only thing drawn
+    eng = types.SimpleNamespace(
+        **{**vars(real), "artpack": types.SimpleNamespace(pack_for=lambda band: None),
+           "scenes": types.SimpleNamespace(SCENES={"swirl": None})})
+
+    def fixed_ms(fn, n=1):
+        fn(0)  # the picture is still drawn once, so a broken draw would fail here; the time is a fixed 2.0
+        return 2.0
+
+    monkeypatch.setattr(bench, "ms", fixed_ms)
+    first, overlay_line, ambient = bench.run_art(eng)
+    assert re.fullmatch(r"first-frame ms: swirl=\d+", first), first
+    assert overlay_line == "overlay ms: stencil=- sprites=-"
+    assert ambient == "ambient picture ms: plain=2.0 stencil=- sprites=-"
+
+
+def test_pi_bench_run_packs_never_reports_a_negative_growth(monkeypatch):
+    bench = load_bench(monkeypatch)
+    real = bench.load_engine()
+    eng = types.SimpleNamespace(
+        **{**vars(real), "artpack": types.SimpleNamespace(
+            BUILTIN_ROOT=real.artpack.BUILTIN_ROOT, clear=lambda: None, pack_for=lambda band: None)})
+    sizes = iter([100.0, 90.0])  # the process shrank while the packs were converted
+    monkeypatch.setattr(bench, "resident_mb", lambda: next(sizes))
+    line = bench.run_packs(eng)
+    assert re.fullmatch(r"art packs: 5 bands converted in \d+ ms, \+0\.0 MB", line), line
 
 
 def test_pi_bench_screen_on_fakes__rotations_differ():
