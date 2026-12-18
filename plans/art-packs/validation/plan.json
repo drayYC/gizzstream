@@ -1,0 +1,56 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "art-packs",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_art_packs.py has a passing test for each of R1 to R14, R16 and R17 and each case the spec names for R1, R3, R10 and R16, test_ui_engine.py's three pi_bench tests (R15) pass, none fail, none are skipped, and no test runs a real ssh or rsync",
+      "kind": "script",
+      "run": ["python3", "plans/art-packs/validation/v1-art-packs-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test passed from test/test_art_packs.py" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/art-packs/validation/v1-art-packs-tests-pass.py", "--xml", "plans/art-packs/validation/v1-planted-pass.xml"],
+        "from": "synthetic"
+      },
+      "timeout_s": 1560
+    },
+    {
+      "id": "H1",
+      "title": "Speed and memory: every scene 19.5 fps or better, ambient picture with stencil and with sprites 6 ms or less, and the art packs line, on unit 1",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1 (Wi-Fi \"This One\", Sonos room \"Office\"), on the build branch, once the pull request for build/art-packs is open and before you merge it. Run the checks in order, H1 to H4; H1 puts the build branch on the box. Record each result in the build session (`record art-packs H1 pass` or `record art-packs H1 fail`) or from a Terminal tab. If a command reports an error, stop and report what it says. Use Menu > Restart, never pull the power. Needs: sudo over SSH, the box. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/art-packs && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/art-packs\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. No installer re-run is needed (no service change). (3) On the Pi run `sudo systemctl stop timemachine`. (4) On the Pi run `cd ~/gizzstream && ~/tm-env/bin/python tools/pi_bench.py --screen`. (5) On the Pi run `sudo systemctl start timemachine`. (6) Paste the last block that step 4 printed into the build session.",
+        "pass_when": "In the last block of `tools/pi_bench.py --screen`: every scene is at 19.5 fps or better; the `ambient picture ms` line shows `stencil` and `sprites` at 6 ms or less; the `art packs` line is there."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "Stencil and parade: on 5/8/1977 a mark fades in and out of the ambient scene and a row of small pictures crosses near the bottom, with no stutter",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1 (the box runs build/art-packs). At the box. Record the result in the build session (`record art-packs H2 pass` or `record art-packs H2 fail`) or from a Terminal tab. (1) Play 5/8/1977 (Grateful Dead). (2) Leave the controls alone for 45 s so that ambient comes up. Any button closes ambient, so just watch. (3) Watch for about 80 s from when the scene comes on: about 10 s in, then about 40 s, 44 s and 78 s.",
+        "pass_when": "About 10 s after the scene comes on, a mark (yours or a rose, bolt or turtle) fades in filled with the scene's shifted colors, holds, and fades out at about 40 s; from about 44 s a row of small pictures crosses near the bottom and is gone by about 78 s. Neither covers the progress line. No stutter at any point."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "art off: with `art` false in ui.json there is no mark and no parade in ambient; with `art` true they are back",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2. Needs: sudo over SSH, the box. Record the result in the build session (`record art-packs H3 pass` or `record art-packs H3 fail`) or from a Terminal tab. The service is stopped first, so the app cannot save over the edit. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run `sudo systemctl stop timemachine && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.gizzstream/ui.json\");d=json.load(open(p)) if os.path.exists(p) else {};d[\"art\"]=False;json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl start timemachine`. (3) At the box, play a show, leave the controls alone for 45 s so that ambient comes up, and watch it for 80 s. (4) On the Pi run the same line as step 2 with `True` in place of `False`: `sudo systemctl stop timemachine && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.gizzstream/ui.json\");d=json.load(open(p)) if os.path.exists(p) else {};d[\"art\"]=True;json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl start timemachine`. (5) At the box, let ambient come up again and watch it for 80 s.",
+        "pass_when": "In step 3, for 80 s of ambient: no mark and no parade; the scenes run as before. In step 5 the mark and the parade are back."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "The Mac tool: check lists five bands with no problems, sheet shows your images over each band's scenes, add writes a sprite and a stencil, and push checks, syncs and restarts the box with your art in ambient",
+      "kind": "human",
+      "human": {
+        "look_at": "On the Mac and unit 1, after H3. Needs: Terminal on the Mac (not SSH: the Desktop paths are on the Mac), sudo over SSH (push restarts the box), the box. Record the result in the build session (`record art-packs H4 pass` or `record art-packs H4 fail`) or from a Terminal tab. (1) In Terminal on the Mac run `cd ~/dev/gizzstream && ~/.venvs/gizzstream/bin/python tools/art_pack.py check ~/Desktop/gizzcast_images/gizz-art`. (2) Run `~/.venvs/gizzstream/bin/python tools/art_pack.py sheet ~/Desktop/gizzcast_images/gizz-art ~/Desktop/sheet.png` and open ~/Desktop/sheet.png. (3) Try `add` on a copy, not your folder: run `cp -R ~/Desktop/gizzcast_images/gizz-art /tmp/art-try && ~/.venvs/gizzstream/bin/python tools/art_pack.py add /tmp/art-try GratefulDead <any picture>`, with the path of any picture in place of `<any picture>`. (4) Run `~/.venvs/gizzstream/bin/python tools/art_pack.py push ~/Desktop/gizzcast_images/gizz-art drayensor@timemachine1.local`. (5) At the box, once it is back, play a show and let ambient come up.",
+        "pass_when": "Step 1 lists five bands and exits with no PROBLEM lines. The sheet shows your images over each band's scenes. Step 3 writes a sprite and a stencil. Step 4 checks, syncs and restarts the box, and the box comes back with your art in ambient."
+      }
+    }
+  ]
+}

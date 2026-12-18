@@ -1,0 +1,32 @@
+# Review findings: art-packs (Phase 6, code)
+
+One mason:reviewer on the diff 49497354..9247636 (-w and plain), spec, plan, amendments 1-28. Static review.
+
+VERDICT: PASS with fixes. No blockers; one MAJOR and several MINOR. Render-thread rules, write confinement to `<root>/<Collection>/` and the `push` argv hold. Round-one spec-review fixes 1-9 are all in the code.
+
+## Findings
+
+1. MAJOR, medium. `test/test_art_packs.py:1943-1958` (`test_r17_no_new_art_files`, git half). The "no image added" half reads `git status --porcelain --untracked-files=all` of the working tree: after a commit or in a clean checkout it passes vacuously (a committed PNG is never seen); on a dirty tree any untracked PNG under `plans/` or `test/` fails the suite; with no `.git` it raises `CalledProcessError`. Recommendation: drop the git half; keep the on-disk count (22 PNG, 5 `pack.json`, 27 files), the `setup.py` list equality and the band folder list. [fixed]
+2. MINOR, medium. `tools/art_pack.py` manifest load in `add`. Any `OSError`/`ValueError` reading `pack.json` silently starts a fresh manifest that is written over the file: an owner's hand-edited `pack.json` with a trailing comma loses every earlier entry with no message. Valid JSON that is not an object, or non-list `stencils`/`sprites`, ends in an `AttributeError` traceback (for non-list `sprites`, after the PNG is saved). Recommendation: if `pack.json` exists but is not an object with list fields, print one plain line, exit 1, write nothing. [fixed: owner ruling (AMENDMENTS 30): an existing unusable pack.json prints `pack.json in <folder> is not valid; fix it or remove it`, exit 1, nothing written; a missing one still starts new]
+3. MINOR, medium. `tools/art_pack.py` rsync argv in `push`. `rsync -av --delete <root>/` sends every file under `<root>` (`.DS_Store`, source pictures, non-band folders), not just checked band folders; `--delete` mirrors that; `check`'s "total KB on the card" is not what lands on the card. Recommendation: exclude dotfiles or push per band folder, or at least say so in the docs. [fixed: docs/UI.md says push copies everything under <root> and --delete mirrors it; argv unchanged, pinned by spec §4]
+4. MINOR, medium. `tools/art_pack.py` `sheet` and `add` writes. `sheet` draws a pack with bad entries and prints nothing about them (the logger is at ERROR because `check` prints problems, but `sheet` does not run `check`). `sheet`/`add` let `OSError` escape as a traceback when the output cannot be written (contract: "1 refused or failed (one plain line says why)"). Recommendation: `sheet` prints a one-line problem count or points to `check`; catch `OSError` around writes, one plain line, exit 1. [fixed: OSError in add and sheet prints `cannot write <path>: <reason>`, exit 1, tested; the sheet problem-count line was not added, because spec §3.8 pins sheet's output to `wrote <out>`]
+5. MINOR, high. `test/test_art_packs.py:1` module docstring "Art packs (visualizer pass 2, build 2): ..." is a plan reference. Recommendation: say what the file tests. [fixed]
+6. MINOR, high. Missing doc lines: `prebuild.ArtWarm.build`/`.missing`/`.cancel`/`.cancelled` (sibling `SceneWarm` has them; `build` should say it reads the pack, makes the tables, runs on `ui-prebuild`); `overlay.set_enabled`/`enabled`/`Art.__init__` (`set_enabled` is the `art` switch). [fixed]
+7. MINOR, medium. AMENDMENTS 19, 20, 21 vs BRIEF ruling 9 ("the reference `add`, as is"): strict extra words (exit 2), resize cap `min(512*frames, MAX_SIDE)`, `no stencil:` line for frames > 1. Judged defensible; recorded, not owner-approved against a brief ruling; R10 covers frames=1 only. Recommendation: list as deliberate deviations; no code change. [rejected: no code change; listed in REPORT.md as deliberate deviations]
+8. INFO, medium. Timing: `test_r8_prepared_returns_while_prepare_builds` asserts 50 ms wall time (spec's figure) for two dict lookups; rare flake on a loaded box. `test_r8_slow_pack_no_long_render_frame` (0.25 s vs a 0.5 s planted wait) acceptable. R16 best-of-5 ratio with a drawn-something guard is correct. [rejected: 50 ms is the spec's own figure]
+9. INFO, medium. `docs/ARCHITECTURE.md` "Art overlay" bullet is one long line repeating `docs/UI.md` (and IMPLEMENTATION.md again); trim to the fact and a pointer. `tools/art_pack.py` 414 lines, `test/test_art_packs.py` 1572 lines vs the 300-line guideline (spec set one file each; optional). `prebuild.py` `SceneWarm.build` has two separate `from timemachine.ui import` lines that can be one. [fixed: bullet trimmed with a pointer to UI.md; imports merged; files not split, since the spec sets one file each]
+
+## Checked, no finding
+
+- "Nothing happened" tests can fail (`RunRecorder`, `peek_reads_no_disk`, `bad_collection_writes_nothing`).
+- Docs match the code on pack.json limits, the clock table, the `art` default, `push` order and exit codes, the four bench lines; `docs/UI.md` keeps one python block.
+- `PREVIEW_ROOTS` is reset after an error in `preview()` and `sheet`, and tested.
+
+## Re-review
+
+One mason:reviewer on the fix diff only (uncommitted changes on 9247636: findings 1-6, 9 and the owner's ruling on 2). Static.
+
+VERDICT: PASS with fixes. No blockers. Findings 1, 2 (matches the owner's ruling: message, exit 1, check before any write, missing file starts new), 3, 4, 5, 6, 9 confirmed resolved; 7 and 8 rejected with no code change, agreed. `docs/UI.md` keeps one python block; the new `add` sentence matches `_load_manifest`; no plan IDs in code; nothing outside the fixes changed; the new tests can fail.
+
+1. MINOR, medium. `tools/art_pack.py:189`, `:201` (`s.get("file")` filters) with `_load_manifest` `:131-136`. `_load_manifest` accepts lists whose entries are not objects (`{"sprites": ["x"]}`, `{"stencils": [1]}`); the comprehension raises `AttributeError` after the sprite PNG is saved (line 184): a traceback and a stray file, against "refuse, exit 1, nothing written". Recommendation: return None unless every `stencils`/`sprites` entry is a dict; add a case `'{"pack": 1, "sprites": ["x"]}'` to the refusal test. [fixed: Phase 9; `_load_manifest` requires every entry to be an object; two refusal cases added; reviewed in Phase 10]
+2. INFO, high. `test/test_art_packs.py:1104` `test_r10_add_refusing_a_bad_pack_json_makes_no_new_folder`: the name promises "no new folder", but it checks no new files beside a bad pack.json. Recommendation: rename (optional). [fixed: renamed `..._adds_no_files_beside_it` in Phase 9]
