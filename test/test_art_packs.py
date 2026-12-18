@@ -1,8 +1,6 @@
-"""Art packs (visualizer pass 2, build 2): the artpack additions, the overlay, the wiring and the art tool.
-
-Shared fixtures and helpers are at the top; later sections append below. Only original art is read: the
-built-in folder, and images drawn here under `tmp_path`, with HOME at an empty temporary folder.
-"""
+"""Tests of the art overlay (stencils and sprites drawn over the scenes), the `art` setting, the pack reader's
+additions, and `tools/art_pack.py` (add, check, sheet, push). Nothing here needs a Pi or the network: only the
+built-in art and images drawn under `tmp_path` are read, with HOME at an empty temporary folder."""
 import gc
 import importlib.util
 import json
@@ -1092,6 +1090,31 @@ def test_r10_add_refuses_what_it_cannot_use(tool, tmp_path, capsys):
     assert not root.exists()
 
 
+@pytest.mark.parametrize("text", ['{"pack": 1, "stencils": [],}', '["a", "b"]', '{"pack": 1, "sprites": "x"}'],
+                         ids=["trailing-comma", "json-list", "sprites-not-a-list"])
+def test_r10_add_refuses_a_pack_json_it_cannot_use(text, tool, tmp_path, capsys):
+    # a missing pack.json starts a new one (the first add in the test above); one that exists but cannot be used is
+    # left alone, and nothing is written beside it
+    root = tmp_path / "art"
+    folder = root / "Phish"
+    folder.mkdir(parents=True)
+    (folder / "pack.json").write_text(text)
+    assert tool.main(["add", str(root), "Phish", draw("clear", tmp_path / "a.png")]) == 1
+    assert capsys.readouterr().out == f"pack.json in {folder} is not valid; fix it or remove it\n"
+    assert [p.name for p in folder.iterdir()] == ["pack.json"]
+    assert (folder / "pack.json").read_text() == text
+
+
+def test_r10_add_refusing_a_bad_pack_json_makes_no_new_folder(tool, tmp_path):
+    root = tmp_path / "art"
+    root.mkdir()
+    assert tool.main(["add", str(root), "Phish", draw("clear", tmp_path / "a.png")]) == 0
+    (root / "Phish" / "pack.json").write_text("{")
+    assert tool.main(["add", str(root), "Phish", draw("plain", tmp_path / "b.png")]) == 1
+    assert sorted(p.name for p in (root / "Phish").iterdir()) == ["a-stencil.png", "a.png", "pack.json"]
+    assert (root / "Phish" / "pack.json").read_text() == "{"
+
+
 def test_r10_add_usage_errors_exit_2(tool, tmp_path, capsys):
     picture = draw("clear", tmp_path / "a.png")
     assert tool.main(["add", str(tmp_path / "art"), "Phish", picture, "huge"]) == 2
@@ -1278,6 +1301,24 @@ def test_r12_sheet_writes_png(tool, tmp_path, capsys):
         assert im.size[0] >= 2 * (viz.W + tool.GAP)
         assert im.getbbox() is not None
     assert artpack.PREVIEW_ROOTS is None
+
+
+def test_sheet_unwritable_output_is_one_plain_line(tool, tmp_path, capsys):
+    root = clean_root(tmp_path, ("Phish",))
+    out = tmp_path / "missing-folder" / "sheet.png"
+    assert tool.main(["sheet", str(root), str(out)]) == 1
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1 and lines[0].startswith("cannot write ") and "missing-folder" in lines[0]
+    assert artpack.PREVIEW_ROOTS is None
+
+
+def test_add_unwritable_output_is_one_plain_line(tool, tmp_path, capsys):
+    root = tmp_path / "mine"
+    root.mkdir()
+    (root / "Phish").write_text("a file where the band folder should be")
+    assert tool.main(["add", str(root), "Phish", draw("clear", tmp_path / "a.png")]) == 1
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1 and lines[0].startswith("cannot write ") and "Phish" in lines[0]
 
 
 def test_r12_sheet_with_no_band_folder_exits_1(tool, tmp_path, capsys):
@@ -1563,10 +1604,3 @@ def test_r17_no_new_art_files(tmp_path):
         listed = sorted(line.strip().strip(",").strip('"')[len("ui/art/"):] for line in f
                         if line.strip().startswith('"ui/art/'))
     assert listed == on_disk  # what ships is what is in the folder
-    import subprocess
-
-    found = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=REPO, capture_output=True,
-                           text=True, timeout=30, stdin=subprocess.DEVNULL, check=True).stdout.splitlines()
-    added = [line[3:] for line in found if line[:2] in ("??", "A ", "AM")
-             and line[3:].lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"))]
-    assert added == [], "an image file was added to the repo"

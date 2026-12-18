@@ -245,9 +245,7 @@ class SceneWarm:
 
     def build(self, i, ctx):
         """Make the scene and its first frame, and keep it unless the holder was cancelled meanwhile."""
-        from timemachine.ui import anim
-
-        from timemachine.ui import overlay
+        from timemachine.ui import anim, overlay
 
         scene = anim.warmed_scene(self.show, self.step, self.name or None)
         if not self.cancelled:
@@ -286,18 +284,22 @@ class ArtWarm:
 
     @property
     def cancelled(self):
+        """True once the pack is no longer wanted."""
         return self._cancelled.is_set()
 
     def missing(self):
+        """The one frame number still to build, or none when it is done or cancelled."""
         return [] if self.cancelled or 0 in self.frames else [0]
 
     def build(self, i, ctx):
+        """Read the band's pack and make its fade tables; runs on `ui-prebuild`, never on the render thread."""
         from timemachine.ui import overlay
 
         overlay.warm(self.collection)
         self.frames[0] = True
 
     def cancel(self):
+        """The pack is not wanted: build no more and keep nothing."""
         self._cancelled.set()
         self.frames.clear()
 

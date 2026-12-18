@@ -40,6 +40,7 @@ class Art:
     "file"; `sprites` is the Pack's own list. Read only."""
 
     def __init__(self, pack, stencils):
+        """`stencils` are the pack's stencils already converted, each with its fade tables."""
         self.pack, self.stencils, self.sprites = pack, stencils, pack.sprites
 
 
@@ -79,11 +80,13 @@ def warm(collection):
 
 
 def set_enabled(on):
+    """The `art` setting's switch: off means no stencils and no parades (wallpapers and the icon stay)."""
     global _enabled
     _enabled = bool(on)
 
 
 def enabled():
+    """Whether stencils and parades are drawn."""
     return _enabled
 
 

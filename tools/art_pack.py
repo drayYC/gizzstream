@@ -113,9 +113,39 @@ def _to_stencil(im, lines="black"):
     return Image.fromarray(out, "RGBA"), how
 
 
+def _cannot_write(error):
+    print(f"cannot write {error.filename or 'the output'}: {error.strerror or error}")
+    return 1
+
+
+def _load_manifest(path, collection):
+    """The pack.json at `path` ready to add to; a new one when the file is missing; None when it cannot be used
+    (unreadable, not JSON, not an object, or `stencils` / `sprites` that is not a list)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            manifest = json.load(f)
+    except (FileNotFoundError, NotADirectoryError):  # no pack.json; a file in the folder's place fails later, as a write
+        return {"pack": 1, "title": "My " + collection + " art", "stencils": [], "sprites": []}
+    except (OSError, ValueError):
+        return None
+    if not isinstance(manifest, dict):
+        return None
+    for key in ("stencils", "sprites"):
+        if not isinstance(manifest.setdefault(key, []), list):
+            return None
+    return manifest
+
+
 def add(root, collection, image_path, kind="both", frames=1, lines="black"):
     """Take any image into a band's pack: cut its background, trim it, size it, write the stencil and sprite
     files and their pack.json entries. Writes only inside <root>/<collection>/. Returns the exit code."""
+    try:
+        return _add(root, collection, image_path, kind, frames, lines)
+    except OSError as error:  # the reads are caught where they happen; this is a file that could not be written
+        return _cannot_write(error)
+
+
+def _add(root, collection, image_path, kind, frames, lines):
     from PIL import Image
 
     from timemachine.ui import artpack
@@ -135,6 +165,11 @@ def add(root, collection, image_path, kind="both", frames=1, lines="black"):
         print("nothing left after the background was cut: is the picture on a plain background?")
         return 1
     folder = os.path.join(root, collection)
+    manifest_path = os.path.join(folder, "pack.json")
+    manifest = _load_manifest(manifest_path, collection)
+    if manifest is None:  # before anything is written: a pack.json that cannot be used is the owner's to fix
+        print(f"pack.json in {folder} is not valid; fix it or remove it")
+        return 1
     os.makedirs(folder, exist_ok=True)
     name = "".join(ch if ch.isalnum() else "-" for ch in os.path.splitext(os.path.basename(image_path))[0].lower()).strip("-") or "art"
     if frames == 1:
@@ -143,14 +178,6 @@ def add(root, collection, image_path, kind="both", frames=1, lines="black"):
     if max(im.size) > side:
         k = side / max(im.size)
         im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
-    manifest_path = os.path.join(folder, "pack.json")
-    try:
-        with open(manifest_path, encoding="utf-8") as f:
-            manifest = json.load(f)
-    except (OSError, ValueError):
-        manifest = {"pack": 1, "title": "My " + collection + " art", "stencils": [], "sprites": []}
-    manifest.setdefault("stencils", [])
-    manifest.setdefault("sprites", [])
     if kind in ("both", "sprite"):
         file = name + ".png"
         keep = im
@@ -288,7 +315,10 @@ def sheet(root, out_path):
         for i, tile in enumerate(row):
             im.paste(tile, (i * (viz.W + GAP) + GAP // 2, j * (viz.H + GAP) + GAP // 2))
     out_path = os.path.expanduser(out_path)
-    im.resize((im.width * 2, im.height * 2), Image.NEAREST).save(out_path)
+    try:
+        im.resize((im.width * 2, im.height * 2), Image.NEAREST).save(out_path)
+    except OSError as error:
+        return _cannot_write(error)
     print(f"wrote {out_path}")
     return 0
 

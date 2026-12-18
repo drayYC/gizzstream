@@ -1149,7 +1149,9 @@ log line.
 
 - `add <root> <Collection> <image> [stencil|sprite] [<frames>] [dark]` cuts the picture's background, writes the files
   and the `pack.json` entries (and an icon) only inside `<root>/<Collection>/`, and prints what it made. It refuses a
-  name that is not a plain band folder name, and writes nothing.
+  name that is not a plain band folder name, and writes nothing. It also refuses an existing `pack.json` it cannot use
+  (not valid JSON, not an object, or `stencils` / `sprites` that is not a list): it prints
+  `pack.json in <folder> is not valid; fix it or remove it`, exits 1 and writes nothing. A missing one starts a new pack.
 - `check <root>` lists, for each band folder, its stencils and sprites, its size and every problem, with `artpack`'s own
   reasons. Exit 0 when clean, 1 on any problem or when no band folder holds a `pack.json`. A root that is itself one
   pack is not read.
@@ -1165,7 +1167,9 @@ ssh <user@host> sudo -n systemctl restart --no-block timemachine.service
 
   `--delete` only ever targets `.gizzstream/art/`, never `.gizzstream/`, which holds `ui.json` and the updater's files.
   A failed rsync stops before the restart. If the restart is refused it prints one line pointing to Menu > Restart and
-  exits 1. `--dry-run` adds `-n` and skips the restart.
+  exits 1. `--dry-run` adds `-n` and skips the restart. Push copies everything under `<root>` (hidden files and other
+  folders too) and `--delete` makes the box's `art/` folder match it, so keep only band folders in `<root>`; `check`'s
+  total counts only band folders.
 
 Exit codes: 0 done, 1 refused or failed (one plain line says why), 2 the command line is wrong. A bare call or `--help`
 prints the flow in plain English.
