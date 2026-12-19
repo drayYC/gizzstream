@@ -72,3 +72,6 @@ for a new path, its `release:` line for the owner to approve.
    a screen the box cannot draw. No release line.
 28. R2 (code review fix). `on_loaded` waits only in `loading` or `collecting`, as R2 says; in any other state the Dial
    opens at once as before. A load that ended under Wi-Fi "Joined" left the box on Loading for good. No release line.
+29. R7, R10, section 2 (owner answer, 2026-12-19: "Yes"). The existing reference `S20b-ambient-title.png` is replaced:
+   it was saved with three cut wallpaper dots, which R7 makes whole (24 pixels, nothing else differs). It is the one
+   exception to "no existing PNG changes". `test/` is already released. No release line.
