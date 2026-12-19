@@ -70,3 +70,5 @@ for a new path, its `release:` line for the owner to approve.
 27. R10 (orchestrator decision, T8). Both Dial references use the combined footer: S04g on a one-band date, S04h on a
    two-band date. A two-band date always comes with more than one band loaded, so `2 BANDS` over a one-band footer is
    a screen the box cannot draw. No release line.
+28. R2 (code review fix). `on_loaded` waits only in `loading` or `collecting`, as R2 says; in any other state the Dial
+   opens at once as before. A load that ended under Wi-Fi "Joined" left the box on Loading for good. No release line.

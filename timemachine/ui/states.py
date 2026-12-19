@@ -308,7 +308,9 @@ class Controller:
         if saved_date is not None:
             model.set_date(saved_date)
             iso = model.fmtdate()
-            if self.facts_known is not None and model.tape_available() and not self._facts_read(iso):
+            # Only Loading or Collecting waits: a screen that holds the box (Wi-Fi setup, a notice) is left as before
+            if (self.state in ("loading", "collecting") and self.facts_known is not None and model.tape_available()
+                    and not self._facts_read(iso)):
                 # Nothing else asks for the facts while no Dial is drawn, so the hold asks, or it would always run out
                 self.lookup(iso, model.shownum)
                 self._dial_wait = (iso, self.clock() + DIAL_WAIT)

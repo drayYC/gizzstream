@@ -1825,3 +1825,48 @@ def test_r10_the_screen_names_and_docstrings_list_the_new_pictures():
     assert "S04g-dial-all-bands, S04h-dial-two-bands" in fp_screens.dial.__doc__
     assert "S22a-this-day, S22b-this-day-scrolled" in fp_screens.main_menu.__doc__
     assert "S24a-band-pick" in fp_screens.main_menu.__doc__
+
+
+# --- r2: a load that finishes while Wi-Fi setup still holds the screen ------------------------------------------
+
+def fp_setup_rig():
+    """A box with no network at start-up whose setup began by itself, with `facts_known` given."""
+    facts, renderer, clock = FpFacts(), RecordingRenderer(), AppClock()
+    settings = types.SimpleNamespace(seen_dial_hint=True, visuals=True, ambient_delay_s=45, bands={})
+    ctl = states.Controller(renderer, clock, facts.lookup, settings, today=lambda: datetime.date(2026, 5, 8),
+                            tapes_of=menu_tapes_of, facts_known=facts.known)
+    ctl.on_wifi("setup", "Box", ((1, 0), (0, 1)), "boot")
+    return ctl, renderer, clock, facts
+
+
+@pytest.mark.parametrize("facts_come", [True, False])
+def test_r2_a_load_that_ends_during_joined_opens_the_dial_and_it_stays(facts_come):
+    ctl, renderer, clock, facts = fp_setup_rig()
+    ctl.on_wifi("joined", "HomeNet")
+    ctl.on_ip("192.168.1.9")
+    fp_load(ctl)
+    assert ctl.state == "dial"
+    if facts_come:
+        facts.read["1972-05-08"] = "The Hall"
+        ctl.on_facts("1972-05-08")
+    fp_step(ctl, clock, 3.5)  # past "Joined ...", past the wait
+    assert ctl.state == "dial"
+    fp_step(ctl, clock, 60.0)
+    assert ctl.state == "dial"
+
+
+@pytest.mark.parametrize("facts_come", [True, False])
+def test_r2_a_load_that_ends_during_the_setup_notice_opens_the_dial_and_it_stays(facts_come):
+    ctl, renderer, clock, facts = fp_setup_rig()
+    ctl.on_wifi("refused", "boot", "install")
+    assert ctl.state == "notice"
+    ctl.on_ip("192.168.1.9")
+    fp_load(ctl)
+    assert ctl.state == "dial"
+    if facts_come:
+        facts.read["1972-05-08"] = "The Hall"
+        ctl.on_facts("1972-05-08")
+    fp_step(ctl, clock, 5.0)  # past the notice and the wait
+    assert ctl.state == "dial"
+    fp_step(ctl, clock, 60.0)
+    assert ctl.state == "dial"
