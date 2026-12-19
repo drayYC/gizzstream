@@ -27,6 +27,7 @@ class Jack:
 
     def __init__(self):
         self.calls, self.play_kwargs, self.pos, self.core = [], [], 0, False  # `core` is core-idle: an Exception in it is raised on a read
+        self.playlist = [None] * 3  # the adapter clamps a jump to its length; Rig sizes it to the show
 
     def insert_tape(self, tape):
         self.calls.append(("insert_tape", tape.identifier))
@@ -131,6 +132,7 @@ class Rig:
                             state_path=str(tmp_path / "etree_state.json"))
         self.app._archive = Archive(tracks)
         self.app._adapter = adapters.PlayerAdapter(self.jack)
+        self.jack.playlist = [None] * tracks
         self.ctl = self.app.controller
         self.seen = []  # every message the app took, by kind and first argument
         receive = self.app._receive
@@ -410,11 +412,13 @@ def test_minus_one_on_track_4_of_10_is_ignored(tmp_path):
 def test_a_minus_one_ignored_during_a_jump_to_the_last_track_ends_the_show_at_the_next_position(tmp_path):
     rig = Rig(tmp_path, tracks=10)
     rig.skip_to_last(9)
+    plays = len(rig.jack.named("play"))  # the show's own start
     rig.position(9)
     rig.recv("track", -1)  # the one -1 of this end comes while the jump is in flight
     assert not rig.ended
     rig.pump()  # the jump returns
-    assert rig.jack.named("jump_to") == [("jump_to", 9)] and not rig.ended
+    assert rig.jack.named("_set_property") == [("_set_property", "playlist-pos", 9)] and not rig.ended
+    assert rig.jack.named("jump_to") == [] and len(rig.jack.named("play")) == plays
     rig.jack.pos = -1
     rig.position(-1, pos=None)  # mpv has nothing to read: no time, track -1
     assert rig.ended
@@ -523,13 +527,17 @@ def test_execute_of_a_jump_and_a_seek_after_the_end_does_nothing(rig):
     rig.app.execute(("jump_to", 1))
     rig.app.execute(("seek", 30))
     assert rig.jack.named("jump_to") == [] and rig.jack.named("fseek") == []
+    assert rig.jack.named("_set_property") == [] and rig.jack.named("seek") == []  # the jump now goes out as these
 
 
 def test_a_jump_and_a_seek_on_a_playing_jack_still_reach_it(rig):
     rig.jack.pos = 1
+    plays = len(rig.jack.named("play"))  # the show's own start
     rig.app.execute(("jump_to", 2))
     rig.app.execute(("seek", 30))
-    assert rig.jack.named("jump_to") == [("jump_to", 2)] and rig.jack.named("fseek") == [("fseek", 30)]
+    assert rig.jack.named("_set_property") == [("_set_property", "playlist-pos", 2)]
+    assert rig.jack.named("jump_to") == [] and len(rig.jack.named("play")) == plays
+    assert rig.jack.named("fseek") == [("fseek", 30)]
 
 
 def saved(rig):
@@ -705,10 +713,10 @@ def waited_within_the_limit(world):
     assert world.clock() - 1000.0 <= adapters.PLAY_WAIT * len(world.jack.waits)
 
 
-def test_a_jump_to_returns_when_the_sound_never_starts(gd):
+def test_a_jump_to_does_not_wait_for_the_sound(gd):
     gd.adapter.jump_to(4)
-    assert ("playlist-pos", 4) in gd.jack.moves
-    waited_within_the_limit(gd)
+    assert gd.jack.moves == [("playlist-pos", 4)]
+    assert gd.jack.waits == [] and gd.clock() == 1000.0
 
 
 def test_a_seek_returns_when_the_sound_never_starts(gd):

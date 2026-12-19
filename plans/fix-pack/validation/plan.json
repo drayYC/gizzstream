@@ -1,0 +1,74 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "fix-pack",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_fix_pack.py has a passing test for each of R1 to R10, the three new references (S04g, S04h, S24a) pass in test_ui_screens.py with the render-tool comparison, the 8 roses and flash parity cases of test_viz_scenes.py pass, none fail, none are skipped, and no test reaches the network",
+      "kind": "script",
+      "run": ["python3", "plans/fix-pack/validation/v1-fix-pack-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test passed from test/test_fix_pack.py" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/fix-pack/validation/v1-fix-pack-tests-pass.py", "--xml", "plans/fix-pack/validation/v1-planted-pass.xml"],
+        "from": "base-output"
+      },
+      "timeout_s": 1260
+    },
+    {
+      "id": "H1",
+      "title": "Jack skip: after one FFwd the new track plays on from 0:00 and never jumps back; 3 quick FFwd presses land 3 tracks on",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1 (Wi-Fi \"This One\", Sonos room \"Office\"), on the build branch, once the pull request for build/fix-pack is open and before you merge it. Run the checks in order, H1 to H6. Record each result in the build session (`record fix-pack H1 pass` or `record fix-pack H1 fail`) or from a Terminal tab. If a command reports an error, stop and report what it says. Use Menu > Restart, never pull the power. First, once, put the build branch on the box (this deploy step needs sudo over SSH; H1 itself does not): (a) On the Mac run `ssh drayensor@timemachine1.local`. (b) On the Pi run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/fix-pack && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/fix-pack\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. H1 needs: the box, sound on the jack. (1) At the box, set Speaker to THIS BOX. (2) Play a show. (3) Press FFwd once and listen 20 s. (4) Then press FFwd 3 times quickly.",
+        "pass_when": "In step 3 the new track plays on from 0:00 for the 20 s and never jumps back. In step 4 the 3 quick FFwd presses land 3 tracks on."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "Startup venue: after Menu > Restart the first Dial shows the saved date's venue, not \"Venue unknown\"",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1 (the box runs build/fix-pack and has a saved date from H1). Needs: the box. Record the result in the build session (`record fix-pack H2 pass` or `record fix-pack H2 fail`) or from a Terminal tab. (1) At the box, Menu > Restart. (2) Watch the screens until the first Dial.",
+        "pass_when": "The first Dial shows the saved date's venue, not \"Venue unknown\"."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "ALL BANDS: turning Day and Year keeps the histogram still in one color with only the amber year moving; a two-band date reads 2 BANDS, Select shows the band list, and the second band plays",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2. Needs: the box. Record the result in the build session (`record fix-pack H3 pass` or `record fix-pack H3 fail`) or from a Terminal tab. (1) At the box, Menu > Artist > ALL BANDS. (2) Turn Day and Year and watch the histogram at the bottom of the Dial. (3) Go to one of the two two-band dates REPORT.md names. (4) Read the top right. (5) Press Select. (6) Pick the second band.",
+        "pass_when": "In step 2 the histogram stays put in one color; only the amber year moves. In step 4 the top right says `2 BANDS`. Step 5 shows the band list. In step 6 the second band plays."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "Wallpaper: the roses and flash scenes show no half dots along straight lines",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H3. Needs: sudo over SSH, the box. Record the result in the build session (`record fix-pack H4 pass` or `record fix-pack H4 fail`) or from a Terminal tab. (1) On the Mac run `ssh drayensor@timemachine1.local`. (2) On the Pi run the one-line command REPORT.md gives for H4, which shows the `roses` and `flash` scenes. (3) Watch each scene at the box.",
+        "pass_when": "Neither `roses` nor `flash` shows half dots along straight lines."
+      }
+    },
+    {
+      "id": "H5",
+      "title": "Sonos set break: on 1977-05-08 the box's title matches the Sonos app's title on every track after the break",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H4. Needs: the box, the phone with the Sonos app, the Sonos room. Record the result in the build session (`record fix-pack H5 pass` or `record fix-pack H5 fail`) or from a Terminal tab. (1) At the box, set Speaker to the Sonos room. (2) Play 1977-05-08. (3) Skip into the second set. (4) On each track after the break, compare the box's title with the Sonos app's title.",
+        "pass_when": "The box's title matches the Sonos app's title on every track after the break."
+      }
+    },
+    {
+      "id": "H6",
+      "title": "Sonos hold FFwd: holding FFwd moves the position in the Sonos app, and a hold right after one FFwd press moves it within about 2 s",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H5, with Speaker still the Sonos room. Needs: the box, the phone with the Sonos app, the Sonos room. Record the result in the build session (`record fix-pack H6 pass` or `record fix-pack H6 fail`) or from a Terminal tab. (1) At the box, play a show on Sonos and hold FFwd while watching the position in the Sonos app. (2) Press FFwd once, then at once hold FFwd, and watch the position in the Sonos app. (3) If anything looks off, paste into the build session what `sudo journalctl -u timemachine -b | grep \"sonos fseek\" | tail -5` prints on the Pi (over `ssh drayensor@timemachine1.local`).",
+        "pass_when": "In step 1 the position moves in the Sonos app. In step 2 it moves within about 2 s."
+      }
+    }
+  ]
+}

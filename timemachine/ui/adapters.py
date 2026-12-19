@@ -36,13 +36,19 @@ class Snapshot:
     artists: dict = field(default_factory=dict)  # date -> its artists, de-duplicated, in tape order
     tapes: dict = field(default_factory=dict)  # date -> number of tapes
     years: tuple = ()  # years that have a show
+    band_tapes: dict = field(default_factory=dict)  # date -> {artist: tapes of that artist}; last, so older callers fit
 
     @classmethod
     def of(cls, archive):
         dates = tuple(archive.dates)
         artists = {d: tuple(dict.fromkeys(t.artist for t in archive.tape_dates[d])) for d in dates}
         tapes = {d: len(archive.tape_dates[d]) for d in dates}
-        return cls(dates, artists, tapes, tuple(archive.year_list()))
+        band_tapes = {}
+        for d in dates:
+            per_band = band_tapes[d] = {}
+            for t in archive.tape_dates[d]:
+                per_band[t.artist] = per_band.get(t.artist, 0) + 1
+        return cls(dates, artists, tapes, tuple(archive.year_list()), band_tapes)
 
     def show_days(self, year, month):
         """Days of this month that have a show, for the Dial's dots."""
@@ -54,6 +60,17 @@ class Snapshot:
         for d in self.dates:
             counts[int(d[:4])] = counts.get(int(d[:4]), 0) + 1
         return counts
+
+    def show_counts(self):
+        """`{year: shows}`: a date with two bands is two shows, which `year_counts` (dates) does not say."""
+        counts = {}
+        for d in self.dates:
+            counts[int(d[:4])] = counts.get(int(d[:4]), 0) + len(self.artists[d])
+        return counts
+
+    def bands(self):
+        """How many different bands the snapshot holds."""
+        return len({a for names in self.artists.values() for a in names})
 
     def shows_on(self, month, day):
         """`(iso, shownum, artist)` for every show on this month and day of any year, oldest first. `shownum` is the
@@ -290,10 +307,22 @@ class PlayerAdapter:
         self.player.stop()
 
     def jump_to(self, index):
-        """Track `index` (clamped) from 0:00. Nothing after the end: mpv would start the show over."""
+        """Track `index` (clamped) from 0:00. Nothing after the end: mpv would start the show over. On the jack a new
+        track needs only `playlist-pos`: mpv starts it at 0:00 and keeps `pause`, so GDPlayer's 5 s wait, seek and
+        play (which hold `ui-player` per skip) are left out."""
         if self.at_end():
             return
-        self.player.jump_to(index)
+        if self.is_sonos:
+            self.player.jump_to(index)
+            return
+        last = len(self.player.playlist) - 1
+        if last < 0:
+            return
+        index = max(0, min(index, last))
+        if index == self._prop("playlist-pos"):
+            self.player.seek(0.0, reference="absolute")
+        else:
+            self.player._set_property("playlist-pos", index)
 
     def volume(self):
         return self._prop("volume")

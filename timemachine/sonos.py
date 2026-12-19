@@ -35,6 +35,9 @@ FLAC_MAX_BITS = 24
 # The room keeps reporting the old track for about 3 s after a skip, so for this long a skip
 # trusts what this player sent, not what the room says.
 SKIP_TRUST_SECONDS = 4.0
+# A hold of FFwd waits this long after a skip before it seeks a room that still reports the old track: the
+# room has taken the skip by then, and waiting out its whole lag would leave a hold with no effect for seconds.
+FSEEK_TRUST_SECONDS = 2.0
 
 
 def soco_discover(timeout):
@@ -501,6 +504,11 @@ class SonosPlayer:
         self._passed = set()
         # (position, duration, read_at) of the last kept poll, for `progress`.
         self._read = (None, None, None)
+        # What a hold of FFwd has done to a room that lags behind a skip, for the window that opened at
+        # `_hold["at"]`; a `_hold` of an older window is stale. `_pauses` are the [start, end] times this
+        # player paused the show (end None while paused), so the estimate does not count them as played.
+        self._hold = None
+        self._pauses = collections.deque(maxlen=8)
 
         self._pos_observers = []
         self._play_observers = []
@@ -800,10 +808,12 @@ class SonosPlayer:
         self._close_window()
         coordinator.play_from_queue(slot)
         self._armed = False
+        self._mark_paused(False)
         self._report(events)
 
     def _arm(self, slot, events):
         self._slot, self._armed, self._ended = slot, True, False
+        self._mark_paused(False)
         self._close_window()
         self._report(events, force=True)
 
@@ -995,6 +1005,7 @@ class SonosPlayer:
             return
         self._armed = False
         self._ended = False
+        self._mark_paused(False)
         self._report(events)
 
     def _verified(self):
@@ -1015,6 +1026,22 @@ class SonosPlayer:
         found = self._verified()
         if found:
             found[1].pause()
+            self._mark_paused(True)
+
+    def _mark_paused(self, paused):
+        """Notes when the show was paused or resumed from here: the room reports no pause time of its own."""
+        now = self._clock()
+        if paused and (not self._pauses or self._pauses[-1][1] is not None):
+            self._pauses.append([now, None])
+        elif not paused and self._pauses and self._pauses[-1][1] is None:
+            self._pauses[-1][1] = now
+
+    def _played_since(self, since):
+        """Whole seconds from `since` to now that the show was not paused."""
+        now = self._clock()
+        paused = sum(max(0.0, min(now, end if end is not None else now) - max(since, start))
+                     for start, end in self._pauses)
+        return int(max(0.0, now - since - paused))
 
     def stop(self):
         self._command("stop", self._stop)
@@ -1092,34 +1119,99 @@ class SonosPlayer:
             self._sleep(left)
 
     def _fseek(self, jump, events):
+        # The screen sends float seconds, and the room's time text only takes whole ones.
+        jump = int(jump)
         show = self._show
         if show is None or self._ended or self._armed or self._must_reload:
-            return
+            return self._fseek_said("skipped, no show")
         coordinator = self._coordinator()
         taken, slot, info = self._look(coordinator, show, need_info=True)
         if taken:
-            return
+            return self._fseek_said("skipped, taken")
         if self._window_open():
-            # The one read in the window: only the slot sent says the room has caught up. Anything else
-            # is the old track's position, which must not be seeked from.
+            # The one read in the window: only the slot sent says the room has caught up.
             taken, slot = self._judge(show, info)
+            if taken:
+                self._close_window()
+                return self._fseek_said("skipped, taken")
+            if slot is None:
+                return self._fseek_said("skipped, position unknown")
             if slot != self._sent_slot:
-                if taken:
-                    self._close_window()
-                return
+                return self._fseek_behind(show, coordinator, jump, events, slot)
             self._close_window()
+        elif self._named_lately():
+            # The window has run out but the room, told the track by name, still reports the old one: its position
+            # is not the sent track's, so the step goes on by the lagging rule.
+            taken, slot = self._judge(show, info)
+            if taken:
+                self._close_window()
+                return self._fseek_said("skipped, taken")
+            if slot is not None and slot == self._hold["old"]:
+                return self._fseek_behind(show, coordinator, jump, events, slot)
         position = _seconds(info.get("position"))
         if position is None:
-            return
+            return self._fseek_said("skipped, position unknown")
         length = _seconds(info.get("duration")) or None
         target = max(0, position + jump)
         if length is not None and target >= length:
             base = self._slot if slot is None else slot
-            following = base + 1
-            if following < len(show.urls):
-                self._seek_track(coordinator, base, following, events)
-            return
-        coordinator.seek(position=_time_text(target))
+            return self._fseek_on(coordinator, show, base, events)
+        self._fseek_send(coordinator, "moved", position=_time_text(target))
+
+    def _named_lately(self):
+        """True for SKIP_TRUST_SECONDS after this window's hold named the sent track to the room."""
+        hold = self._hold
+        return (hold is not None and self._sent_slot is not None and hold["at"] == self._sent_at
+                and hold["named_at"] is not None and self._clock() - hold["named_at"] < SKIP_TRUST_SECONDS)
+
+    def _fseek_behind(self, show, coordinator, jump, events, slot):
+        """A hold step while the room still reports the track before the skip: its position and length are the
+        old track's, so the step is placed from what this player knows of the sent track instead."""
+        sent = self._sent_slot
+        hold = self._hold
+        if hold is None or hold["at"] != self._sent_at:
+            # Read once per window: a saved file list is a file read, and a hold steps twice a second.
+            length = _seconds(_length_text(_lengths_of(show).get(show.urls[sent])))
+            hold = self._hold = {"at": self._sent_at, "steps": 0, "named": False, "named_at": None, "old": None,
+                                     "length": length}
+        hold["old"] = slot
+        if self._clock() - self._sent_at < FSEEK_TRUST_SECONDS:
+            hold["steps"] += jump
+            return self._fseek_said("deferred, room behind")
+        target = max(0, max(0, self._played_since(self._sent_at) + hold["steps"]) + jump)
+        if hold["length"] is not None and target >= hold["length"]:
+            return self._fseek_on(coordinator, show, sent, events)
+        # The track is named once: naming it again would restart the track just sent.
+        named = {} if hold["named"] else {"track": sent}
+        self._fseek_send(coordinator, "ahead of room", position=_time_text(target), **named)
+        if not hold["named"]:
+            hold["named"], hold["named_at"] = True, self._clock()
+        hold["steps"] += jump
+
+    def _fseek_on(self, coordinator, show, base, events):
+        """The hold ran past the end of track `base`: on to the next one, or nothing on the last."""
+        following = base + 1
+        if following >= len(show.urls):
+            return self._fseek_said("skipped, last track")
+        try:
+            self._seek_track(coordinator, base, following, events)
+        except Exception:
+            self._fseek_said("failed")
+            raise
+        logger.debug("sonos fseek: moved")
+
+    def _fseek_send(self, coordinator, outcome, **seek):
+        try:
+            coordinator.seek(**seek)
+        except Exception:
+            self._fseek_said("failed")
+            raise
+        logger.debug(f"sonos fseek: {outcome}")
+
+    @staticmethod
+    def _fseek_said(outcome):
+        """A hold step that sent no seek says why, once; the journal is how a stuck hold gets found."""
+        logger.info(f"sonos fseek: {outcome}")
 
 
 def choose_player(name, make_jack, discover=soco_discover, **player_args):

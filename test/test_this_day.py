@@ -774,7 +774,15 @@ class TestTourFromPlayback:
         snap_ = adapters.Snapshot(tuple(dates), dates, {d: 1 for d in dates}, (1969,))
         rig = MenuRig({"artists_of": lambda iso: ("GratefulDead", "Phish") if iso == MENU_TWO else ()}, tour=True)
         rig.dial(snapshot=snap_)
-        rig.start_show(MENU_TWO)
+        rig.go_to(MENU_TWO)
+        rig.press("select")
+        assert rig.ctl.state == "bandpick"  # two bands on the date: Select opens the band list
+        rig.press("select")  # the first row, the Dead
+        rig.ctl.on_playing(states.Tape("GratefulDead", datetime.date.fromisoformat(MENU_TWO), venue="The Hall",
+                                       titles=("A", "B"), sbd=True))
+        rig.ctl.call_done("play")
+        rig.ctl.take_commands()
+        rig.ctl.on_position(0.0, 200.0, rig.clock())
         rig.press("month")
         at_row(rig, "TAPES")
         rig.press("select")
