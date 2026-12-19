@@ -1870,3 +1870,184 @@ def test_r2_a_load_that_ends_during_the_setup_notice_opens_the_dial_and_it_stays
     assert ctl.state == "dial"
     fp_step(ctl, clock, 60.0)
     assert ctl.state == "dial"
+
+
+# --- gaps found after the first pass -------------------------------------------------------------------------
+
+@pytest.mark.parametrize("index", [0, 3])
+def test_r1_a_jack_with_no_current_track_yet_sets_playlist_pos(monkeypatch, index):
+    """mpv answers None for `playlist-pos` before its first entry plays: that is never "the current track", so
+    even track 0 is a move, not a seek to 0:00."""
+    app, jack, sleeps = fp_jack_app(monkeypatch)
+    jack.props["playlist-pos"] = None
+    app.execute(("jump_to", index))
+    assert jack.moves == [("playlist-pos", index)] and sleeps == []
+
+
+def fp_steps(world, steps):
+    """Hold steps `[(seconds after now, jump)]`, each one fseek; returns nothing, the room's calls tell."""
+    begun = world.clock.now
+    for at, jump in steps:
+        world.clock.now = begun + at
+        world.player.fseek(jump, sleeptime=0)
+
+
+def test_r9_a_rewind_held_right_after_a_skip_never_asks_the_room_for_a_negative_time(make_tape, monkeypatch):
+    world = fp_timed_world(make_tape, monkeypatch, lag=3.0)
+    fp_skip(world)
+    fp_steps(world, [(0.7, -30), (1.2, -30), (1.7, -30), (2.2, -30), (2.7, -30)])
+    assert fp_position_seeks(world) == [("0:00:00", 1), ("0:00:00", None)]
+
+
+def test_r9_a_rewind_then_a_ffwd_in_one_window_goes_on_from_the_floor(make_tape, monkeypatch):
+    world = fp_timed_world(make_tape, monkeypatch, lag=3.0)
+    fp_skip(world)
+    # three rewinds are deferred (the box's estimate is -90), then a FFwd at 2.2 s: 2 s played floor the estimate at 0
+    fp_steps(world, [(0.7, -30), (1.2, -30), (1.7, -30), (2.2, 30)])
+    assert fp_position_seeks(world) == [("0:00:30", 1)]
+
+
+def fp_seconds(text):
+    h, m, sec = text.split(":")
+    return int(h) * 3600 + int(m) * 60 + int(sec)
+
+
+def fp_long_hold(world, last=7.2, jump=30):
+    """A step every 0.5 s from 0.7 s after the skip to `last`: past the 4 s window and the room's landing. Returns
+    [(room still on the old track before the step, [(position text, track) of the seeks the step sent])]."""
+    begun, seen, at = world.clock.now, [], 0.7
+    while at <= last + 1e-9:
+        world.clock.now = begun + at
+        world.speaker.land()
+        before, lagging = len(world.speaker.calls), world.speaker.track == 0
+        world.player.fseek(jump, sleeptime=0)
+        seen.append((lagging, [(kw["position"], kw["track"]) for name, _, kw in world.speaker.calls[before:] if name == "seek"]))
+        at += HOLD_REPEAT
+    return seen
+
+
+@pytest.mark.parametrize("lag", [1.0, 2.0, 3.0])
+def test_r9_a_hold_past_the_window_of_a_lagging_room_stays_on_the_sent_track(make_tape, monkeypatch, lag):
+    """The room that was told the track by name reports the old one again for `lag` s: when the 4 s window closes in
+    that time, the old track's position (near its end) must not send the hold on to the track after the sent one,
+    which has 1000 s left; the positions only grow; once the room reports the sent track the hold goes on from it."""
+    world = fp_timed_world(make_tape, monkeypatch, length=1000, lag=lag)
+    fp_skip(world)
+    seen = fp_long_hold(world)
+    behind = [s for lagging, step in seen if lagging for s in step]
+    assert [t for _, t in behind if t is not None] in ([], [1])  # a lagging room is named once, with the sent track
+    places = [fp_seconds(p) for p, _ in behind if p]
+    assert places == sorted(places)
+    assert world.speaker.track >= 1
+    assert any(not lagging and step for lagging, step in seen)  # and the hold went on after the landing
+
+
+def fp_hold_lines(world, caplog, steps):
+    """The `sonos fseek` line each hold step wrote (DEBUG and up), by the seconds after the skip."""
+    begun, said = world.clock.now, {}
+    for at, jump in steps:
+        caplog.clear()
+        world.clock.now = begun + at
+        world.player.fseek(jump, sleeptime=0)
+        said[at] = [r.getMessage() for r in fp_fseek_lines(caplog)]
+    return said
+
+
+def test_r9_the_trust_in_the_sent_track_ends_4_s_after_the_naming_seek(make_tape, monkeypatch, caplog):
+    """A room that really stays on the old track is followed again once SKIP_TRUST_SECONDS have passed since the
+    hold named the sent track (at 2.2 s), so a room that never leaves it is not held in the lagging rule for good."""
+    world = fp_timed_world(make_tape, monkeypatch, lag=60.0)
+    fp_skip(world)
+    caplog.set_level(logging.DEBUG, logger="timemachine.sonos")
+    said = fp_hold_lines(world, caplog, [(at, 10) for at in (0.7, 2.2, 4.2, 5.7, 6.2, 6.7)])
+    assert said[2.2] == ["sonos fseek: ahead of room"] and said[5.7] == ["sonos fseek: ahead of room"]
+    assert said[6.2] == ["sonos fseek: moved"] and said[6.7] == ["sonos fseek: moved"]
+    assert sonos.SKIP_TRUST_SECONDS == 4.0
+
+
+def test_r9_a_rewind_skip_after_the_hold_opens_a_new_window_the_old_hold_does_not_catch(make_tape, monkeypatch, caplog):
+    world = fp_timed_world(make_tape, monkeypatch, lag=3.0)
+    fp_skip(world)
+    fp_steps(world, [(0.7, 10), (1.2, 10), (1.7, 10), (2.2, 10)])  # the hold names track 1 at 2.2 s
+    world.speaker.settle(1)
+    world.clock.now += 1.0
+    world.player.prev()  # on to track 0: a new window, and the room lands on 0 after its 3 s
+    world.speaker.forget()
+    caplog.set_level(logging.DEBUG, logger="timemachine.sonos")
+    world.clock.now += 4.2  # the new window is over and the room reports track 0, the track the old hold left
+    world.player.fseek(10, sleeptime=0)
+    assert [r.getMessage() for r in fp_fseek_lines(caplog)] == ["sonos fseek: moved"]
+    assert fp_position_seeks(world) == [("0:00:10", None)]
+
+
+def fp_named_hold(make_tape, monkeypatch):
+    """A lag-3 room, a skip and hold steps every 0.5 s up to 3.7 s: named at 2.2 s, the 4 s window about to close."""
+    world = fp_timed_world(make_tape, monkeypatch, lag=3.0)
+    fp_skip(world)
+    begun = world.clock.now
+    fp_steps(world, [(at, 10) for at in (0.7, 1.2, 1.7, 2.2, 2.7, 3.2, 3.7)])
+    world.clock.now = begun + 3.7
+    return world, begun
+
+
+def test_r9_a_takeover_after_the_window_closed_on_a_named_hold_logs_skipped_taken(make_tape, monkeypatch, caplog):
+    world, begun = fp_named_hold(make_tape, monkeypatch)
+    world.speaker.takeover()
+    world.speaker.forget()
+    caplog.set_level(logging.INFO, logger="timemachine.sonos")
+    world.clock.now = begun + 4.2  # window closed, the room read only 0.5 s ago (the repeat of a hold)
+    world.player.fseek(10, sleeptime=0)
+    assert "seek" not in world.speaker.sent()
+    assert [r.getMessage() for r in fp_fseek_lines(caplog)] == ["sonos fseek: skipped, taken"]
+
+
+def test_r9_a_room_on_another_track_than_the_old_or_the_sent_one_is_followed_normally(make_tape, monkeypatch, caplog):
+    world, begun = fp_named_hold(make_tape, monkeypatch)
+    world.speaker.settle(3)  # the listener moved the room in the Sonos app
+    world.speaker.forget()
+    caplog.set_level(logging.DEBUG, logger="timemachine.sonos")
+    world.clock.now = begun + 4.2
+    world.player.fseek(10, sleeptime=0)
+    assert [r.getMessage() for r in fp_fseek_lines(caplog)] == ["sonos fseek: moved"]
+    assert fp_position_seeks(world)[-1][1] is None
+
+
+def test_r8_a_switch_report_with_titles_and_no_mapped_track_keeps_the_place(tmp_path, monkeypatch):
+    """A player that gives no place (track None) still hands over its list; the screen keeps the track it had."""
+    w = fp_switch_world(tmp_path, monkeypatch, "", FP_FULL, 4)
+    c = w.app.controller
+    c.on_switched(True, "Kitchen", "", FP_ROOM)
+    assert c.tape.titles == FP_ROOM and c.track == 4 and c._player_track == 4
+
+
+def test_r2_the_collecting_screen_with_no_saved_date_opens_the_dial_at_once():
+    ctl, renderer, clock, facts = fp_hold_rig()
+    ctl.on_collecting(("GratefulDead",), 1, 3)  # the archive has collections, the box has no date saved
+    fp_load(ctl, saved=None)
+    assert ctl.state == "dial" and len(fp_dials(renderer)) == 1 and facts.calls[-1:] != ["1972-05-08"]
+    fp_step(ctl, clock, 10.0)
+    assert ctl.state == "dial" and len(fp_dials(renderer)) == 1
+
+
+def test_r4_a_footer_whose_shows_are_all_in_one_year_is_one_bar():
+    other = fp_screens.dial(fp_screens.ShowView("Phish", (5, 8, 1990), "x"), {8}, {}, combined={1977: 3})
+    own = fp_screens.dial(fp_screens.ShowView("Phish", (5, 8, 1977), "x"), {8}, {}, combined={1977: 3})
+    for image, colour in ((other, FP_NEUTRAL), (own, fp_screens.AMBER)):
+        assert image.getpixel((6, 124)) == colour and image.getpixel((153, 124)) == colour  # the bar spans 5..153
+        assert image.getpixel((6, 124 - 19)) == colour and image.getpixel((6, 124 - 20)) == fp_screens.BLACK
+
+
+def test_r6_a_band_of_another_date_than_the_playing_show_travels_even_with_the_same_number():
+    rig = MenuRig().dial(saved=datetime.date(1969, 3, 5), snapshot=fp_pick_snapshot())
+    rig.press("select")
+    rig.commands()
+    rig.ctl.on_playing(states.Tape("GratefulDead", datetime.date(1969, 3, 5), shownum=0, venue="The Hall", titles=("a", "b")))
+    rig.ctl.call_done("play")
+    assert rig.ctl.state == "playing"
+    rig.ctl._enter("dial")
+    rig.ctl.model.set_date(FP_PICK_DAY, 0)  # band number 0 of another date
+    rig.ctl._post_dial(settled=True)
+    rig.press("select")
+    assert rig.ctl.state == "bandpick"
+    rig.press("select")
+    assert rig.ctl.state == "travel" and rig.commands() == [("play", FP_PICK, 0)]

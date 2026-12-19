@@ -1137,8 +1137,17 @@ class SonosPlayer:
             if slot is None:
                 return self._fseek_said("skipped, position unknown")
             if slot != self._sent_slot:
-                return self._fseek_behind(show, coordinator, jump, events)
+                return self._fseek_behind(show, coordinator, jump, events, slot)
             self._close_window()
+        elif self._named_lately():
+            # The window has run out but the room, told the track by name, still reports the old one: its position
+            # is not the sent track's, so the step goes on by the lagging rule.
+            taken, slot = self._judge(show, info)
+            if taken:
+                self._close_window()
+                return self._fseek_said("skipped, taken")
+            if slot is not None and slot == self._hold["old"]:
+                return self._fseek_behind(show, coordinator, jump, events, slot)
         position = _seconds(info.get("position"))
         if position is None:
             return self._fseek_said("skipped, position unknown")
@@ -1149,7 +1158,13 @@ class SonosPlayer:
             return self._fseek_on(coordinator, show, base, events)
         self._fseek_send(coordinator, "moved", position=_time_text(target))
 
-    def _fseek_behind(self, show, coordinator, jump, events):
+    def _named_lately(self):
+        """True for SKIP_TRUST_SECONDS after this window's hold named the sent track to the room."""
+        hold = self._hold
+        return (hold is not None and self._sent_slot is not None and hold["at"] == self._sent_at
+                and hold["named_at"] is not None and self._clock() - hold["named_at"] < SKIP_TRUST_SECONDS)
+
+    def _fseek_behind(self, show, coordinator, jump, events, slot):
         """A hold step while the room still reports the track before the skip: its position and length are the
         old track's, so the step is placed from what this player knows of the sent track instead."""
         sent = self._sent_slot
@@ -1157,7 +1172,9 @@ class SonosPlayer:
         if hold is None or hold["at"] != self._sent_at:
             # Read once per window: a saved file list is a file read, and a hold steps twice a second.
             length = _seconds(_length_text(_lengths_of(show).get(show.urls[sent])))
-            hold = self._hold = {"at": self._sent_at, "steps": 0, "named": False, "length": length}
+            hold = self._hold = {"at": self._sent_at, "steps": 0, "named": False, "named_at": None, "old": None,
+                                     "length": length}
+        hold["old"] = slot
         if self._clock() - self._sent_at < FSEEK_TRUST_SECONDS:
             hold["steps"] += jump
             return self._fseek_said("deferred, room behind")
@@ -1167,7 +1184,8 @@ class SonosPlayer:
         # The track is named once: naming it again would restart the track just sent.
         named = {} if hold["named"] else {"track": sent}
         self._fseek_send(coordinator, "ahead of room", position=_time_text(target), **named)
-        hold["named"] = True
+        if not hold["named"]:
+            hold["named"], hold["named_at"] = True, self._clock()
         hold["steps"] += jump
 
     def _fseek_on(self, coordinator, show, base, events):

@@ -75,3 +75,8 @@ for a new path, its `release:` line for the owner to approve.
 29. R7, R10, section 2 (owner answer, 2026-12-19: "Yes"). The existing reference `S20b-ambient-title.png` is replaced:
    it was saved with three cut wallpaper dots, which R7 makes whole (24 pixels, nothing else differs). It is the one
    exception to "no existing PNG changes". `test/` is already released. No release line.
+30. R9 (orchestrator decision, Phase 9 finding). The hold's own seek that names the track restarts the room's lag, so
+   the old track can still be reported after the 4 s window; the step was then placed from the old track and could skip
+   an extra track. For `SKIP_TRUST_SECONDS` after that seek, a room that still reports the same old slot is placed by
+   the lagging rule. `_sent_at` and the window are unchanged. This narrows R9's "window closed: as today". No release
+   line.
