@@ -186,13 +186,15 @@ def test_r7_the_edge_dots_are_where_the_cell_puts_them(fp_art):
     assert is_dot[:, 120:].any() and is_dot[110:, :].any()  # the cut dots' far halves are on the far edges
 
 
-def test_r7_the_design_setup_is_back_after_a_patched_case(fp_ref):
-    from .test_viz_scenes import _design_wallpaper_setup_wrapped
+@pytest.mark.parametrize("name", ["roses", "flash"])
+def test_r7_the_design_setup_is_back_after_a_patched_case(fp_ref, name):
+    """Runs the body of test_r1's own case for a patched scene in a scope of its own, as pytest would for it."""
+    from .test_viz_scenes import GEOMS, test_r1_parity_with_reference
 
     original = fp_ref.v2._Wallpaper.setup
-    with pytest.MonkeyPatch.context() as case:  # a case of test_r1 patches the class the same way
-        case.setattr(fp_ref.v2._Wallpaper, "setup", _design_wallpaper_setup_wrapped)
-        assert fp_ref.v2._Wallpaper.setup is _design_wallpaper_setup_wrapped
+    with pytest.MonkeyPatch.context() as case:
+        test_r1_parity_with_reference(name, sorted(GEOMS)[0], "GratefulDead", fp_ref, case)
+        assert fp_ref.v2._Wallpaper.setup is not original  # the case did patch the design class
     assert fp_ref.v2._Wallpaper.setup is original
     assert "for ox, oy in ((cw // 2, ch // 2),)" in inspect.getsource(original)  # the design is as it was written
 
@@ -1090,12 +1092,15 @@ def test_r3_this_day_still_redraws_its_list_only():
     assert len(rig.renderer.posts) == posted + 1 and len(fp_dials(rig.renderer)) == dials
 
 
-def test_r3_a_date_with_no_venue_still_draws_venue_unknown():
+def test_r3_a_date_with_no_venue_still_draws_venue_unknown(fp_text_calls):
     ctl, renderer, clock, facts = fp_open_dial()
     facts.read["1972-05-08"] = ""  # read, and the archive has no venue
     ctl.on_facts("1972-05-08")
-    last = fp_dials(renderer)[-1]
-    assert last.show.venue == ""  # screens.dial draws "Venue unknown" for it
+    dials = fp_dials(renderer)
+    assert len(dials) == 2  # the redraw happened
+    del fp_text_calls[:]
+    fp_picture(dials[-1])
+    assert "Venue unknown" in fp_label_texts(fp_text_calls)
 
 
 def test_r3_the_same_facts_twice_repost_the_same_picture_with_no_second_enter():
@@ -1926,20 +1931,31 @@ def fp_long_hold(world, last=7.2, jump=30):
     return seen
 
 
-@pytest.mark.parametrize("lag", [1.0, 2.0, 3.0])
+# The hold stops where the fake room's own 240 s track end would send it on legitimately: lag 1 lands at 3.2 s and
+# is followed by its position from then; the others are still behind when the hold stops.
+FP_HOLD_UNTIL = {1.0: 4.2, 3.0: 4.7, 4.0: 5.7, 4.5: 5.7}
+
+
+@pytest.mark.parametrize("lag", sorted(FP_HOLD_UNTIL))
 def test_r9_a_hold_past_the_window_of_a_lagging_room_stays_on_the_sent_track(make_tape, monkeypatch, lag):
-    """The room that was told the track by name reports the old one again for `lag` s: when the 4 s window closes in
-    that time, the old track's position (near its end) must not send the hold on to the track after the sent one,
-    which has 1000 s left; the positions only grow; once the room reports the sent track the hold goes on from it."""
+    """The room that was told the track by name reports the old one again for `lag` s from that seek: when the 4 s
+    window closes in that time, the old track's position (near its end) must not send the hold on to the track after
+    the sent one, which has 1000 s left. Lag 1 lands before the window closes and only guards the normal path. The
+    trust ends 4 s after the naming seek (6.2 s): a room 4.5 s behind is followed by its old position from then, and
+    this hold stops before it."""
     world = fp_timed_world(make_tape, monkeypatch, length=1000, lag=lag)
     fp_skip(world)
-    seen = fp_long_hold(world)
-    behind = [s for lagging, step in seen if lagging for s in step]
-    assert [t for _, t in behind if t is not None] in ([], [1])  # a lagging room is named once, with the sent track
-    places = [fp_seconds(p) for p, _ in behind if p]
-    assert places == sorted(places)
-    assert world.speaker.track >= 1
-    assert any(not lagging and step for lagging, step in seen)  # and the hold went on after the landing
+    seen = fp_long_hold(world, last=FP_HOLD_UNTIL[lag])
+    seeks = [s for _, step in seen for s in step]
+    assert [t for _, t in seeks if t is not None] in ([], [1])  # a lagging room is named once, with the sent track
+    places = [fp_seconds(p) for p, _ in seeks if p]
+    assert places == sorted(places)  # never back
+    if lag >= 3.0:
+        assert all(step for _, step in seen[3:])  # a seek every step from 2.2 s on
+        assert world.speaker.track == 0  # still behind when the hold stops, past the window's end
+    world.clock.now += lag
+    world.speaker.land()
+    assert world.speaker.track == 1  # the room ends on exactly the sent track
 
 
 def fp_hold_lines(world, caplog, steps):
