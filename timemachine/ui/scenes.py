@@ -1321,7 +1321,9 @@ class _Wallpaper(Scene):
                 cx = col * cw + cw // 2 + (cw // 2 if r % 2 else 0)
                 cy = r * ch + ch // 2
                 x, y = (cx + cw // 2) % tile.width, (cy + ch // 2) % tile.height  # a small mark between the motifs
-                d.ellipse((x - 2, y - 2, x + 2, y + 2), fill=self.dots)
+                for wx in (-tile.width, 0, tile.width):  # a dot on an edge is whole on the far side too
+                    for wy in (-tile.height, 0, tile.height):
+                        d.ellipse((x + wx - 2, y + wy - 2, x + wx + 2, y + wy + 2), fill=self.dots)
                 if motifs:
                     m = motifs[k % len(motifs)]
                     k += 1

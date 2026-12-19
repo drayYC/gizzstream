@@ -33,7 +33,7 @@ import weakref
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from timemachine.ui import adapters, anim, artpack, prebuild, records, scenes, screens, settings, states, theme, viz
 from timemachine.ui import app as app_mod
@@ -148,10 +148,58 @@ def run_frames(scene, times=TIMES):
 
 
 # ---------------------------------------------------------------- pixels equal to the design's
+def _design_wallpaper_setup_wrapped(self):
+    """The design's `_Wallpaper.setup`, copied, with only the dot's `ellipse` moved inside the 9-offset wrap loop.
+
+    The design draws each dot once, so the dots on the tile's edges are cut; the port draws them whole. The design
+    folder is not edited, so a case compares against this copy instead. The draws from `rng` and their order are
+    the design's own.
+    """
+    import gizz_art
+    import gizz_viz2 as v2
+
+    g, rng = self.g, self.rng
+    pack = gizz_art.pack_for(self.collection, self.colors, None)
+    motifs = [s["images"][0] for s in (pack.sprites if pack else []) if s.get("wallpaper", True)]
+    cw, ch = self.cell
+    cols = 2
+    rows = max(2, 2 * ((len(motifs) + 1) // 2))
+    tile = Image.new("RGB", (cw * cols, ch * rows), self.ground)
+    d = ImageDraw.Draw(tile)
+    order = list(range(len(motifs)))
+    k = 0
+    for r in range(rows):
+        for col in range(cols):
+            cx = col * cw + cw // 2 + (cw // 2 if r % 2 else 0)
+            cy = r * ch + ch // 2
+            x, y = (cx + cw // 2) % tile.width, (cy + ch // 2) % tile.height
+            for wx in (-tile.width, 0, tile.width):
+                for wy in (-tile.height, 0, tile.height):
+                    d.ellipse((x + wx - 2, y + wy - 2, x + wx + 2, y + wy + 2), fill=self.dots)
+            if motifs:
+                m = motifs[order[k % len(order)]]
+                k += 1
+                for wx in (-tile.width, 0, tile.width):
+                    for wy in (-tile.height, 0, tile.height):
+                        tile.paste(m, (cx - m.width // 2 + wx, cy - m.height // 2 + wy), m)
+    q = tile.quantize(255, method=Image.MEDIANCUT, dither=Image.NONE)
+    table = np.zeros((256, 3), np.float32)
+    flat = np.array(q.getpalette()[:768], np.float32).reshape(-1, 3)
+    table[:len(flat)] = flat
+    self.pal = v2.Palette(table)
+    idx = np.asarray(q, np.uint8)
+    self.th, self.tw = idx.shape
+    self.big = np.tile(idx, (g.h // self.th + 2, g.w // self.tw + 2))
+    self.k = rng.uniform(0.8, 1.2, 2)
+    self.dir = rng.choice([-1, 1])
+
+
 @pytest.mark.parametrize("band", ["GratefulDead", "Phish"])
 @pytest.mark.parametrize("geom", sorted(GEOMS))
 @pytest.mark.parametrize("name", NEW_SCENES)
-def test_r1_parity_with_reference(name, geom, band, ref):
+def test_r1_parity_with_reference(name, geom, band, ref, monkeypatch):
+    if name in ("roses", "flash"):
+        monkeypatch.setattr(ref.v2._Wallpaper, "setup", _design_wallpaper_setup_wrapped)  # undone when the case ends
     collection = collection_for(name, band)
     colors = band_colors(band)
     ours = viz.make_scene(name, collection, DATE, colors, geom=GEOMS[geom]())

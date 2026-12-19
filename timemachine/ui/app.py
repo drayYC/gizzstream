@@ -248,7 +248,8 @@ class App:
         self._poster = _Poster(renderer)
         self.controller = Controller(self._poster, clock, self.lookup, settings, tapes_of=self.tapes_of,
                                      pre_for=self.pre_for, artists_of=self.artists_of, pre_ahead=self.pre_ahead,
-                                     tape_rows=self.tape_rows, warm_for=self.warm_scene)
+                                     tape_rows=self.tape_rows, warm_for=self.warm_scene,
+                                     facts_known=lambda iso: iso in self._facts)
 
     # ------------------------------------------------------------------ what the controller reads (any thread, no lock)
 
@@ -691,6 +692,8 @@ class App:
             kind = getattr(tape, "kind", None) or showdata.classify(tape.identifier, "", bool(tape.stream_only()))
             venue = tape.venue()
         adapter.insert_tape(tape)
+        # A room queues fewer tracks than the archive lists (set breaks): the screen counts the player's own
+        titles = titles_of(getattr(adapter, "player", None)) or titles
         flac = adapter.is_sonos and adapter.lossless()  # only after the load: it is what the room was given
         self._set_saved_volume()
         started = adapter.play()
@@ -796,6 +799,7 @@ class App:
         tape, old_titles = self._tape, titles_of(self._adapter.player)
         self._swapping = True
         player, ok = None, False
+        titles, mapped = (), None
         try:
             try:
                 old.stop()
@@ -808,7 +812,9 @@ class App:
                     new.insert_tape(getattr(tape, "source", tape))
                     self._adapter = new
                     self._set_saved_volume()
-                    self._restore(new, map_track(old_titles, titles_of(player), track), pos, play_state)
+                    titles = titles_of(player)
+                    mapped = map_track(old_titles, titles, track)
+                    self._restore(new, mapped, pos, play_state)
                 self._adapter = new
             except Exception as e:
                 logger.warning("switch failed: %s (code %s)", type(e).__name__, _code(e))
@@ -835,7 +841,9 @@ class App:
             ok = True
             self._save_speaker(target)
         finally:
-            self._post(("switched", ok, target if ok else previous, previous))
+            # The screen's list and place are the new player's, or it keeps its own when the switch failed
+            self._post(("switched", ok, target if ok else previous, previous, titles if ok else (),
+                        mapped if ok else None))
             self._swapping = False
 
     def _output(self, target):

@@ -503,7 +503,7 @@ def test_tape_row__every_kind_has_a_name(kind):
 
 SCREEN_NAMES = (
     "S01-boot-wifi S01b-boot-wifi-slow S02-loading S03-collecting S04a-dial-first-run S04b-dial "
-    "S04b2-dial-rolling S04c-dial-noshow S04d-dial-noyear S04e-dial-while-playing S04f-dial-today "
+    "S04b2-dial-rolling S04c-dial-noshow S04d-dial-noyear S04e-dial-while-playing S04f-dial-today S04g-dial-all-bands S04h-dial-two-bands "
     "S05-travel S06a-playing S06b-playing-sonos S06c-playing-generic S06d-playing-noband S06e-seek "
     "S06f-offline S06g-hold S07a-paused S07b-stopped S07c-ended S08-tape-list S08b-tape-list-stars S08c-tape-list-stars-5sel S08d-tape-list-stars-0sel S09-travel-random "
     "S10a-menu S10b-menu-scrolled S10c-menu-end S11a-artist S11b-artist-scrolled S11c-switching "
@@ -512,7 +512,7 @@ SCREEN_NAMES = (
     "S17-sonos-missing S18-fetch-failed S19-no-wifi S20a-ambient S20b-ambient-title S20c-ambient-gizz "
     "S21a-setup-qr S21b-setup-text S21c-setup-qr-menu S21d-setup-phone S21e-setup-joining S21f-setup-joined "
     "S21g-setup-failed S21h-setup-refused S21i-setup-leaving S21j-setup-trying S21k-setup-cable "
-    "S22a-this-day S22b-this-day-scrolled S23a-volume S23b-volume-zero"
+    "S22a-this-day S22b-this-day-scrolled S23a-volume S23b-volume-zero S24a-band-pick"
 ).split()
 
 # name: (frames, crop x, y, w, h); a crop of None is the whole 160x128 frame
@@ -541,8 +541,8 @@ def fresh(render, *args, **kwargs):
 
 
 def test_references_complete__the_names_are_the_61_and_6():
-    assert len(SCREEN_NAMES) == 65
-    assert len(set(SCREEN_NAMES)) == 65
+    assert len(SCREEN_NAMES) == 68
+    assert len(set(SCREEN_NAMES)) == 68
     assert len(STRIP_SHAPES) == 6
 
 
@@ -1448,7 +1448,9 @@ def test_tags__the_kind_comes_before_the_format(show, expected):
 
 def test_tags__the_view_has_the_new_field_last_and_off():
     assert screens.ShowView.__dataclass_fields__["mtx"].default is False
-    assert list(screens.ShowView.__dataclass_fields__)[-1] == "mtx"
+    fields = list(screens.ShowView.__dataclass_fields__)
+    assert fields[-2:] == ["mtx", "bands"]
+    assert screens.ShowView.__dataclass_fields__["bands"].default == 1
 
 
 def test_text_key__differs_on_mtx_and_between_kinds():
@@ -1908,18 +1910,18 @@ def test_tool_renders__the_table_has_a_line_for_each_picture_and_marks_none_here
     need_raqm()
     lines = full_run.done.stdout.splitlines()
     table = [l for l in lines if l.startswith(tuple(SCREEN_NAMES + list(STRIP_SHAPES)))]
-    assert len(table) == 71
+    assert len(table) == 74
     assert all("mean" in l and "different pixels" in l for l in table)
     assert sorted(l.split()[0] for l in table) == sorted(SCREEN_NAMES + list(STRIP_SHAPES))
     assert not any("FAIL" in l for l in lines)
-    assert lines[-1].startswith("71 pictures, 0 fail")
+    assert lines[-1].startswith("74 pictures, 0 fail")
     assert {l.split()[0] for l in table if "worst frame" in l} == set(STRIP_SHAPES)
 
 
 def test_tool_renders__the_sheet_holds_all_screens_at_3x(full_run):
     sheet = Image.open(full_run.out / "contact-sheet.png")
     assert sheet.width >= 480 and sheet.height >= 384
-    assert sheet.width * sheet.height >= 65 * 480 * 384
+    assert sheet.width * sheet.height >= 68 * 480 * 384
 
 
 def test_tool_renders__test_folder_is_unchanged(full_run):

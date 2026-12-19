@@ -885,6 +885,8 @@ def load_with_state(tmp_path, content=None):
                                                                                close=lambda: None))
     app._load()
     app.tick()
+    app.clock.advance(fl_states.DIAL_WAIT)  # the Dial waits for the saved date's facts, and none are read here
+    app.tick()
     return app
 
 
@@ -1316,6 +1318,7 @@ def r1(tmp_path, monkeypatch):
                         make_input=lambda *args: made.input, state_path=str(tmp_path / "state.json"),
                         settings_path=str(tmp_path / "ui.json"))
     made.app._snap = fl_adapters.Snapshot()
+    made.app._facts.update({d: ("Barton Hall", ()) for d in R1_DATES})  # read already: the Dial opens as the archive loads
     yield made
     made.player.release.set()
     made.app.stop(timeout=2.0)
@@ -1878,14 +1881,18 @@ def test_sonos_window__fseek_in_the_window_seeks_once_the_room_reports_the_sent_
     assert len(room_reads(world)) == 2
 
 
-def test_sonos_window__fseek_in_the_window_sends_no_seek_while_the_room_reports_the_old_track(lagged):
+def test_sonos_window__fseek_in_the_window_seeks_ahead_of_the_room_from_2_s_while_it_reports_the_old_track(lagged):
     world = lagged
     world.clock.now += 2.0
     world.player.next()
-    world.clock.now += 2.0
+    world.clock.now += 1.9
     world.speaker.forget()
-    world.player.fseek(30, sleeptime=0)
+    world.player.fseek(30, sleeptime=0)  # inside 2 s: the step waits
     assert room_reads(world) == ["get_current_track_info"] and world.speaker.sent() == []
+    world.clock.now += 0.1
+    world.player.fseek(30, sleeptime=0)  # 2 s on: the sent track, 2 s in and the 30 s deferred, plus this step
+    assert world.speaker.sent() == ["seek"]
+    assert world.speaker.calls[-1][2] == {"position": "0:01:02", "track": 1}
 
 
 def test_sonos_window__fseek_past_the_end_of_a_track_skips_on_and_opens_a_window(lagged):

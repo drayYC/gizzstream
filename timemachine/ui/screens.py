@@ -24,6 +24,7 @@ from timemachine.ui.theme import (
     LABEL,
     MON,
     MUTE,
+    NEUTRAL,
     OFF,
     TEXT,
     band,
@@ -59,6 +60,7 @@ class ShowView:
     tapes: int | None = 1  # tapes of this date; over 1 is shown on the Dial
     year_text: str | None = None  # a year range such as "1977–79", in place of the year
     mtx: bool = False
+    bands: int = 1  # bands with a show on this date; 2 or more is shown on the Dial in place of the tape count
 
 
 @dataclass(frozen=True)
@@ -319,14 +321,16 @@ def _reel(text, color, old=None, p=1.0, direction=1, w=52, align="m"):
 
 
 def dial(s, show_days, year_counts, hot=None, settled=True, now_playing=None, footer="auto",
-         top_left=None, hint=False, flash_off=False, roll=None):
+         top_left=None, hint=False, flash_off=False, roll=None, combined=None):
     """S04 Dial, with S15 the year range on it. The three date reels, the day dots and the footer.
 
     show_days: set of days of this month with shows. year_counts: {year: n}. hot: 0/1/2 = part being turned
     (amber). now_playing: the playing `ShowView` or None. footer: 'years' | 'now' | 'auto' (years unless
     something is playing). roll: None or (old_text, progress 0..1, direction +1/-1) for the hot reel.
+    combined: None, or {year: shows} over every loaded band; the years footer then spans those years for every date
+    and draws its bars neutral, so it stays put while the knobs turn.
     References: S04a-dial-first-run, S04b-dial, S04b2-dial-rolling, S04c-dial-noshow, S04d-dial-noyear,
-    S04e-dial-while-playing, S04f-dial-today, S15-dial-year-range; strip A12-reel-roll.
+    S04e-dial-while-playing, S04f-dial-today, S04g-dial-all-bands, S04h-dial-two-bands, S15-dial-year-range; strip A12-reel-roll.
     """
     name, acc, _ = band(s.collection)
     show_days, year_counts = show_days or (), year_counts or {}
@@ -335,6 +339,8 @@ def dial(s, show_days, year_counts, hot=None, settled=True, now_playing=None, fo
     m, dd, y = s.date
     has = dd in show_days
     tapes = f"{s.tapes} TAPES" if not top_left and settled and has and (s.tapes or 1) > 1 else ""
+    if not top_left and settled and has and s.bands >= 2:
+        tapes = f"{s.bands} BANDS"
     if top_left:
         label(d, (5, 1), fit(d, top_left, LABEL(), W - 10), AMBER)
     else:
@@ -391,15 +397,20 @@ def dial(s, show_days, year_counts, hot=None, settled=True, now_playing=None, fo
     if footer == "now" and not now_playing:
         footer = "years"
     if footer == "years":
-        y0, y1 = year_range(s.collection) or ((min(year_counts), max(year_counts)) if year_counts else (y, y))
+        counts, bar = year_counts, acc
+        if combined:
+            counts, bar = combined, NEUTRAL[1]
+            y0, y1 = min(combined), max(combined)
+        else:
+            y0, y1 = year_range(s.collection) or ((min(year_counts), max(year_counts)) if year_counts else (y, y))
         n = y1 - y0 + 1
-        mx = max(year_counts.values(), default=0) or 1
+        mx = max(counts.values(), default=0) or 1
         for i in range(n):
-            v = year_counts.get(y0 + i, 0)
+            v = counts.get(y0 + i, 0)
             x0 = 5 + int(i * 150 / n)
             x1 = max(x0, 5 + int((i + 1) * 150 / n) - 2)
             h = max(1, round(19 * v / mx)) if v else 1
-            d.rectangle((x0, 124 - h, x1, 124), fill=AMBER if y0 + i == y else (acc if v else OFF))
+            d.rectangle((x0, 124 - h, x1, 124), fill=AMBER if y0 + i == y else (bar if v else OFF))
     else:
         p = now_playing
         pm, pd, py = p.date
@@ -662,7 +673,7 @@ def main_menu(rows, sel, acc, title="Menu", current=None):
 
     rows: `RowView`s (text and value; `stars` and `reviews` draw 5 stars and a count before the value).
     current: the index of the row marked with a dot (the tape now playing).
-    References: S10a-menu, S10b-menu-scrolled, S10c-menu-end, S22a-this-day, S22b-this-day-scrolled.
+    References: S10a-menu, S10b-menu-scrolled, S10c-menu-end, S22a-this-day, S22b-this-day-scrolled, S24a-band-pick.
     """
     sel = _clamped(sel, rows)
     im, d = _menu_frame(title, sel, len(rows))

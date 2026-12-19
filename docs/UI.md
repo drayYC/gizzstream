@@ -397,7 +397,7 @@ states and its reference pictures.
 | --- | --- | --- |
 | Starting up, Loading, Shutting down, Restarting | `boot` | `S01-boot-wifi`, `S01b-boot-wifi-slow`, `S02-loading`, `S13c-shutting-down`, `S13d-restarting` |
 | Collecting shows | `collecting` | `S03-collecting` |
-| Dial, with the year range | `dial` | `S04a-dial-first-run`, `S04b-dial`, `S04b2-dial-rolling`, `S04c-dial-noshow`, `S04d-dial-noyear`, `S04e-dial-while-playing`, `S04f-dial-today`, `S15-dial-year-range` |
+| Dial, with the year range | `dial` | `S04a-dial-first-run`, `S04b-dial`, `S04b2-dial-rolling`, `S04c-dial-noshow`, `S04d-dial-noyear`, `S04e-dial-while-playing`, `S04f-dial-today`, `S04g-dial-all-bands`, `S04h-dial-two-bands`, `S15-dial-year-range` |
 | Fetching a show, Random show | `travel`, `travel_years` | `S05-travel`, `S09-travel-random` |
 | Select to Playing | `landing` | strip `A3-landing` |
 | Playing, Paused, Stopped, End of show | `playing`, `playing_ui` | `S06a-playing`, `S06b-playing-sonos`, `S06c-playing-generic`, `S06d-playing-noband`, `S06e-seek`, `S06f-offline`, `S07a-paused`, `S07b-stopped`, `S07c-ended` |
@@ -407,6 +407,7 @@ states and its reference pictures.
 | Menu | `main_menu` | `S10a-menu`, `S10b-menu-scrolled`, `S10c-menu-end` |
 | This day list | `main_menu` (titled `This day`) | `S22a-this-day`, `S22b-this-day-scrolled` |
 | Volume | `volume` | `S23a-volume`, `S23b-volume-zero` |
+| Bands of a date | `main_menu` (titled `Bands`) | `S24a-band-pick` |
 | Artist and Speaker lists | `list_menu` | `S11a-artist`, `S11b-artist-scrolled`, `S16a-speaker-searching`, `S16b-speaker`, `S16c-speaker-none` |
 | Switching band | `switching` | `S11c-switching` |
 | Info | `info` | `S12-info` |
@@ -415,8 +416,8 @@ states and its reference pictures.
 | Wi-Fi setup: QR and name | `setup_qr`, `setup_text` | `S21a-setup-qr`, `S21b-setup-text`, `S21c-setup-qr-menu` |
 | Wi-Fi setup: status | `boot`, `notice` | `S21d-setup-phone`, `S21e-setup-joining`, `S21f-setup-joined`, `S21g-setup-failed`, `S21h-setup-refused`, `S21i-setup-leaving`, `S21j-setup-trying`, `S21k-setup-cable` |
 
-Two more strips are drawn by functions above: `A1-record-spin` by `playing`, and `A12-reel-roll` by `dial`. That is 58
-pictures and 6 strips.
+Two more strips are drawn by functions above: `A1-record-spin` by `playing`, and `A12-reel-roll` by `dial`. That is 68
+pictures and 6 strips (the files in `test/reference/ui/screens/` and `anim/`).
 
 ### The two views
 
@@ -425,7 +426,8 @@ A screen is given a view, never the archive. Both are frozen dataclasses in `scr
 - `ShowView` is one show and its playing state: `collection`, `date` as `(month, day, year)`, `venue`, `track` (the raw
   title; the screens clean it), `n` and `N` (position of the track, and tracks in the show), `frac` (progress through
   the track, 0 to 1), `sbd`, `flac`, `room` (a Sonos room, or empty for the box's own jack), `offline`, `tapes` (over 1
-  is shown on the Dial) and `year_text` (a range such as `1977–79`, in place of the year).
+  is shown on the Dial), `year_text` (a range such as `1977–79`, in place of the year) and `bands` (bands with a show on
+  the date, default 1; 2 or more is shown on the Dial in place of the tape count).
 - `RowView` is one row of a menu: `text`, `value` (the second line of `main_menu`), `kind` (`item`, `back`, `muted` or
   `searching`), and for `list_menu` a mini record made from `collection`, `palette` and `scene`.
 
@@ -566,7 +568,7 @@ A request is a frozen, cheap object. Build it on any thread. The renderer makes 
 | `ShutDown()` | See below. |
 | `Collecting(collections, done, count=None)` | The collections being read, with a box that moves along as `done` grows. |
 | `ListMenu(title, rows, sel, acc, current=None)` | A list menu. While a row is `searching` its dots run at 2.5 frames a second. |
-| `Dial(show, show_days, year_counts, hot=None, direction=1, **dial_options)` | The date reels. A change of the hot part rolls over 3 frames. A detent less than 100 ms after the one before shows its end at once. A year range does not roll. |
+| `Dial(show, show_days, year_counts, hot=None, direction=1, **dial_options)` | The date reels. A change of the hot part rolls over 3 frames. A detent less than 100 ms after the one before shows its end at once. A year range does not roll. `dial_options` include `combined` (`{year: shows}` over all bands, or `None`): the years footer then spans those years for every date, with neutral bars. |
 | `Travel(show, from_year)` | The time tunnel. It runs on. |
 | `RandomTrip(show, years)` | A trip through 20 given years, then 12 eased ones, then `Travel`. The chip says `RANDOM SHOW`. |
 | `Landing(show)` | The landing, 16 frames, then `Spin(show)`. It waits until a running `Travel` has run 24 frames. |
@@ -777,9 +779,10 @@ token is old is dropped.
 | State | Shows | Goes on to |
 | --- | --- | --- |
 | Boot | `Boot`: Connecting to Wi-Fi; after 60 s Still looking for Wi-Fi | Loading, once the box has an address; Setup if none comes (about 90 s) |
-| Loading | `Boot`: Loading shows | Collecting when a download starts, else the Dial |
-| Collecting | `Collecting`: the collections, with done and count | the Dial |
-| Dial | `Dial`: the reels, venue, year bars or the now-playing footer | Travel (Select), Tapes, Random, Sleep, a notice |
+| Loading | `Boot`: Loading shows | Collecting when a download starts, else the Dial; with a saved date that has a show, it stays until that date's facts are read or 3 s pass |
+| Collecting | `Collecting`: the collections, with done and count | the Dial, when the saved date's facts are read or after 3 s (see the Dial note below) |
+| Dial | `Dial`: the reels, venue, year bars or the now-playing footer | Travel (Select), Bands (Select on a date with two or more bands), Tapes, Random, Sleep, a notice |
+| Bands | `Static` band list (S24): a row per band with its tape count, then BACK | Travel (a band row), or the Dial unchanged (BACK, Stop, Month, 30 s idle) |
 | Travel | `Travel`, then `Landing` once the player reports playback | Playing; the Dial on a knob (the load goes on) or Stop (it is cancelled); Couldn't play after 20 s with no audio |
 | Playing | `Spin`, with `seek` while FFwd or Rewind is held | Paused or Stopped, the Dial, Ambient, Sleep |
 | Paused, Stopped, Ended | `Spin` with that state | Playing, the Dial, Sleep after 60 min |
@@ -791,7 +794,14 @@ token is old is dropped.
 | Setup | `Static`: the join QR (S21a/S21c) alternating every 6 s with the network name (S21b); then S21d-S21j as the setup goes | the Dial (menu origin) or Loading (boot origin) |
 | Notices | `Static` with `screens.notice`, in amber | see below |
 
-- The Dial: the venue shows 250 ms after the last detent. The first-run hint shows until the first Select that starts a
+- The Dial: the venue shows 250 ms after the last detent. At startup the Dial waits for the saved date's facts for up to
+  3 s; with a late read it redraws (same hot part, no roll) and replaces `Venue unknown`. With more than one band
+  loaded, the year footer is the same for every date: the span of all bands, a bar per year counting shows, neutral
+  bars, the current year amber. A date with shows by two or more bands reads `N BANDS` top right in place of
+  `N TAPES`, and Select opens S24: one row per band (its name, `N TAPES` or `1 TAPE`), then BACK, with the highlight
+  on the band the Dial shows. Select, Day or Year on a band row plays that band's best tape (or returns to Playing if
+  it is the show playing); BACK, Stop, Month or 30 s idle return to the Dial with the date unchanged. Hold Select
+  still opens the tape list. A refresh during the startup wait can show `Venue unknown` until the venue is read again. The first-run hint shows until the first Select that starts a
   show (`seen_dial_hint`). Select on a date with no show blinks the date twice. A Year press shows `TODAY IN HISTORY`
   for 3 s; a second press on that date goes to the next year with a show. A Day press moves to the next show and does
   not play it. After 30 s idle with a show playing the Dial goes back to Playing and resets to the playing date. Stop
@@ -801,7 +811,10 @@ token is old is dropped.
   sends nothing. While a jump runs, a burst is open, or less than 4 s has passed since the newest jump returned, the
   shown track comes only from the taps. After that, if the player's track differs from the newest target, the screen
   shows the player's. Held, FFwd seeks
-  30 s ahead and Rewind 15 s back, on the hold and on each repeat.
+  30 s ahead and Rewind 15 s back, on the hold and on each repeat. On Sonos a hold right after a skip waits at most 2 s
+  for the room, then seeks within the track sent; a hold that passes a track end goes on to the next track. Each step
+  that sends no seek logs one `sonos fseek: <outcome>` line. The player's position estimate does not see a pause made
+  in the Sonos app.
 - `OFFLINE` shows when a show is playing and its position has not moved for over 3 s. It is not judged while a
   player call is running, nor when the player gives no position.
 - Holds: Select with two or more tapes on the date goes to Tapes. Play goes to Random. Day puts the screen to sleep and
@@ -858,9 +871,16 @@ that was on screen.
 With a saved Sonos room, `ui-player` waits for the network, then looks for the room 3 times (about 10 s each) before it
 falls back to the box's jack and the `SONOS` notice. With no saved room it starts on the jack at once.
 
-Both players have `jump_to(index)`: track `index` from 0:00, clamped to the show. `SonosPlayer` also keeps a skip trust
+Both players have `jump_to(index)`: track `index` from 0:00, clamped to the show. The new screen's jack jump is done
+by `PlayerAdapter.jump_to`: it sets mpv's `playlist-pos` and returns, with no 5 s wait and no seek; a jump to the track
+playing seeks to 0:00. A paused box stays paused by design; the real player's behaviour there is not verified yet.
+`GDPlayer.jump_to` is left to classic. `SonosPlayer` also keeps a skip trust
 window and a network-free `progress()`, which `PlayerAdapter` reads for the position. See `docs/ARCHITECTURE.md`
 (Players). The classic screen gets the trust window too, because `sonos.py` is shared.
+
+The screen's track list is the player's own (`titles_of(adapter.player)`), after a load and after a speaker switch. On
+Sonos that is the queued tracks, so a set break the room never gets is not counted and the track number, title, show
+end, tour mode and song-cue scenes follow the room. The jack's list is the full one.
 
 ### Threads
 
@@ -992,7 +1012,8 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
 - **Speaker.** Rooms appear as their names are read, with LOOKING dots (and SEARCH AGAIN hidden) while the search runs,
   or a muted NO SONOS FOUND. The highlight stays on its item as rows arrive. Switching runs on `ui-player`: stop the old
   player (an error is logged and never stops the switch, so a room that is off cannot block the move), get the new one,
-  load the same tape at the same track and position, keep the play state, save `SONOS_SPEAKER`, then `SPEAKER CHANGED`
+  load the same tape at the same track and position (the track is mapped by title into the new player's list, which
+  then becomes the screen's track list), keep the play state, save `SONOS_SPEAKER`, then `SPEAKER CHANGED`
   shows for 2 s. The box's own jack player is made once per process and reused. If the new output fails, the screen
   says `Couldn't switch` and `Still playing on` the old output, the old player carries on and nothing is saved.
 - **Info.** Each value reads on `ui-menu` and shows `...` until known: Wi-Fi name (or `Not connected`), IP, version
@@ -1231,7 +1252,7 @@ art packs: 5 bands converted in 42 ms, +3.5 MB
 ## The parity fixture
 
 The tests compare the package with data made from the design package. For the screens, the reference is a set of PNG
-files in `test/reference/ui/` (46 screens and 6 strips). For the engine, it is a stored file,
+files in `test/reference/ui/` (68 screens and 6 strips). For the engine, it is a stored file,
 `test/fixtures/ui_engine_golden.npz.xz`. The tests read only these, never `plans/`. To make the engine file again, from
 the repo root:
 

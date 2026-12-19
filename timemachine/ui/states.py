@@ -44,6 +44,7 @@ CLOSE_WAIT = 0.6 # a paused or stopped Spin waits this long for Closing, which a
 AMBIENT_STEP = 180.0  # a new ambient scene this often when no track change brought one
 MELT_GAP = 1.0  # a melt is 20 frames at 20 a second: the next one is posted no sooner after it, so none is cut
 CAPTION_SHOWN = 7.0  # the track name stays on ambient for this long
+DIAL_WAIT = 3.0  # Loading or Collecting waits this long for the saved date's facts before the Dial opens without them
 TAPES_IDLE = 30.0  # the tape list closes after this long without input
 MENU_IDLE = 30.0  # so do the menu levels that wait for a choice
 INFO_SHOWN = 60.0  # Info closes after this long, to the menu
@@ -75,7 +76,8 @@ COUNTED = ("play", "stop", "pause", "resume", "jump_to", "seek", "switch")  # co
 # Screens over which a show that ends loads the next one with the screen kept (TOUR MODE); Playing, Paused and
 # Ambient tour with Travel instead. Boot, Loading, Collecting, Travel, Can't play, Update, Power, Switching and
 # Wi-Fi setup are left out on purpose: a load is already running there, or the box is stopping or not ready.
-TOUR_QUIET = ("dial", "tapes", "notice", "sleep", "menu", "artist", "speaker", "confirm", "info", "thisday", "volume")
+TOUR_QUIET = ("dial", "tapes", "bandpick", "notice", "sleep", "menu", "artist", "speaker", "confirm", "info",
+              "thisday", "volume")
 
 
 @dataclass(frozen=True)
@@ -110,6 +112,7 @@ Loading = namedtuple("Loading", "iso shownum started tape quiet", defaults=(None
 AmbientWant = namedtuple("AmbientWant", "step name caption warm")  # the ambient scene being made, not yet shown
 Notice = namedtuple("Notice", "kind left until")  # the screen it came from, and when it ends (None: never)
 TapeList = namedtuple("TapeList", "iso ids sel left playing rows", defaults=(None,))
+BandPick = namedtuple("BandPick", "iso artists counts sel")  # the bands of a date, their tape counts, the row
 SETUP_TITLE = ("WI-FI", "SETUP")  # the title of the Wi-Fi setup screens that turn the record
 
 
@@ -147,9 +150,13 @@ class Controller:
     TURN = {}
 
     def __init__(self, renderer, clock, lookup, settings=None, today=datetime.date.today, tapes_of=None, rng=None,
-                 pre_for=None, artists_of=None, pre_ahead=None, tape_rows=None, warm_for=None):
+                 pre_for=None, artists_of=None, pre_ahead=None, tape_rows=None, warm_for=None, facts_known=None):
         self.renderer, self.clock, self.lookup, self.today = renderer, clock, lookup, today
         self.pre_for, self.pre_ahead, self.warm_for = pre_for, pre_ahead, warm_for
+        # iso -> True once the facts of that date are read; None opens the Dial at once, as a rig with no facts does
+        self.facts_known = facts_known
+        self._dial_wait = None  # (iso, deadline) while Loading or Collecting waits for the saved date's facts
+        self._facts_warned = False
         # The ambient fields come first: `_enter` cancels the pending scene, so it reads them.
         self._amb_step, self._amb_scene, self._amb_warm = 0, "", None  # on screen: its number, name ("" is home), holder
         self._amb_want = None  # the scene being made for the next melt, or None
@@ -176,6 +183,7 @@ class Controller:
         self._pending = {}
         self.model = None
         self._year_counts = {}
+        self._combined = None  # {year: shows} over every band while the snapshot holds more than one
         self._enter("boot")
         self._boot_at = self.clock()
         self._slow = False
@@ -188,7 +196,7 @@ class Controller:
         self._warmed = None  # the idle spell whose Opening frames were asked for
         self._spin_at = None
         self._notice, self._queued, self._retry_at = None, [], None
-        self._tapes, self._sleeping_from = None, None
+        self._tapes, self._bandpick, self._sleeping_from = None, None, None
         # What the app tells the menus: the installed and the chosen collections, the output, the rooms found.
         self.menus, self._confirm = menus.Menus(), None
         self.installed, self.chosen, self.speaker, self.rooms = (), (), "This box", ()
@@ -278,6 +286,7 @@ class Controller:
 
     def _start_loading(self):
         self._setup = None
+        self._dial_wait = None  # a load that starts again has nothing to hold the Dial for yet
         self._enter("loading")
         self._post(Boot(status="Loading shows", sub="Almost there"))
 
@@ -294,10 +303,43 @@ class Controller:
         if volume is not None:
             self.volume = _clamp_volume(round(volume))
         self._year_counts = model.snap.year_counts()
+        self._combined = self._combined_of(model.snap)  # before the hold below: every Dial it opens carries it
+        self._dial_wait = None
         if saved_date is not None:
             model.set_date(saved_date)
+            iso = model.fmtdate()
+            if self.facts_known is not None and model.tape_available() and not self._facts_read(iso):
+                # Nothing else asks for the facts while no Dial is drawn, so the hold asks, or it would always run out
+                self.lookup(iso, model.shownum)
+                self._dial_wait = (iso, self.clock() + DIAL_WAIT)
+                return
+        self._open_dial()
+
+    @staticmethod
+    def _combined_of(snap):
+        """The shows per year of all bands when there is more than one band, else None. Made once per snapshot: a
+        post only passes it on."""
+        return snap.show_counts() if snap.bands() > 1 else None
+
+    def _facts_read(self, iso):
+        """Whether the facts of `iso` are read. A reader that fails must not keep the box on Loading."""
+        try:
+            return bool(self.facts_known(iso))
+        except Exception:
+            if not self._facts_warned:
+                self._facts_warned = True
+                logger.warning("facts_known failed; the Dial opens without waiting for facts", exc_info=True)
+            return True
+
+    def _open_dial(self):
+        self._dial_wait = None
         self._enter("dial")
         self._post_dial(settled=True)
+
+    def _step_hold(self, now):
+        """The wait for the saved date's facts is over: the Dial opens with what is known, a venue later redraws it."""
+        if self._dial_wait is not None and now >= self._dial_wait[1]:
+            self._open_dial()
 
     def on_snapshot(self, snap):
         """The archive changed under an update: the Dial's dates, year range and counts follow it."""
@@ -305,8 +347,16 @@ class Controller:
             return
         self.model.replace_snapshot(snap)
         self._year_counts = snap.year_counts()
+        self._combined = self._combined_of(snap)
         if self.state == "dial":
             self._post_dial(hot=self._hot, direction=self._direction, settled=self._settled)
+        elif self.state == "bandpick":
+            b = self._bandpick
+            if len(snap.artists.get(b.iso, ())) >= 2:
+                self._bandpick = self._bandpick_of(snap, b.iso, b.sel)
+                self._post_bandpick()
+            else:  # the date lost a band: there is nothing left to choose between
+                self._return("dial", self.clock())
 
     def _is_current_load(self, tape):
         """A report of a play counts only for the load that is waited for: an older one's report is not ours."""
@@ -443,6 +493,8 @@ class Controller:
             s = self._notice.left
         elif s == "tapes":
             s = self._tapes.left
+        if s == "bandpick":
+            s = "dial"  # the band list always closes to the Dial, also when a notice or sleep is stacked over it
         if s in menus.LEVELS:
             s = self.menus.origin
         return s == "dial"
@@ -531,6 +583,7 @@ class Controller:
         if self.state == "boot" and not self._slow and now - self._boot_at >= WIFI_SLOW:
             self._slow = True
             self._post(Boot(status="Still looking for Wi-Fi", sub="Check that the router is on"))
+        self._step_hold(now)
         self._step_dial(now)
         self._step_play(now)
         self._step_screens(now)
@@ -553,6 +606,8 @@ class Controller:
     # ------------------------------------------------------------------ screens
 
     def _enter(self, state):
+        if state not in ("loading", "collecting"):
+            self._dial_wait = None  # a notice, Wi-Fi setup or sleep that took the screen is not given the Dial back
         self._drop_want()  # every way out of ambient passes here
         self._n += 1
         self.state = state
@@ -622,13 +677,13 @@ class Controller:
         has = iso in m.snap.artists
         collection, venue = self.lookup(iso, m.shownum)
         show = ShowView(collection, (m.m, m.d, m.y + m.first_year), venue if settled and has else "",
-                        tapes=m.snap.tapes.get(iso, 1))
+                        tapes=m.snap.tapes.get(iso, 1), bands=len(m.snap.artists.get(iso, ())))
         now_playing = self._view(self.clock()) if self._playing() else None
         self._hot, self._direction, self._settled = hot, direction, settled
         self._post(
             Dial(show, m.snap.show_days(m.y + m.first_year, m.m), self._year_counts, hot=hot, direction=direction,
                  settled=settled, now_playing=now_playing, top_left=self._top_left, hint=self.hint,
-                 flash_off=self._flash_off),
+                 flash_off=self._flash_off, combined=self._combined),
             knob=knob,
         )
         if settled and has and self.state == "dial":  # a date that rests may be picked next: its Landing starts building
@@ -667,6 +722,9 @@ class Controller:
             self._flash = [(now + t, bool(i % 2 == 0)) for i, t in enumerate(FLASH_STEPS)]
             self._flash_off = self._flash.pop(0)[1]
             self._post_dial(hot=self._hot, settled=True)
+            return
+        if len(m.snap.artists[m.fmtdate()]) >= 2:
+            self._open_bandpick()
             return
         if self.tape and (m.date, m.shownum) == (self.tape.date, self.tape.shownum) and self._playing():
             self._back_to_playing(now)
@@ -974,6 +1032,49 @@ class Controller:
 
     def _tapes_close(self, e, now):
         self._return(self._tapes.left, now)
+
+    # ---- Bands (S24): the choice among the bands that played a date
+
+    def _bandpick_of(self, snap, iso, sel):
+        """The list for `iso` from `snap`; a snapshot that does not know the tape counts counts one tape a band."""
+        artists = snap.artists[iso]
+        counts = snap.band_tapes.get(iso, {})
+        return BandPick(iso, artists, tuple(counts.get(a, 1) for a in artists), min(sel, len(artists)))
+
+    def _open_bandpick(self):
+        m = self.model
+        self._bandpick = self._bandpick_of(m.snap, m.fmtdate(), m.shownum)
+        self._enter("bandpick")
+        self._post_bandpick()
+
+    def _post_bandpick(self, knob=False):
+        b = self._bandpick
+        rows = tuple(screens.RowView(theme.band(a, self.bands)[0], f"{n} TAPES" if n != 1 else "1 TAPE")
+                     for a, n in zip(b.artists, b.counts))
+        rows += (screens.RowView("BACK", "", "back"),)
+        sel, acc = b.sel, theme.band(b.artists[min(b.sel, len(b.artists) - 1)], self.bands)[1]
+        self._post(Static("Bands", lambda: screens.main_menu(rows, sel, acc, "Bands")), knob=knob)
+
+    def _bandpick_turn(self, e, now):
+        b = self._bandpick
+        sel = max(0, min(len(b.artists), b.sel + e.direction * max(1, e.steps)))  # the row after the bands is BACK
+        if sel != b.sel:
+            self._bandpick = b._replace(sel=sel)
+            self._post_bandpick(knob=True)
+
+    def _bandpick_choose(self, e, now):
+        b = self._bandpick
+        date = datetime.date.fromisoformat(b.iso)
+        if b.sel >= len(b.artists):
+            self._bandpick_close(e, now)
+        elif self.tape and (date, b.sel) == (self.tape.date, self.tape.shownum) and self._playing():
+            self._back_to_playing(now)
+        else:
+            self.model.set_date(date, b.sel)
+            self._start_travel(b.iso, b.sel, now)
+
+    def _bandpick_close(self, e, now):
+        self._return("dial", now)
 
     def _hold_play(self, e, now):
         dates = self.model.dates
@@ -1498,9 +1599,17 @@ class Controller:
         self._post_level("thisday")
 
     def on_facts(self, iso):
-        """The facts of a date were read. Only THIS DAY shows venues: it redraws with the highlight where it was."""
+        """The facts of a date were read. They end the startup wait for that date, and a settled Dial of that date
+        draws its venue; THIS DAY redraws with the highlight where it was."""
+        if self._dial_wait is not None:
+            if self._dial_wait[0] == iso and self.state in ("loading", "collecting"):
+                self._open_dial()
+            return
         if self.state == "thisday":
             self._post_level("thisday", knob=True)
+        elif self.state == "dial" and self._settled and self.model is not None and iso == self.model.fmtdate():
+            # Same hot part and direction: the Dial rolls only when the hot part changes
+            self._post_dial(hot=self._hot, direction=self._direction, settled=True)
 
     def _thisday_choose(self, e, now):
         if self.menus.at("thisday") >= len(self._this_day):
@@ -1645,10 +1754,17 @@ class Controller:
         self._enter("switching")
         self._post(ListMenu("Speaker", shown, sel, acc, self._speaker_current(shown)))
 
-    def on_switched(self, ok, output, previous):
+    def on_switched(self, ok, output, previous, titles=(), track=None):
         """The switch came back. Done: the notice names the room (or this box), then the screen the menu came from.
-        Failed: the old output plays on, and the notice leads back to S16 so another row can be tried."""
+        Failed: the old output plays on, and the notice leads back to S16 so another row can be tried.
+        `titles` is the new player's own track list and `track` the place in it; they replace the screen's even when
+        the screen has moved on, because the player has changed whichever screen this report finds."""
         self._end_told = False  # the player restarted, whichever screen this report finds
+        if ok and self.tape and titles:
+            self.tape = replace(self.tape, titles=titles)
+            if track is not None:
+                # `_player_track` too: the old list's index would pull the track back at the next check
+                self.track = self._player_track = track
         if self.state != "switching" or self._switch is None:
             return
         self._switch = None
@@ -1729,6 +1845,9 @@ class Controller:
         elif self.state == "tapes":
             if now - self._touched >= TAPES_IDLE:
                 self._tapes_close(None, now)
+        elif self.state == "bandpick":
+            if now - self._touched >= TAPES_IDLE:
+                self._bandpick_close(None, now)
         elif self.state in ("menu", "artist", "speaker", "confirm", "thisday", "volume"):
             if now - max(self._touched, self._entered) >= MENU_IDLE:
                 if self.state == "volume":
@@ -1787,6 +1906,8 @@ Controller.PRESS = {
     "sleep": {c: "_wake" for c in CONTROLS},
     "tapes": {"select": "_tapes_choose", "day": "_tapes_choose", "year": "_tapes_choose", "stop": "_tapes_close",
               "month": "_tapes_close"},
+    "bandpick": {"select": "_bandpick_choose", "day": "_bandpick_choose", "year": "_bandpick_choose",
+                 "stop": "_bandpick_close", "month": "_bandpick_close"},
     # The levels of the menu. Update takes a control only once its last text shows; Switching and Power take none.
     "menu": {**_MUSIC, **_choosing("_menu_choose"), "month": "_menu_close", "stop": "_menu_close"},
     "artist": {**_MUSIC, **_choosing("_artist_choose"), "month": "_menu_back", "stop": "_menu_close"},
@@ -1803,6 +1924,6 @@ _HOLDS = {"ffwd": "_seek", "rewind": "_seek", "select": "_hold_select", "play_pa
 Controller.HOLD = {"dial": dict(_HOLDS), "playing": dict(_HOLDS), "paused": dict(_HOLDS)}
 Controller.TURN = {"dial": "_dial_turn", "travel": "_to_dial_turn", "playing": "_to_dial_turn",
                    "paused": "_to_dial_turn", "cantplay": "_to_dial_turn", "ambient": "_to_dial_turn",
-                   "notice": "_notice_close", "sleep": "_wake", "tapes": "_tapes_turn", "menu": "_menu_turn",
+                   "notice": "_notice_close", "sleep": "_wake", "tapes": "_tapes_turn", "bandpick": "_bandpick_turn", "menu": "_menu_turn",
                    "artist": "_menu_turn", "speaker": "_menu_turn", "confirm": "_menu_turn", "info": "_info_close",
                    "update": "_update_control", "thisday": "_menu_turn", "volume": "_volume_turn"}

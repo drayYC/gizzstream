@@ -107,6 +107,12 @@ MAIN_ROWS = [Row(*r) for r in [
 THIS_DAY_ROWS = [Row(*r) for r in [
     ("Grateful Dead", "1977 \u00b7 Winterland Arena, San Francisco, CA"), ("Grateful Dead", "1985 \u00b7 ..."),
     ("Grateful Dead", "1993 \u00b7 ..."), ("Osees", "2019 \u00b7 Levitation, Austin, TX"), ("Phish", "2023 \u00b7 ...")]] + [Row("Back", kind="back")]
+# The Dial of a date every loaded band can be on: the shows per year of all bands together, bars of mixed height.
+ALL_BANDS_YEARS = {1965: 8, 1966: 30, 1967: 90, 1968: 210, 1969: 260, 1970: 300, 1971: 240, 1972: 170, 1973: 150,
+                   1974: 70, 1976: 85, 1977: 120, 1978: 140, 1979: 130, 1980: 110, 1985: 95, 1990: 60, 1995: 75,
+                   2000: 20, 2005: 35, 2010: 12, 2015: 40, 2019: 90, 2022: 130, 2024: 160}
+# The rows `_post_bandpick` builds for a date two bands played, then BACK.
+BAND_PICK_ROWS = (Row(band("GratefulDead")[0], "3 TAPES"), Row(band("Phish")[0], "1 TAPE"), Row("BACK", "", "back"))
 SETUP_SSID = "TimeMachine-AB12"
 SETUP_MATRIX = qr.matrix(qr.join_text(SETUP_SSID))  # made by the code the box uses, never typed in
 SETUP_TITLE = ("WI-FI", "SETUP")
@@ -148,6 +154,8 @@ SCREENS = {
         WINTERLAND, WINTERLAND_DAYS, GD_YEARS, now_playing=replace(GD, frac=.42)),
     "S04f-dial-today": lambda: screens.dial(TODAY, TODAY_DAYS, GD_YEARS, top_left="TODAY IN HISTORY"),
     "S15-dial-year-range": lambda: screens.dial(replace(GD, year_text="1977–79"), MAY77, GD_YEARS),
+    "S04g-dial-all-bands": lambda: screens.dial(replace(GD, bands=1), MAY77, GD_YEARS, combined=ALL_BANDS_YEARS),
+    "S04h-dial-two-bands": lambda: screens.dial(replace(GD, bands=2), MAY77, GD_YEARS, combined=ALL_BANDS_YEARS),
     "S05-travel": lambda: screens.travel(GD, 0.9, 1991),
     "S09-travel-random": lambda: screens.travel(KG, 0.6, 2017, chip_text="RANDOM SHOW"),
     "S06a-playing": lambda: screens.playing(GD, 0.4),
@@ -175,6 +183,7 @@ SCREENS = {
     "S22b-this-day-scrolled": lambda: screens.main_menu(THIS_DAY_ROWS, 4, GD_ACC, "This day"),
     "S23a-volume": lambda: screens.volume(80, GD_ACC),
     "S23b-volume-zero": lambda: screens.volume(0, GD_ACC),
+    "S24a-band-pick": lambda: screens.main_menu(BAND_PICK_ROWS, 0, band("GratefulDead")[1], "Bands"),
     "S11a-artist": lambda: screens.list_menu("Artist", ARTISTS, 1, GD_ACC, current="Grateful Dead"),
     "S11b-artist-scrolled": lambda: screens.list_menu("Artist", ARTISTS, 7, GD_ACC, current="Grateful Dead"),
     "S11c-switching": lambda: screens.switching("KingGizzardAndTheLizardWizard", 0.7),

@@ -135,7 +135,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `wifi_fakes.py`: `FakeNmcli` and `FakeMachine`; not a test file
 - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
 - `fixtures/`: stored UI frames and the script that makes them; `best_tape/` holds real archive.org records and track titles (`gizz-table.json`, `gd1977-05-08.json`, `titles.json`)
-- `reference/ui/` (71): reference pictures of the new screens, `screens/` (65 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
+- `reference/ui/` (74): reference pictures of the new screens, `screens/` (68 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
 
 ## tools/ (5)
 
