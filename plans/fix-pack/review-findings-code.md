@@ -9,7 +9,7 @@ Not read by the reviewer: the bodies of test_fix_pack.py, the PNGs, scenes.py be
    state. With "Joined ..." on screen (state `setup`, boot setup) and the archive loaded within `JOINED_SECONDS`,
    `_step_setup` then calls `_start_loading`, which drops the hold; the archive is already loaded, so nothing opens
    the Dial. Scratch probe, same sequence: main opens the Dial at once; 41bac8c is still `loading` 60 s later, facts
-   read or not. Fix: hold only in `loading` or `collecting`, as R2 says. Status: fixed; four tests failed before and pass after; the probe opens the Dial.
+   read or not. Fix: hold only in `loading` or `collecting`, as R2 says. [fixed: four tests fail before and pass after; the probe opens the Dial]
 
 ## Below the bar, not changed
 

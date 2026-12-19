@@ -1178,7 +1178,7 @@ def test_r2_a_snapshot_during_the_hold_still_opens_at_three_seconds_and_a_read_d
     assert fp_dials(app.renderer)[-1].show.venue == "Hall"
 
 
-# ---------------------------------------------------------------- R4 combined year footer, R5 `N BANDS`
+# ---------------------------------------------------------------- the combined year footer and `N BANDS`
 
 FP_TWO = ("1970-04-01", ("GratefulDead", "Phish"))  # the one date with two bands
 FP_BAND_DATES = {
@@ -1419,7 +1419,7 @@ def test_r5_the_controller_fills_the_band_count_of_the_date(fp_text_calls):
     assert rig.last.show.bands == 1
 
 
-# ---------------------------------------------------------------- R6 S24 band pick
+# ---------------------------------------------------------------- the band pick list (S24)
 
 FP_PICK = "1970-04-01"  # two bands: GratefulDead (2 tapes) and Phish (1 tape)
 FP_PICK_DAY = datetime.date(1970, 4, 1)
@@ -1758,7 +1758,7 @@ def test_r6_tables_route_the_list_like_the_tape_list():
     assert c.TURN["bandpick"] == "_bandpick_turn" and "bandpick" not in c.HOLD
 
 
-# ---------------------------------------------------------------- R10 the three new reference pictures
+# ---------------------------------------------------------------- the three new reference pictures
 
 from . import ui_samples as fp_samples  # noqa: E402
 
