@@ -14,3 +14,9 @@ The two fixes made after the code review (startup wait, hold after the window) w
 - The listener going back to the old track in the Sonos app within 4 s of a hold is taken for a slow room.
 - A room more than 4 s behind (the trust ends 6.2 s after the skip) is followed from its old position again.
 - The fake room's position does not run with the clock, so drift between estimate and room is not tested.
+
+## Re-review
+
+Test fixes only (head b3cca82): findings 1-3 settled, nothing weakened.
+
+1. Minor, 70. `test/test_fix_pack.py:1934`: the comment says the 1 s room lands at 3.2 s; it lands at 1.0 s. [rejected: comment only, the test is right; left so the validated code stays unchanged, listed in REPORT.md]
