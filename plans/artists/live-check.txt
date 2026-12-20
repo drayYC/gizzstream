@@ -1,0 +1,863 @@
+Live check of tools/artists.py, run 2026-12-20 from the Mac. Titles and identifiers are archive.org data. Complete raw output was kept in scratch, not here.
+Run before the GovtMule skip list was added: its 4 non-band items (Warren Haynes whaynes2019122717blindmaninthedark, three Trey Anastasio 2025-04-04 items) show as kept below; with the skip, GovtMule keeps 446.
+
+=== AllmanBrothersBand
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check AllmanBrothersBand
+run: AllmanBrothersBand 4s 2026-12-20 08:04:39
+query: creator:("Allman Brothers Band" OR "The Allman Brothers Band") AND mediatype:(etree OR audio)
+2019-01-31	ElizabethReed	Shooters Lounge - January 31, 2019	skipped: year 2019 outside 1969-2014
+2020-10-23	idlewild2020-10-23	Idlewild: A Celebration Of The Allman Brothers Band Live at The Stone Church on 	skipped: year 2020 outside 1969-2014
+2021-05-01	idlewild2021-05-01.km184.2448	Idlewild: A Celebration Of The Allman Brothers Band Live at The Stone Church on 	skipped: year 2021 outside 1969-2014
+2021-09-01	tributeABB2021-09-01	Tribute: A Celebration of The Allman Brothers Band Live at Sun City Hilton Head,	skipped: year 2021 outside 1969-2014
+2021-09-02	tributeABB2021-09-02	Tribute: A Celebration of The Allman Brothers Band Live at Sun City Hilton Head 	skipped: year 2021 outside 1969-2014
+2021-09-03	tributeABB2021-09-03	Tribute: A Celebration of The Allman Brothers Band Live at Coach's Corner / Sava	skipped: year 2021 outside 1969-2014
+2021-12-17	tribute2021-12-17	Tribute - A Celebration Of The Allman Brothers Band Live At The Northside Tavern	skipped: year 2021 outside 1969-2014
+2022-02-05	idlewild2022-02-05.km184.2448	Idlewild: A Celebration Of The Allman Brothers Band Live at The Music Hall on 20	skipped: year 2022 outside 1969-2014
+2022-02-19	tributeABB2022-02-19.TributeABB	Tribute: A Celebration of The Allman Brothers Band Live at Visulite Theatre / Ch	skipped: year 2022 outside 1969-2014
+2022-03-05	idlewild2022-03-05.km184.2448	Idlewild: A Celebration Of The Allman Brothers Band Live at Byfield Community Ar	skipped: year 2022 outside 1969-2014
+2022-04-29	tributeABB2022-04-29	Tribute: A Celebration of The Allman Brothers Band Live at Coach's Corner / Sava	skipped: year 2022 outside 1969-2014
+2022-04-29	tributeABB2022-04-29.tributeabb	Tribute: A Celebration of The Allman Brothers Band Live at Coach's Corner / Sava	skipped: year 2022 outside 1969-2014
+2022-04-30	tributeABB2022-04-30	Tribute: A Celebration of The Allman Brothers Band Live at The Woodbine Crawfish	skipped: year 2022 outside 1969-2014
+2022-04-30	tributeABB2022-04-30.woodbine	Tribute: A Celebration of The Allman Brothers Band Live at Woodbine Crawfish Fes	skipped: year 2022 outside 1969-2014
+2022-06-03	idlewild2022-06-03.matrix2448	Idlewild: A Celebration Of The Allman Brothers Band Live at Feel Alive Festival,	skipped: year 2022 outside 1969-2014
+2023-01-28	tribute2023-01-28	Tribute - A Celebration Of The Allman Brothers Band Live At The Variety Playhous	skipped: year 2023 outside 1969-2014
+2023-01-28	tributeABB2023-01-28	Tribute: A Celebration of The Allman Brothers Band Live at The Variety Playhouse	skipped: year 2023 outside 1969-2014
+2023-02-11	TributeABB2023-02-11	Tribute: A Celebration of The Allman Brothers Band Live at Northside Tavern / At	skipped: year 2023 outside 1969-2014
+2023-02-11	tributeABB2023-02-11.audio	Tribute: A Celebration of The Allman Brothers Band Live at Northside Tavern / At	skipped: year 2023 outside 1969-2014
+2023-02-11	tributeABB2023-02-11.tributeABB	Tribute: A Celebration of The Allman Brothers Band Live at Northside Tavern / At	skipped: year 2023 outside 1969-2014
+2023-02-12	tribute-a-celebration-of-the-allman-brothers-band-at-northside-tavern-02112023	TRIBUTE: A CELEBRATION OF THE ALLMAN BROTHERS BAND AT NORTHSIDE TAVERN ON SATURD	skipped: year 2023 outside 1969-2014
+2023-02-17	idlewild2023-02-17.adk.2448	Idlewild: A Celebration Of The Allman Brothers Band Live at LaBelle Winery on 20	skipped: year 2023 outside 1969-2014
+2023-03-11	tributeABB2023-03-11	Tribute: A Celebration of The Allman Brothers Band Live at The Garden Club at Wi	skipped: year 2023 outside 1969-2014
+2023-03-26	tributeABB2023-03-26	Tribute: A Celebration of The Allman Brothers Band Live at Killer Creek Harley D	skipped: year 2023 outside 1969-2014
+2023-04-22	TributeABB-SavannahGA-04222023	Tribute: A Celebration of The Allman Brothers Band at Coach's Corner in Savannah	skipped: year 2023 outside 1969-2014
+2023-04-22	tributeabb2023-04-22	Tribute: A Celebration of The Allman Brothers Band Live at Coach's Corner / Sava	skipped: year 2023 outside 1969-2014
+2023-04-29	tributeABB2023-04-29	Tribute: A Celebration of The Allman Brothers Band Live at From The Earth Brewin	skipped: year 2023 outside 1969-2014
+2023-05-12	tributeABB2023-05-12	Tribute: A Celebration of The Allman Brothers Band Live at Northside Tavern / At	skipped: year 2023 outside 1969-2014
+2023-05-13	tributeABB2023-05-13	Tribute: A Celebration of The Allman Brothers Band Live at Northside Tavern - At	skipped: year 2023 outside 1969-2014
+2023-08-05	tributeABB2023-08-05	Tribute: A Celebration of The Allman Brothers Band Live at Variety Playhouse / A	skipped: year 2023 outside 1969-2014
+2023-08-19	idlewild2023-08-19.flac	Idlewild: A Celebration Of The Allman Brothers Band Live at Dover Elks Event Gro	skipped: year 2023 outside 1969-2014
+2023-09-16	idlewild2023-09-16	Idlewild: A Celebration Of The Allman Brothers Band Live at Rex Theatre on 2023-	skipped: year 2023 outside 1969-2014
+2023-11-10	tributeABB2023-11-10	Tribute: A Celebration of The Allman Brothers Band Live at Northside Tavern / At	skipped: year 2023 outside 1969-2014
+2023-11-11	tributeABB2023-11-11	Tribute: A Celebration of The Allman Brothers Band Live at Northside Tavern / At	skipped: year 2023 outside 1969-2014
+2023-12-09	tributeABB2023-12-09	Tribute: A Celebration of The Allman Brothers Band Live at The Foundry / Athens,	skipped: year 2023 outside 1969-2014
+2024-01-20	tributeABB2024-01-20	Tribute: A Celebration of The Allman Brothers Band Live at Center Stage / Atlant	skipped: year 2024 outside 1969-2014
+2024-02-17	tributeABB2024-02-17	Tribute: A Celebration of The Allman Brothers Band Live at Northside Tavern / At	skipped: year 2024 outside 1969-2014
+2024-03-02	tributeABB2024-03-02	Tribute: A Celebration of The Allman Brothers Band Live at Madlife Stage & Studi	skipped: year 2024 outside 1969-2014
+2024-04-05	tributeABB2024-04-05	Tribute: A Celebration of The Allman Brothers Band Live at West Milford Farm / C	skipped: year 2024 outside 1969-2014
+2024-04-06	tributeABB2024-04-06	Tribute: A Celebration of The Allman Brothers Band Live at SAE Fraternity at The	skipped: year 2024 outside 1969-2014
+... 104 skipped lines in all, first 40 shown
+-- first 5 kept
+1973-12-31	abb1973-12-31	Allman Brothers Band 1973-12-31 Cow Palace San Francisco	kept
+1979-12-30	abb1979-12-30.mrsifter	The Allman Brothers Band 1979-12-30 Nassau Coliseum, Uniondale, NY (Mr. Sifter r	kept
+1981-05-16	abb1981-05-16.mrsifter	The Allman Brothers Band 1981-05-16 Fox Theater, Atlanta, GA (Mr. Sifter remaste	kept
+1989-07-21	abb1989-07-21.flac24	Allman Brothers Band at Charlotte Coliseum - Charlotte, NC, USA on 1989-07-21	kept
+1989-08-10	abb1989-08-10.flac24	Allman Brothers Band Live at Concord Pavilion - Concord, CA, USA on 1989-08-10	kept
+-- last 5 kept
+2013-04-20	abb2013-04-20.vwmule	The Allman Brothers Band Live at Wanee on 2013-04-20	kept
+2014-03-08	abb2014-03-08	The Allman Brothers Band - The Beacon Theater, New York, NY 2014-03-08	kept
+2014-03-18	abb2014-03-18	The Allman Brothers Band - The Beacon Theater, New York, NY 2014-03-18	kept
+2014-04-12	abb2014-04-12.vwmule	The Allman Brothers Band Live at Wanee on 2014-04-12	kept
+2014-10-25	abb2014-10-25.vwmule	The Allman Brothers Band Live at Beacon Theater on 2014-10-25	kept
+found 214, kept 110, first year 1973, last year 2014
+
+=== JerryGarciaBand
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check JerryGarciaBand
+run: JerryGarciaBand 4s 2026-12-20 08:04:43
+query: creator:("Jerry Garcia" OR "Jerry Garcia Band") AND mediatype:(etree OR audio)
+1963-05-04	JerryGarcia1963-05-04.JerryandSaraGarciaTopoftheTangent	Jerry Garcia & Sara Ruppenthal Wedding Reception Top Of The Tangent	skipped: year 1963 outside 1975-1995
+1968-05-21	jerrygarcia1968-05-21.sbd.flac16	Jerry Garcia Live at Carousel Ballroom on 1968-05-21	skipped: year 1968 outside 1975-1995
+1970-01-01	jg70-09-xx.141852.jghw.studio.hooterollouttakes.bershaw.t-flac16	Jerry Garcia live at Unknown Venue on 1970-09-xx	skipped: year 1970 outside 1975-1995
+1970-01-01	jg70-xx-xx.016143.jgf.sbd.dodd.sbeok.t-flac16	Jerry Garcia live at Unknown Venue on 1970-xx-xx	skipped: year 1970 outside 1975-1995
+1970-01-01	jg70-xx-xx.102197.jgf.fm.t-flac16	JERRY GARCIA Live at PACIFIC HIGH RECORDERS on 1970-xx-xx	skipped: year 1970 outside 1975-1995
+1970-10-21	jg70-10-21.084329.jgf.sbd.cipollina-38f.sbefail.t-flac16	Jerry Garcia live at Matrix, San Francisco, CA on 1970-10-21	skipped: year 1970 outside 1975-1995
+1970-11-20	jg70-11-20.076324..jg-bw-da.fm.pinkrobert.sbeok.shnf	Jerry Garcia live at The Palestra, University of Rochester, Rochester, NY on 197	skipped: year 1970 outside 1975-1995
+1970-11-21	garciaweirallman1970-11-21.fm.flac16	Jerry Garcia, Bob Weir and Duane Allman Live at WBCN Studios on 1970-11-21	skipped: year 1970 outside 1975-1995
+1970-11-21	jg70-11-21.077475.jgf.fm.tamarkin.sbeok.t-flac16	Jerry Garcia live at Sargent Gym, Boston University, Boston, MA on 1970-11-21	skipped: year 1970 outside 1975-1995
+1970-12-15	jg70-12-15.028368.dorks.sbd.sirmick.sbeok.t-flac16	Jerry Garcia live at Matrix, San Francisco, CA on 1970-12-15	skipped: year 1970 outside 1975-1995
+1970-12-17	jg70-12-17.006389.jgf.sbd.unknown.sbefail.shnf	Jerry Garcia live at Matrix, San Francisco, CA on 1970-12-17	skipped: year 1970 outside 1975-1995
+1970-12-20	jg70-12-20.004499.dorks.sbd.trembly.sbeok.t-flac16	Jerry Garcia live at Unknown Venue on 1970-12-20	skipped: year 1970 outside 1975-1995
+1971-01-01	jg71-xx-xx.087499.perro.sbd.gmb.sbeok.t-flac16	Jerry Garcia live at Unknown Venue on 1971-xx-xx	skipped: year 1971 outside 1975-1995
+1971-01-01	jg71-xx-xx.093137.jgms.sbd.smith.sbeok.t-flac16	Jerry Garcia live at Unknown Venue on 1971-xx-xx	skipped: year 1971 outside 1975-1995
+1971-01-02	jg71-01-02.081260.perro.sbd.barncard.sbeok.t-flac16	Jerry Garcia live at Wally Heider's, San Francisco, CA on 1971-01-02	skipped: year 1971 outside 1975-1995
+1971-01-02	jg71-01-02.117066.perro.barncard-jcannon.t-flac16	Jerry Garcia live at Wally Heider's, San Francisco, CA on 1971-01-02	skipped: year 1971 outside 1975-1995
+1971-02-18	jg71-02-18.025813.nrps.sony.fradin.weiner.sbeok.t-flac16	Jerry Garcia Live at Capitol Theater on 1971-02-18	skipped: year 1971 outside 1975-1995
+1971-02-18	jg71-02-18.123872.nrps.aud.cooper.berger.sbeok.t-flac16	Jerry Garcia Live at Capitol Theatre on 1971-02-18	skipped: year 1971 outside 1975-1995
+1971-02-21	jg71-02-21.096444.nrps.aud.unknown.weiner-berger.sbeok.t-flac16	Jerry Garcia Live at Capitol Theatre on 1971-02-21	skipped: year 1971 outside 1975-1995
+1971-02-21	jg71-02-21.123760.nrps.aud.cooper.berger.sbeok.t-flac16	Jerry Garcia Live at Capitol Theatre on 1971-02-21	skipped: year 1971 outside 1975-1995
+1971-02-27	jg71-02-27.096462.nrps.sbd.berger.sbeok.t-flac16	Jerry Garcia Live at Fillmore West on 1971-02-27	skipped: year 1971 outside 1975-1995
+1971-02-28	jg71-02-28.080719.nrps.sbd.unknown.t-flac16	Jerry Garcia Live at Fillmore West on 1971-02-28	skipped: year 1971 outside 1975-1995
+1971-04-22	jg71-04-22.086730.nrps.aud.maloney.sirmick.sbeok.t-flac16	Jerry Garcia Live at Bangor Municipal Auditorium on 1971-04-22	skipped: year 1971 outside 1975-1995
+1971-04-25	jg71-04-25.095971.nrps.sbd.berger.sbeok.t-flac16	Jerry Garcia Live at Fillmore East, on 1971-04-25	skipped: year 1971 outside 1975-1995
+1971-04-25	jg71-04-25.095971.nrps.sbd.flac16	Jerry Garcia Live at Fillmore East, on 1971-04-25	skipped: year 1971 outside 1975-1995
+1971-04-26	jg71-04-26.018233.nrps.sbd.unknown.sbeok.t-flac16	Jerry Garcia Live at Fillmore East, on 1971-04-26	skipped: year 1971 outside 1975-1995
+1971-04-28	jg71-04-28.028176.nrps.sbd.weiner.sbeok.t-flac16	Jerry Garcia Live at Fillmore East, on 1971-04-28	skipped: year 1971 outside 1975-1995
+1971-04-28	jg71-04-28.112756.nrps.sbd.miller.t-flac16	Jerry Garcia Live at Fillmore East on 1971-04-28	skipped: year 1971 outside 1975-1995
+1971-04-29	jg71-04-29.018362.nrps.sbd.sbeok.t-flac16	Jerry Garcia Live at Fillmore East on 1971-04-29	skipped: year 1971 outside 1975-1995
+1971-04-29	jg71-04-29.114146.nrps.sbd.boswell.smith.flac16	Jerry Garcia Live at Fillmore East, on 1971-04-29	skipped: year 1971 outside 1975-1995
+1971-05-11	jg71-05-11.028784.jgms.unknown.joops.sbeok.t-flac16	Jerry Garcia live at Matrix, San Francisco, CA on 1971-05-11	skipped: year 1971 outside 1975-1995
+1971-05-20	jg71-05-20.100855.GEMS.debbiestash.smith.flac24	Jerry Garcia live at Keystone Korner, San Francisco, CA on 1971-05-20	skipped: year 1971 outside 1975-1995
+1971-05-20	jg71-05-20.126365.jgms.boswell-smith.flac24	Jerry Garcia live at Keystone Korner, San Francisco, CA on 1971-05-20	skipped: year 1971 outside 1975-1995
+1971-05-20	jg71-05-20.126389.jgms.boswell-smith.flac16	Jerry Garcia live at Keystone Korner, San Francisco, CA on 1971-05-20	skipped: year 1971 outside 1975-1995
+1971-07-02	jg71-07-02.028280.nrps.fm.weiner.sbeok.t-flac16	Jerry Garcia Live at Fillmore West on 1971-07-02	skipped: year 1971 outside 1975-1995
+1971-08-05	jg71-08-05.020737.nrps.sony.kaslow-todd.cohen-weiner.sbeok.t-flac16	Jerry Garcia Live at Hollywood Palladium on 1971-08-05	skipped: year 1971 outside 1975-1995
+1971-08-05	jg71-08-05.085015.nrps.ecm22p.kaslow-todd.berger.sbeok.t-flac16	Jerry Garcia Live at Hollywood Palladium on 1971-08-05	skipped: year 1971 outside 1975-1995
+1971-08-06	jg71-08-06.020738.nrps.sony.kaslow-todd.weiner.sbeok.t-flac16	Jerry Garcia Live at Hollywood Palladium on 1971-08-06	skipped: year 1971 outside 1975-1995
+1971-08-06	jg71-08-06.085016.nrps.sony.kaslow-todd.berger.sbeok.t-flac16	Jerry Garcia Live at Hollywood Palladium on 1971-08-06	skipped: year 1971 outside 1975-1995
+1971-08-14	jg71-08-14.096440.nrps.sbd.berger.sbeok.t-flac16	Jerry Garcia Live at Berkeley Community Theater on 1971-08-14	skipped: year 1971 outside 1975-1995
+... 599 skipped lines in all, first 40 shown
+-- first 5 kept
+1975-01-01	jg75-09-xx.121425.jgb.rehearsals.sbd.tamarkin.t-flac16	Jerry Garcia live at Unknown Venue on 1975-09-xx	kept
+1975-01-01	jg75-xx-xx.122575.jgb.reflectionsouttakes.sbd.damico.t-flac16	Jerry Garcia live at Unknown Venue on 1975-xx-xx	kept
+1975-01-01	jg75-xx-xx.134027.jgb.rehearsal.boswell-smith.flac16	Jerry Garcia live at Unknown Venue on 1975-xx-xx	kept
+1975-01-01	jg75-xx-xx.136764.jgb.reflectionsouttakes.phasecorrected-122575.GEMS.t-flac16	Jerry Garcia live at Unknown Venue on 1975-xx-xx	kept
+1975-09-18	jg75-09-18.017219.jgb.aud.kmiller.sbeok.t-flac16	Jerry Garcia live at Ace's (Bob Weir's Studio), Mill Valley, CA on 1975-09-18	kept
+-- last 5 kept
+1995-04-15	jg95-04-15.094692.jgb.neumannKM54.vasseur.t-flac16	Jerry Garcia live at Warfield Theatre, San Francisco, CA on 1995-04-15	kept
+1995-04-21	jg95-04-21.021900.jgb.neumann.vasseur.ladner.t-flac16	Jerry Garcia live at Warfield Theatre, San Francisco, CA on 1995-04-21	kept
+1995-04-22	jg95-04-22.004305.jgb.fob-neumannKM150.unknown.estim8ted.t-flac16	Jerry Garcia live at Warfield Theatre, San Francisco, CA on 1995-04-22	kept
+1995-04-22	jg95-04-22.097637.jgb.fob-sonicDSM6.unknown.sbeok.t-flac16	Jerry Garcia live at Warfield Theatre, San Francisco, CA on 1995-04-22	kept
+1995-04-23	jg95-04-23.017557.jgb.aud.unknown.ladner.t-flac16	Jerry Garcia live at Warfield Theatre, San Francisco, CA on 1995-04-23	kept
+found 1722, kept 1123, first year 1975, last year 1995
+
+=== Osees
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check Osees
+run: Osees 2s 2026-12-20 08:04:45
+query: creator:("Osees" OR "Oh Sees" OR "Thee Oh Sees" OR "OCS") AND mediatype:(etree OR audio)
+2009-01-15	Peanut_Butter_Oven_EP-476	Peanut Butter Oven EP	skipped: in skip
+2009-03-29	OCS_34_Songs_About_Death_and_Dying_Vol_3_Get_Stoved-2252	OCS 3+4 (Songs About Death and Dying Vol. 3 /Get Stoved)	skipped: in skip
+2013-11-23	ShockWavesandShrunkenHeads_20	Shock Waves and Shrunken Heads episode 20	skipped: in skip
+2020-06-28	EXD-20-06-28	EXD-20-06-28	skipped: in skip
+-	78_mattinata_johannes-wahl-ocs-2419-1-leoncavallo_gbia7014602b	MATTINATA	skipped: no usable date
+-	osees-bootleg-record-archive-2024-03-25_v2	Osees Bootleg Record Archive (2024-03-25)	skipped: no usable date
+-	osees2026-10-11-ogden-discocape-4ch	The Osees 10-11-2026 Ogden Theater - Denver, CO	skipped: no usable date
+-	thebodymechanic	The Body Mechanic	skipped: no usable date
+-	thee-hounds	OH SEES - thee hounds of foggy notion (album + movie)	skipped: no usable date
+2009-04-05	Live__Yerba_Buena_Center_for_the_Arts-2466	Live @ Yerba Buena Center for the Arts	kept
+2009-04-08	Live_at_The_Bell_House_442009-2511	Live at The Bell House 4/4/2009	kept
+2009-10-08	TheeOhSees2009-10-08.acidjack	Thee Oh Sees Live at the Mercury Lounge on 2009-10-08	kept
+2009-12-08	daytrotter-thee-oh-sees	Thee Oh Sees Daytrotter Session	kept
+2010-09-10	Thee_Oh_Sees_Live_at_KEXP_9102010-8425	Thee Oh Sees Live at KEXP 9/10/2010	kept
+2013-02-16	Osees_2013-02-16	Osees Live - 2013-02-16 Westgate Entertainment Centre, Melbourne, Australia	kept
+2013-08-24	Osees_2013-08-24	Osees Live - 2013-08-24 Historic State Park, Los Angeles, California	kept
+2022-07-06	Osees_2022-07-06	Osees Live - 2022-07-06 Manufaktur, Schorndorf, Germany	kept
+2022-07-09	Osees_2022-07-09	Osees Live - 2022-07-09 Paradiso Grote Zaal, Amsterdam, Netherlands	kept
+2022-09-09	Osees_2022-09-09	Osees Live - 2022-09-09 Roseland Theater, Portland, Oregon	kept
+2023-09-22	Osees2023-09-22	Osees Live at Warsaw 9/22/23	kept
+2024-10-16	osees2024-10-16.ca11o.flac16	Osees, 2024-10-16, Colorado Springs, CO	kept
+2025-03-07	CLF052A16	Osees Live - 2025-03-07 Croxton Park Hotel, Melbourne, Australia [16-Bit CLF Tap	kept
+2025-03-07	CLF052A24	Osees Live - 2025-03-07 Croxton Park Hotel, Melbourne, Australia [24-Bit CLF Tap	kept
+2025-05-18	OseesParadiso25	Osees Live at Paradiso Amsterdam '25	kept
+2025-10-22	Osees_Indy_2025-10-22	Osees - Live in Indianapolis '25	kept
+2025-10-26	Osees2025-10-26	Osees Live at Warsaw	kept
+2026-08-28	Osees2026-08-28	Osees Live in SF 2026	kept
+found 27, kept 18, first year 2009, last year 2026
+
+=== RailroadEarth
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check RailroadEarth
+run: RailroadEarth 3s 2026-12-20 08:04:48
+query: collection:RailroadEarth
+-- first 5 kept
+2001-02-18	rre2001-02-18.shnf	Railroad Earth Live at The Fountain House on 2001-02-18	kept
+2001-03-25	rre2001-03-25	Railroad Earth Live at Fountain House on 2001-03-25	kept
+2001-03-29	rre2001-03-29.shnf	Railroad Earth Live at Sarah Street Grill on 2001-03-29	kept
+2001-05-02	rre2001-05-02.shnf	Railroad Earth Live at Stanhope House on 2001-05-02	kept
+2001-05-10	RRE2001-05-10.SBD.flac16	Railroad Earth Live at Sarah Street Grill on 2001-05-10	kept
+-- last 5 kept
+2026-11-27	rre2026-11-27.RRE11-27-26	Railroad Earth Live at Sherman Theater on 2026-11-27	kept
+2026-11-27	rre2026-11-27.oct-beyer	Railroad Earth Live at Sherman Theater on 2026-11-27	kept
+2026-11-28	rre2026-11-28	Railroad Earth Live at Sherman Theater on 2026-11-28	kept
+2026-11-28	rre2026-11-28.RRE11-28-26	Railroad Earth Live at Sherman Theater on 2026-11-28	kept
+2026-12-11	rre2026-12-11.flac24	Railroad Earth Live at Strings & Sol on 2026-12-11	kept
+found 2236, kept 2236, first year 2001, last year 2026
+
+=== GreenskyBluegrass
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check GreenskyBluegrass
+run: GreenskyBluegrass 3s 2026-12-20 08:04:51
+query: collection:GreenskyBluegrass
+-- first 5 kept
+2005-03-25	gsbg2005-03-25.flac16	Greensky Bluegrass Live at Bell's Brewery on 2005-03-25	kept
+2005-06-02	gsbg2005-06-02.flac16	Greensky Bluegrass Live at Bell's Brewery Garden on 2005-06-02	kept
+2005-07-30	gsbg2005-07-30.flac16	Greensky Bluegrass Live at Hoxeyville Music Festival on 2005-07-30	kept
+2005-09-17	gsbg2005-09-17.flac16	Greensky Bluegrass Live at Stillwater Getaway - Woods Hollow Stage on 2005-09-17	kept
+2005-09-17	gsbg2005-09-17sbd.flac16	Greensky Bluegrass Live at Stillwater Getaway Family Reunion - Woods Hollow Stag	kept
+-- last 5 kept
+2026-11-07	gsbg2026-11-07.DPA2012	Greensky Bluegrass Live at The Plaza Live on 2026-11-07	kept
+2026-11-08	gsbg2026-11-08	Greensky Bluegrass Live at The Moon on 2026-11-08	kept
+2026-11-12	gsbg2026-11-12.flac16mg21	Greensky Bluegrass Live at The Exchange on 2026-11-12	kept
+2026-11-13	gsbg2026-11-13.flac24-48	Greensky Bluegrass Live at The Exchange on 2026-11-13	kept
+2026-11-13	gsbg2026-11-13.mg21flac24	Greensky Bluegrass Live at The Exchange on 2026-11-13	kept
+found 1487, kept 1487, first year 2005, last year 2026
+
+=== TedeschiTrucksBand
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check TedeschiTrucksBand
+run: TedeschiTrucksBand 3s 2026-12-20 08:04:54
+query: collection:TedeschiTrucksBand
+-- first 5 kept
+2010-04-17	ttb2010-04-17.ccm4v.zman.flac16	Tedeschi Trucks Band Live at Mushroom Stage, Wanee Music Festival on 2010-04-17	kept
+2010-04-17	ttb2010-04-17.vm-44.vwmule.flac16	Tedeschi Trucks Band Live at Mushroom Stage, Wanee Music Festival on 2010-04-17	kept
+2010-06-05	dereksusan2010-06-05.akg481.flac16	Tedeschi Trucks Band Live at Mountain Jam - Hunter Mtn Ski Area on 2010-06-05	kept
+2010-06-05	ttb2010-06-05.km184.clarke.flac16	Tedeschi Trucks Band Live at 6th Annual Mountain Jam, Hunter Mountain Ski Area o	kept
+2010-06-05	ttb2010-06-05.mk-41.edtyre.flac16	Tedeschi Trucks Band Live at Mountain Jam, Hunter Mountain Ski Area on 2010-06-0	kept
+-- last 5 kept
+2026-11-19	ttb2026-11-19.SP-CMC-8.24bit	Tedeschi Trucks Band Live at SGC Hall Ariake, Tokyo, Japan on 2026-11-19	kept
+2026-11-19	ttb2026-11-19.ttb2026-11-19.mke40ew	Tedeschi Trucks Band Live at SGC HALL on 2026-11-19	kept
+2026-11-21	ttb2026-11-21.SP-CMC-8.24bit	Tedeschi Trucks Band Live at EX THEATER ROPPONGI, Tokyo, Japan on 2026-11-21	kept
+2026-11-21	ttb2026-11-21.m200.flac16	Tedeschi Trucks Band Live at EX THEATER ROPPONGI on 2026-11-21	kept
+2026-11-21	ttb2026-11-21.matrix	Tedeschi Trucks Band Live at Ex Theater Roppongi on 2026-11-21	kept
+found 1362, kept 1362, first year 2010, last year 2026
+
+=== Ratdog
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check Ratdog
+run: Ratdog 2s 2026-12-20 08:04:56
+query: collection:Ratdog
+-- first 5 kept
+1995-04-30	rw1995-04-30.154744.fom.sbd.carey.flac16	Ratdog Live at Sweetwater Saloon, Mill Valley, CA on 1995-04-30	kept
+1995-05-01	rd1995-05-01.FriendsOfMontezuma.sbd.stucco.166800.flac1648	Ratdog Live at Sweetwater Saloon on 1995-05-01	kept
+1995-08-05	rd1995-08-05.fob-sonicstudios.buzzeo.vernon.143620.flac1644	Ratdog Live at Fort Adams State Park on 1995-08-05	kept
+1995-08-05	rd1995-08-05.sbd.cm.miller.143427.flac2496	Ratdog Live at Fort Adams State Park on 1995-08-05	kept
+1995-08-05	rd1995-08-05.sbd.datmaster.miller.143428.flac1644	Ratdog Live at Fort Adams State Park on 1995-08-05	kept
+-- last 5 kept
+2014-07-12	Ratdog2014-07-12.aud.flac16	Ratdog Live at Ogden Theatre on 2014-07-12	kept
+2014-07-12	ratdog2014-07-12.dpa4022.flac.16	Ratdog Live at Ogden Theatre on 2014-07-12	kept
+2014-07-12	ratdog2014-07-12.fob.akg391.kindrec	Ratdog Live at Ogden Theater on 2014-07-12	kept
+2018-05-09	RD2018-05-09.16bit	Ratdog Live at Sweetwater on 2018-05-09	kept
+2018-05-09	RD2018-05-09.24bit	Ratdog Live at Sweetwater on 2018-05-09	kept
+found 1322, kept 1322, first year 1995, last year 2018
+
+=== Drive-ByTruckers
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check Drive-ByTruckers
+run: Drive-ByTruckers 3s 2026-12-20 08:04:59
+query: collection:Drive-ByTruckers
+-- first 5 kept
+1998-08-17	dbt1998-08-17.csc.flac	Drive-By Truckers Live at Star Community Bar on 1998-08-17	kept
+1999-11-14	dbt1999-11-14	Drive-By Truckers Live at Rudyard's Pub on 1999-11-14	kept
+2000-06-24	dbt2000-06-24.shnf	Drive-By Truckers Live at Zephyr Club on 2000-06-24	kept
+2000-07-28	dbt2000-07-28webcast.shnf	Drive-By Truckers Live at 40 Watt Club on 2000-07-28	kept
+2000-08-09	dbt2000-08-09.flac	Drive-By Truckers Live at The Basement on 2000-08-09	kept
+-- last 5 kept
+2026-10-03	dbt2026-10-03	Drive-By Truckers Live at McFarland Park Florence Alabama on 2026-10-03	kept
+2026-11-12	dbt2026-11-12.SP-CMC-9.16bit	Drive-By Truckers Live at Revolution Hall, Portland, OR on 2026-11-12	kept
+2026-11-13	dbt2026-11-13.SP-CMC-9.16bit	Drive-By Truckers Live at Revolution Hall, Portland, OR on 2026-11-13	kept
+2026-11-14	dbt2026-11-14.SP-CMC-9.16bit	Drive-By Truckers Live at Revolution Hall, Portland, OR on 2026-11-14	kept
+2026-11-14	dbt2026-11-14.SchoepsMK4.24bit	Drive-By Truckers Live at Revolution Hall, Portland, OR on 2026-11-14	kept
+found 1195, kept 1195, first year 1998, last year 2026
+
+=== Ween
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check Ween
+run: Ween 3s 2026-12-20 08:05:02
+query: collection:Ween
+-- first 5 kept
+1989-01-01	ween1989-00-00.fm.sbd.flac16	Ween Live at Rathskellar, Trenton State College on 1989-01-01	kept
+1990-01-01	ween-gws-brownness	Ween Live at God Ween Satan - the Brownness on 1990-00-00	kept
+1990-01-01	ween1990-00-00	Ween Live at Basel Switzerland on 1990-00-00	kept
+1990-02-02	Ween1990-02-02	Ween Live at City Gardens on 1990-02-02	kept
+1990-02-02	ween1990-02-02.sbd	Ween Live at City Limits on 1990-02-02	kept
+-- last 5 kept
+2024-02-17	ween2024-02-17	Ween Live at The Sound on 2024-02-17	kept
+2024-02-18	ween2024-02-18	Ween Live at The Sound on 2024-02-18	kept
+2024-08-02	ween2024-08-02	Ween Live at KettleHouse Amphitheater on 2024-08-02	kept
+2024-08-03	ween2024-08-03	Ween Live at KettleHouse Amphitheater on 2024-08-03	kept
+2024-08-04	ween2024-08-04	Ween Live at Spokane Pavilion on 2024-08-04	kept
+found 1164, kept 1164, first year 1989, last year 2024
+
+=== LittleFeat
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check LittleFeat
+run: LittleFeat 2s 2026-12-20 08:05:07
+query: collection:LittleFeat
+-- first 5 kept
+1970-01-01	lf1970-08-00.sbd.unknown.goody.131556.sbeok.flac16	Little Feat Live at unknown on 1970-08-00	kept
+1973-01-01	lf1973-01-01.flacf	Little Feat Live at Richard's on 1973-01-01	kept
+1973-03-20	lf1973-03-20.flacf	Little Feat Live at Civic Auditorium on 1973-03-20	kept
+1973-03-20	lf1973-03-20.fm.flyingm.goody.flac2496	Little Feat Live at Civic Auditorium on 1973-03-20	kept
+1973-03-20	lf1973-03-20.lf1973-03-20.flyingm.goody.150708.flac1644	Little Feat Live at Civic Auditorium on 1973-03-20	kept
+-- last 5 kept
+2026-08-15	lf2026-08-15.flac24-schoepsmk4	Little Feat Live at Avalon Theatre on 2026-08-15	kept
+2026-09-18	lf2026-09-18	Little Feat Live at Innsbrook Pavillion on 2026-09-18	kept
+2026-09-19	lf2026-09-19	Little Feat Live at Baygrass Music Festival; Baygrass (Annapolis, MD) on 2026-09	kept
+2026-10-02	lf2026-10-02.SchoepsMK4.24bit	Little Feat Live at The Music Hall, Portsmouth, NH on 2026-10-02	kept
+2026-11-17	lf2026-11-17	Little Feat Live at The Factory on 2026-11-17	kept
+found 1126, kept 1126, first year 1970, last year 2026
+
+=== DerekTrucksBand
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check DerekTrucksBand
+run: DerekTrucksBand 2s 2026-12-20 08:05:09
+query: collection:DerekTrucksBand
+-- first 5 kept
+1991-03-08	DerekTrucksBand-1991-03-08-DaytonaBeachBikerFestival	Derek Trucks Band Live at Daytona Beach Biker Festival on 1991-03-08	kept
+1991-05-10	dtb1991-05-10.unk.shnf	Derek Trucks Band Live at The Junkyard on 1991-05-10	kept
+1992-01-31	dtb1992-01-31.shnf	Derek Trucks Band Live at Florida Theatre on 1992-01-31	kept
+1992-12-11	dtb1992-12-11.flac	Derek Trucks Band Live at Ten Years After on 1992-12-11	kept
+1993-04-03	dtb1993-04-03.at8022.flac16	Derek Trucks Band Live at Unknown on 1993-04-03	kept
+-- last 5 kept
+2009-12-11	dtb2009-12-11.sp.flacf	Derek Trucks Band Live at Paramount Center for the Arts on 2009-12-11	kept
+2009-12-12	dtb2009-12-12.zoomH4n.flac16	Derek Trucks Band Live at Westhampton Beach Performing Arts Center on 2009-12-12	kept
+2009-12-13	dtb2009-12-13.ECM-MS907.flac16	Derek Trucks Band Live at The Egg on 2009-12-13	kept
+2009-12-13	dtb2009-12-13.LS10.flac16	Derek Trucks Band Live at The Egg on 2009-12-13	kept
+2009-12-13	dtb2009-12-13.ca14.flac16	Derek Trucks Band Live at Hart Theatre - The Egg on 2009-12-13	kept
+found 1063, kept 1063, first year 1991, last year 2009
+
+=== GovtMule
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check GovtMule
+run: GovtMule 2s 2026-12-20 08:05:11
+query: creator:("Gov't Mule" OR "Govt Mule" OR "Government Mule") AND mediatype:(etree OR audio)
+-	govt-mule-live...with-a-little-help-from-our-friends	Govt' Mule - Live... With a Little Help From Our Friends (Collector's Edition)	skipped: no usable date
+-	govtmule2003-12-31.km140.duro.flac24	Gov't Mule Live at Beacon Theatre on 2003-12-31	skipped: no usable date
+1994-08-07	gm1994-08-07.flac16	Gov't Mule Live at Fiddler's Green on 1994-08-07	kept
+1995-01-25	mule1995-01-25.sbd.kp	Gov't Mule Live at JP's on 1995-01-25	kept
+1995-09-15	gm1995-09-15.sbd.sego.flac	Gov't Mule at the Music Farm Live on 1995-09-15	kept
+1995-12-08	TedDralleCollection	Gov't Mule 1995-12-08 Pearl St. Northampton, MA	kept
+1996-01-06	mule1996-01-06	Gov't Mule 1996-01-06 Cotton Club Atlanta	kept
+1996-04-05	govtmule1996-04-05.akg391.dauria.flac24	Gov't Mule Live at Irving Plaza on 1996-04-05	kept
+1996-04-18	gm1996-04-18akgd1000	Gov't Mule Live on 1996-04-18 at Frankies Patio Ybor City FL	kept
+1996-04-20	mule1996-04-20.sbd.kp.flac	Gov't Mule Live at the Alachua County Fairgrounds - GAMA fest	kept
+1996-07-15	govtmule1996-07-15.aud2.giordano.flac24	Gov't Mule Live at Tramps on 1996-07-15	kept
+1996-10-02	gm1996-10-02.sbd.gs.flac	Gov't Mule Live at Someplace Else on 1996-10-02	kept
+1996-12-08	govtmule1996-12-08.at822.chancey.flac16	Gov't Mule Live at City Coliseum on 1996-12-08	kept
+1996-12-09	gm1996-12-09sbddat.rocheleau	Gov't Mule Live on 1996-12-09 at Dingo Bar Albuquerque NM	kept
+1996-12-31	GovtMule1996-12-31.aud.unk.steve.graves.flac1648	Gov't Mule Live at Wetlands Preserve on 1996-12-31	kept
+1996-12-31	govtmule1996-12-31.akg460.kubicka.flac16	Gov't Mule Live at Wetlands Preserve on 1996-12-31	kept
+1997-05-02	gm1997-05-02.sm57.flac16	Gov't Mule Live at Riverplace Festival on 1997-05-02	kept
+1997-07-11	gm1997-07-11.bg4.0.flac16	Gov't Mule Live at Blockbuster Pavilion on 1997-07-11	kept
+1997-08-01	govtmule1997-08-01.akg391.duro.flac24	Gov't Mule Live at Stone Pony on 1997-08-01	kept
+1997-08-04	mule1997-08-04.dsbd.eac.flac16	Government Mule Live at Iron Horse Music Hall on 1997-08-04	kept
+1997-08-13	govtmule1997-08-13.nak700.duro.flac24	Gov't Mule Live at Irving Plaza on 1997-08-13	kept
+1997-08-14	govtmule1997-08-14.akg391.duro.flac24	Gov't Mule Live at 7 Willow Street on 1997-08-14	kept
+1997-08-30	govtmule1997-08-30.sbd.baadshaug.flac16	Gov't Mule Live at The Fillmore on 1997-08-30	kept
+1997-11-07	govtmule1997-11-07.akg391.duro.flac24	Gov't Mule Live at 7 Willow Street on 1997-11-07	kept
+1997-11-10	GovtMule1997-11-10.neumann-km140.dt.pfeil.graves.178929.flac1648	Gov't Mule Live at The Magic Bag on 1997-11-10	kept
+1997-12-29	gm1997-12-29.aud.flac16	Gov't Mule Live at Five Points Music Hall on on 1997-12-29	kept
+1997-12-30	gm1997-12-30.m210.flac16	Gov't Mule Live at Trace Hall on on 1997-12-30	kept
+1997-12-31	gm1997-12-31.aud.flac16	Gov't Mule Live at Hard Rock Cafe on on 1997-12-31	kept
+1998-03-05	govtmule1998-03-05.mg300.duro.flac24	Gov't Mule Live at Irving Plaza on 1998-03-05	kept
+1998-03-06	govtmule1998-03-06.akg391.duro.flac24	Gov't Mule Live at Theatre of Living Arts on 1998-03-06	kept
+1998-05-06	govt-mule-1998-05-06.Pfeil	Gov't Mule - 1998-05-06	kept
+1998-05-16	govtmule1998-05-16.dsm6p.flac16	Gov't Mule Live at The Chance on 1998-05-16	kept
+1998-05-17	govtmule1998-05-17.mg300.duro.flac24	Gov't Mule Live at Toad's Place on 1998-05-17	kept
+1998-05-21	govtmule1998-05-21.akg391.duro.flac24	Gov't Mule Live at 7 Willow Street on 1998-05-21	kept
+1998-05-22	govtmule1998-05-22.akg391.duro.flac24	Gov't Mule Live at 7 Willow Street on 1998-05-22	kept
+1998-06-21	gm1998-06-21.shureb41.flac16	Gov't Mule Live 1998-06-21 at GOTV, Plattsburgh, NY	kept
+1998-07-03	gm1998-07-03.robbins.flac16	Gov't Mule Live at Red Rocks Amphitheatre on 1998-07-03	kept
+1998-07-03	govtmule1998-07-03.mg200.duro.flac24	Gov't Mule Live at Red Rocks Amphitheatre on 1998-07-03	kept
+1998-07-03	govtmule_1998-07-03_redrocks	Gov't Mule live at Red Rocks Ampitheatre on 1998-07-03	kept
+1998-07-04	GovtMule_1998-07-04_RedRocks	Gov't Mule live at Red Rocks Ampitheatre on 1998-07-04	kept
+1998-07-04	gm1998-07-04.robbins.flac16	Gov't Mule Live at Red Rocks Amphitheatre on 1998-07-04	kept
+1998-07-12	gm1998-07-12.boeditaper.flac16	Gov't Mule Live at Riverport Amphitheatre on 1998-07-12	kept
+1998-07-24	gm1998-07-24.shnf	Gov't Mule Live at Polaris Amphitheatre on 1998-07-24	kept
+1998-07-25	gm1998-07-25.flac16	Gov't Mule Live at Star Lake Amphitheatre on 1998-07-25	kept
+1998-07-25	govtmule1998-07-25.akg480.flac16	Gov't Mule Live at Star Lake Amphitheatre on 1998-07-25	kept
+1998-07-26	govtmule1998-07-26.flac16	Gov't Mule Live at Finger Lakes PAC on 1998-07-26	kept
+1998-07-26	govtmule1998-07-26.km184.flac16	Gov't Mule Live at Finger Lakes PAC on1998-07-26	kept
+1998-07-30	mule1998-07-30.flac16	Gov't Mule Live at Great Woods on 1998-07-30	kept
+1998-07-31	govtmule1998-07-31.flac16	Gov't Mule Live at PNC Bank Arts Center on 1998-07-31	kept
+1998-08-01	govtmule1998-08-01.boedicker.flac16	Gov't Mule Live at Montage Mountain Amphitheatre on 1998-08-01	kept
+1998-08-01	mule1998-08-01.dauria.flac16	Gov't Mule Live at Montage Mountain Amphitheatre on 1998-08-01	kept
+1998-08-02	govtmule1998-08-02.dsm6p.flac16	Gov't Mule Live at Saratoga Performing Arts Center on 1998-08-02	kept
+1998-08-02	govtmule1998-08-02.flac16	Govt Mule Live at Saratoga Performing Arts Center on 1998-08-02	kept
+1998-08-05	mule1998-08-05.flac16	Gov't Mule Live at Jones Beach Amphitheatre on 1998-08-05	kept
+1998-09-11	govtmule1998-09-11.akg391.duro.flac24	Gov't Mule Live at Tradewinds on 1998-09-11	kept
+1998-09-12	govtmule1998-09-12.mg200.duro.flac24	Gov't Mule Live at Irving Plaza on 1998-09-12	kept
+1998-09-15	gm1998-09-15akgck61.holbrook	Gov't Mule Live on 1998-09-15 at Stonecoast Brewery Portland ME	kept
+1998-09-16	govtmule.1998.09.16	Gov't Mule live at Higher Ground 1998.09.16	kept
+1998-09-17	gm1998-09-17.nakcm300.mv100.sbm1.flac16	Gov't Mule Live 1998-09-17 at Mama Kin Music Hall, Boston, MA	kept
+1998-09-17	gm1998-09-17.schoeps.mallick.flac16	Gov't Mule Live at Mama Kin Music Hall on 1998-09-17	kept
+1998-09-18	gm1998-09-18.nakcm300.mv100.sbm1.flac16	Gov't Mule Live 1998-09-18 at Mama Kin Music Hall, Boston, MA	kept
+1999-03-17	govtmule1999-03-17.akg391.duro.flac24	Gov't Mule Live at Irving Plaza on 1999-03-17	kept
+1999-03-20	govtmule1999-03-20.akg391.duro.flac24	Gov't Mule Live at The Chance on 1999-03-20	kept
+1999-03-20	govtmule1999-03-20.nak300.flac16	Gov't Mule Live at The Chance on 1999-03-20	kept
+1999-03-24	gm1999-03-24.akg1000.doughty.flac16	Gov't Mule Live at Irving Plaza on 1999-03-24	kept
+1999-03-24	govtmule1999-03-24.akg393.duro.flac24	Gov't Mule Live at Irving Plaza on 1999-03-24	kept
+1999-03-25	gm1999-03-25.km184.oade.flac16	Gov't Mule Live 1999-03-25 at Paradise Rock Club, Boston, MA	kept
+1999-03-26	govtmule1999.03.26	Gov't Mule live at Higher Ground 1999-03-26	kept
+1999-06-20	govtmule1999-06-20.dsm6p.flac16	Gov't Mule Live at Seaside Park - Gathering of the Vibes on 1999-06-20	kept
+1999-06-20	mule-1999-06-20-01.-track-1	Gov't Mule Live at GOTV Bridgeport, CT on 1999-06-20	kept
+1999-06-22	govtmule1999-06-22.schoeps.duro.flac24	Gov't Mule Live at Mulcahy's on 1999-06-22	kept
+1999-06-28	gm1999-06-28akgck61	Gov't Mule Live on 1999-06-28 at Garton's Saloon Vail CO	kept
+1999-07-02	gm1999-07-02akgck61	Gov't MUle LIve on1999-07-02 at Aggie Theater Ft. Collins CO	kept
+1999-07-04	govtmule1999-07-04	Gov't Mule Taste Of Minnesota 1999-07-04	kept
+1999-07-31	govt-mule-1999-07-31.washick	Gov't Mule - 1999-07-31	kept
+1999-07-31	mule1999-07-31.flac16	Gov't Mule Live at Masquerade Music Park on 1999-07-31	kept
+1999-08-01	govtmule1999-08-01	Govt Mule at Mud Island Amphitheater on 1999-08-01	kept
+1999-08-06	mule1999-08-06.nak	Gov't Mule Murat Temple - 1999-08-06	kept
+1999-08-07	mule1999-08-07.nak	Gov't Mule 1999-08-07 - Three Sisters Park	kept
+1999-08-08	mule1999-08-08.nak	Gov't Mule 1999-08-08 - Harmony Park	kept
+1999-08-14	mule1999-08-14.pasternak.flac16	Gov't Mule Live at Red Rocks Amphitheatre on 1999-08-14	kept
+1999-08-22	mule1999-08-22.flac16	Gov't Mule Live at Santa Barbara Bowl on 1999-08-22	kept
+1999-08-25	mule1999-08-29.ak40.lc3.km100.v2.flac16	Gov't Mule Live 1999-08-25 at Bank Boston Pavilion, Boston, MA	kept
+1999-08-28	govtmule1999-08-28.akg398.duro.flac24	Gov't Mule Live at Waterloo Village on 1999-08-28	kept
+1999-09-30	govtmule1999-09-30.mg300.duro.flac24	Gov't Mule Live at Roseland Ballroom on 1999-09-30	kept
+1999-10-23	mule1999-10-23.km184.miller.flac16	Gov't Mule Live at Fillmore Auditorium on 1999-10-23	kept
+1999-10-30	gm1999-10-30.aud.flac16	Gov't Mule Live at Stubb's BBQ on on 1999-10-30	kept
+1999-12-31	gm1999-12-31.akg483.flac16	Gov't Mule Live at The Roxy Theater on on 1999-12-31	kept
+2000-03-01	govtmule2000-03-01.km184.flac16	Gov't Mule Live at Trinity College - Vernon Center on 2000-03-01	kept
+2000-03-04	govt-mule-03.04.00	Gov't Mule 03.04.00	kept
+2000-03-07	govtmule2000-03-07.nak700.duro.flac24	Gov't Mule Live at Irving Plaza on 2000-03-07	kept
+2000-03-08	govtmule2000-03-08.nak700.duro.flac24	Gov't Mule Live at Irving Plaza on 2000-03-08	kept
+2000-04-10	govtmule2000-04-10	Govt Mule Live at Madison Theater on 2000-04-10	kept
+2000-04-10	mule2000-04-10.nak	Gov't Mule 2000-04-10 - Madison Theater	kept
+2000-04-15	govt-mule-vic-theater-chicago-il-11	Govt Mule Vic Theater Chicago IL April 15 2000	kept
+2000-08-05	govt-mule-08.05.00	Gov't Mule 08.05.00	kept
+2000-08-11	govtmule2000-08-11.akg391.dauria.flac16	Gov't Mule Live at Waterloo Village on 2000-08-11	kept
+2000-08-16	govtmule2000-08-16.at853.duro.flac16	Gov't Mule Live at Tradewinds on 2000-08-16	kept
+2000-08-19	govtmule2000-08-19.dsm6p.flac16	Gov't Mule Live at Croton Point Park - Bayou Music Festival on 2000-08-19	kept
+2000-09-21	gm2000-09-21.pasternak.flac16	Gov't Mule Live at Roseland Ballroom on 2000-09-21	kept
+2000-12-21	mule2000-12-21.km184.dunn.flac16	Gov't Mule Live at Thomas Wolfe Auditorium on 2000-12-21	kept
+2001-03-31	govtmule2001-03-31	Gov't Mule Nashville, TN 2001-03-31	kept
+2001-05-11	govtmule2001-05-11.nak700.duro.flac24	Gov't Mule Live at Roseland Ballroom on 2001-05-11	kept
+2001-05-12	govtmule2001-05-12.SonyECM-MS957.flac16	Gov't Mule 2001-05-12 Live at Lupo's Heartbreak Hotel in Providence, RI	kept
+2001-09-08	nsm2001-09-08.mk41.acm.kp.fob.flac	New School Mule Live at the Florida Theater (Gainesville) on 2001-09-08	kept
+2001-09-14	mule2001-09-14.flac16	Gov't Mule Live at Fillmore Auditorium on 2001-09-14	kept
+2001-10-18	govtmule2001-10-18.akg391.duro.flac24	Gov't Mule Live at Roseland Ballroom on 2001-10-18	kept
+2001-12-21	govtmule2001-12-21.mk21.unidecker.shnf	Gov't Mule Live at Asheville Civic Center on 2001-12-21	kept
+2002-02-24	govtmule2002-02-24.akg480.ackerman.flac24	Gov't Mule Live at Palace Theatre on 2002-02-24	kept
+2002-02-24	govtmule2002-02-24.dsm6p.flac16	Gov't Mule Live at Palace Theatre on 2002-02-24	kept
+2002-02-26	govtmule2002-02-26.m210.flac16	Gov't Mule Live at Webster Theatre On 2002-02-26	kept
+2002-02-27	GovtMule02272002NJ	Gov't Mule 02/27/2002 State Theater New Brunswick NJ	kept
+2002-03-01	govtmule2002-03-01.akg393.duro.flac24	Gov't Mule Live at The Vanderbilt on 2002-03-01	kept
+2002-03-02	govt-mule-03.02.02	Gov't Mule 03.02.02	kept
+2002-03-08	govtmule2025-03-08	Gov't Mule Amp Jam Live At Spirit Of The Suwanee Music Park Live Oak, Florida 20	kept
+2002-04-17	govtmule2002-04-17.nak700.duro.flac24	Gov't Mule Live at Beacon Theatre on 2002-04-17	kept
+2002-06-29	Govtmule6292002DeerCreek	Gov't Mule 6-29-2002 Verizion Wireless Ampitheater Noblesville Indiana	kept
+2002-07-06	GovtMule07062002Vibes	Gov't Mule 07/06/2002 Gathering Of The Vibes Mariaville NY	kept
+2002-10-17	govtmule2025.10.17.ak50.flac16	Gov't Mule Live at Greenfield Lake Amphitheatre in Wilmingtron, NC on 2025.10.17	kept
+2002-10-29	govtmule2002-10-29.mg210	Gov't Mule at the Gypsy Tea Room in Dallas, TX on 2002-10-29	kept
+2002-11-14	mule2005-11-14.vwmule	Gov't Mule Live at Hard Rock on 2005-11-14	kept
+2002-12-21	govt-mule-2002-12-21-14	Govt Mule 2002-02-21 Christmas Jam IV, Ashville Civic Center, Asheville, NC	kept
+2002-12-30	govtmule2002-12-30.nak700.duro.flac16	Gov't Mule Live at Beacon Theatre on 2002-12-30	kept
+2002-12-31	govtmule2002-12-31.nak700.duro.flac16	Gov't Mule Live at Beacon Theatre on 2002-12-31	kept
+2003-02-20	govtmule2003-02-20.schoeps.ackerman.flac24	Gov't Mule Live at State Theatre on 2003-02-20	kept
+2003-06-06	govtmule2003-06-06.km140.duro.flac16	Gov't Mule Live at Rumsey Playfield on 2003-06-06	kept
+2003-07-12	govtmule2003-07-12.schoeps.ackerman.flac24	Gov't Mule Live at Gathering of the Vibes on 2003-07-12	kept
+2003-11-06	gm2003-11-06-03.ccm41.fob.kp.flac16	Gov't Mule with Chris Robinson & N.E.M. Live at Tampa Th. On 2003-11-06	kept
+2003-11-09	GovtMule2003-11-09.fob-mg300.rader.cage.167636.flac1644	Gov't Mule Live at Ryman Auditorium on 2003-11-09	kept
+2003-11-11	gm2003-11-11.AKG461.flac16	Gov't Mule Live at Liberty Hall on 2003-11-11	kept
+2003-12-29	govtmule2003-12-29.km140.duro.flac24	Gov't Mule Live at Beacon Theatre on 2003-12-29	kept
+2003-12-30	govtmule2003-12-30.km140.duro.flac24	Gov't Mule Live at Beacon Theatre on 2003-12-30	kept
+2003-12-31	GovtMule12312003Beacon	Gov't Mule 12/31/2003 Beacon Theater NYC	kept
+2004-02-02	govtmule2004-02-02.schoeps.ackerman.flac24	Gov't Mule Live at State Theatre on 2004-02-02	kept
+2004-02-19	GovtMule02192004Starland	Gov't Mule 02-19-2004 Starland Ballroom Sayerville NJ	kept
+2004-02-19	govtmule2004-02-19.km140.duro.flac16	Gov't Mule Live at Starland Ballroom on 2004-02-19	kept
+2004-09-11	GovtMule2024-09-11.flac16	Gov't Mule Live at The Masquerade Music Park Atlanta, GA	kept
+2004-09-13	govtmule2004-09-13.akg393.duro.flac16	Gov't Mule Live at Roseland Ballroom on 2004-09-13	kept
+2004-09-18	gm2004-09-19flac16mk4	Gov't Mule with Gregg Allman, Live at Town Park on 2004-09-18	kept
+2004-09-19	mule2004-09-19.mc012omni.flac16	Gov't Mule Live at Red Rocks on 2004-09-19	kept
+2004-10-15	govt-mule-2004-10-15.Johnson	Govt Mule - 2004-10-15	kept
+2004-10-16	govt-mule-2004-10-16.johnson	Gov't Mule - 2004-10-16	kept
+2004-10-17	govt-mule-2004-10-17.Johnson	Gov't Mule - 2004-10-17	kept
+2004-12-18	gm2004-12-18.km143.miller.flac16	Gov't Mule Live at Asheville Civic Center on 2004-12-18	kept
+2004-12-30	govtmule2004-12-30.km140.duro.flac16	Gov't Mule Live at Beacon Theatre on 2004-12-30	kept
+2004-12-31	govtmule-2004-12-31s.km140.duro.flac24	Gov't Mule Live at Beacon Theatre on 2004-12-31	kept
+2005-02-11	gm2005-02-11.AKG461	Gov't Mule Live at The Uptown Theater on 2005-02-11	kept
+2005-04-20	Mule4202005STarland	Gov't Mule 4-20-2005 Starland Ballroom Sayerville NJ	kept
+2005-04-22	gm2005-04-22.cmc2a.flac16	Govt Mule Live at Higher Ground on 4/22/2005	kept
+2005-04-23	govt-mule-04.23.05	Gov't Mule 04.23.05	kept
+2005-04-24	gm2005-04-24d.cmc2a.flac16	Govt Mule Live at Higher Ground on 4/24/2005	kept
+2005-06-18	gm2005-06-18.AKG461.flac16	Gov't Mule Live at Wakarusa Festival on 2005-06-18	kept
+2005-06-30	mule2005-06-30.mc012.flac16	Gov't Mule Live at Boulder Theater on 2005-06-30	kept
+2005-07-01	mule2005-07-01.mc012.flac16	Gov't Mule Live at Red Rocks on 2005-07-01	kept
+2005-10-06	mule2005-10-06.mc012.flac16	Gov't Mule Live at The Aggie Theater on 2005-10-06	kept
+2005-10-07	mule2005-10-07.mc012.flac16	Gov't Mule Live at The Aggie Theater on 2005-10-07	kept
+2005-10-08	govtmule2005-10-08	Gov't Mule Live at The Suede, Park City, UT on 2005-10-08	kept
+2005-11-30	govtmule2005-11-30.schoeps.ackerman.flac24	Gov't Mule Live at State Theatre on 2005-11-30	kept
+2005-12-29	govtmule2005-12-29.m200.duro.flac16	Gov't Mule Live at Beacon Theatre on 2005-12-29	kept
+2005-12-30	govtmule2005-12-30.mg200.duro.flac16	Gov't Mule Live at Beacon Theatre on 2005-12-30	kept
+2005-12-31	govtmule2005-12-31.mg200.giordano.flac16	Gov't Mule Live at Beacon Theatre on 2005-12-31	kept
+2006-04-23	gm2006-04-23.AKG461.flac16	Gov't Mule Live at The Blue Note on 2006-04-23	kept
+2006-04-29	mule2006-04-29.cmc2a.flac16	Govt Mule Live at the University of Vermont on 4/29/2006	kept
+2006-09-02	mule2006-09-02.ck61-uls.flac16	Gov't Mule Live at Red Rocks on 2006-09-02	kept
+2006-09-03	mule2006-09-03.dpa4060.flac16	Gov't Mule Live at Belly Up Aspen on 2006-09-03	kept
+2006-09-09	govtmule2006-09-09.mg200.duro.flac16	Gov't Mule Live at McCarren Pool on 2006-09-09	kept
+2006-09-16	mule2006-09-16.mc012.flac16	Gov't Mule Live at Charlottesville Pavilion on 2006-09-16	kept
+2006-10-31	gm2006-10-31.AKG461	Gov't Mule Live at The Uptown Theater on 2006-10-31	kept
+2006-12-02	govtmule2006-12-02.burke.at853rxh.flac16	Gov't Mule live at Harro East Theatre and Ballroom on 2006-12-02	kept
+2006-12-02	govtmule2006-12-02.burke.at853rxh.flac24	Gov't Mule live at Harro East Theatre and Ballroom on 2006-12-02	kept
+2007-04-27	mule2007-04-27.dpa4060.flac16	Gov't Mule Live at Fillmore Auditorium on 2007-04-27	kept
+2007-09-07	mule2007-09-07.mm-hlsc	Gov't Mule Live at Bank of America Pavilion on 2007-09-07	kept
+2007-11-03	govtmule2007-11-03	Gov't Mule Live at The Pageant on 2007-11-03	kept
+2007-12-14	mule2007-12-14.km140.flac24	Gov't Mule & Friends Live at Stella Blue on 2007-12-14	kept
+2007-12-31	govt-mule12312007beaconnyc	Gov't Mule 12/31/2007 Beacon Theater NYC	kept
+2008-04-18	govtmule2008-04-18.oktava319.ackerman.flac24	Gov't Mule Live at State Theatre on 2008-04-18	kept
+2008-04-27	Mule2008-04-27.16bit	Gov't Mule Live at The Granada Theatre - Dallas, TX 4.27.2008	kept
+2008-05-30	mule2008-05-30.c4card	Gov't Mule Live at Mountain Jam on 2008-05-30	kept
+2008-05-31	mule2008-05-31.c4hyper	Gov't Mule Live at Mountain Jam on 2008-05-31	kept
+2008-06-22	GM-2008-06-22.aud.flac.16.44	Gov't Mule Live at Knitting Factory on 2008-06-22	kept
+2008-06-29	GovtMule2008-06-29.akg483.flac24	Govt Mule Live At The Greek Theatre on 2008-06-29	kept
+2008-07-10	govt-mule-2008-07-10-dpa-4011-tl	Gov't Mule Live At San Jose Performing Arts Center San Jose, CA 2008-07-10	kept
+2008-08-31	govtmule2008-08-31.ccm4v.flac16	Gov't Mule Live at Red Rocks on 2008-08-31	kept
+2008-11-15	mule2008-11-14.flac16_202604	mule2008-11-15.flac16	kept
+2008-12-12	mule2008-12-12.ak40v3.flacf24	Gov't Mule Live at Warren Haynes Christmas Jam @ The Asheville Civic Center on 2	kept
+2008-12-12	mule2008-12-12.akg483.flac24	Gov't Mule Live at Warren Haynes Christmas Jam on 2008-12-12	kept
+2008-12-12	mule2008-12-12.peluso.flac16	Gov't Mule Live at the Christmas Jam on 2008-12-12	kept
+2008-12-13	mule2008-12-13.ak40v3.flacf24	Gov't Mule Live at Warren Haynes Christmas Jam @ The Asheville Civic Center on 2	kept
+2008-12-13	mule2008-12-13.akg483.flac24	Gov't Mule Live at Warren Haynes Christmas Jam on 2008-12-13	kept
+2008-12-13	mule2008-12-13.peluso.flac16	Gov't Mule Live at the Christmas Jam on 2008-12-13	kept
+2008-12-28	GovtMule2008-12-28fob.neumann.nyctaper	Govt Mule Live at Angel Orensanz Center on 2008-12-28	kept
+2009-02-13	mule2009-02-13.mc930.flac16	Gov't Mule Live at Fillmore Auditorium on 2009-02-13	kept
+2009-02-14	mule2009-02-14.mc012.flac16	Gov't Mule Live at Dobson Arena on 2009-02-14	kept
+2009-06-04	govtmule2009-06-04	Gov't Mule Wakarusa 2009-06-04	kept
+2009-07-14	gm2009-07-14.AKG461	Gov't Mule Live at Crossroads KC on 2009-07-14	kept
+2009-07-18	mule2009-07-18.mc930.flac16	Gov't Mule Live at Mishawaka Ampitheater on 2009-07-18	kept
+2009-07-24	mule2009-07-24.peluso.4mic.flac16	Gov't Mule Live at The Fillmore Charlotte on 2009-07-24	kept
+2009-09-10	gm.2009-09-10.aud.16.44.flac	Gov't Mule Live at Gallatin County Fairgrounds on 2009-09-10	kept
+2009-10-23	govtmule2009-10-23	Govt Mule Live at Murat Theater on 2009-10-23	kept
+2009-10-24	govtmule2009-10-24	Govt Mule Live at Riviera Theater on 2009-10-24	kept
+2010-01-26	mule2010-01-26.c4.flac16	Gov't Mule Live at Music Farm on 2010-01-26	kept
+2010-01-26	mule2010-01-26.peluso.flac16	Gov't Mule Live at Music Farm on 2010-01-26	kept
+2010-01-29	gm2010-01-29	Govt Mule Live at Taft Theater on 2010-01-29	kept
+2010-02-08	gm2010-02-08.instore.info	Gov't Mule Live at Vintage Vinyl on 2010-02-08	kept
+2010-02-12	mule2010-02-12.mc930.flac16	Gov't Mule Live at The Gothic Theater on 2010-02-12	kept
+2010-02-13	mule2010-02-13.mc930.flac16	Gov't Mule Live at The Fillmore Auditorium on 2010-02-13	kept
+2010-05-28	gm2010-05-28	Govt Mule Live at Three Sisters Park on 2010-05-28	kept
+2010-07-18	mule2010-07-18.dpa4022.flacf24	Gov't Mule Live at Road Runner Mobile Amphitheatre on 2010-07-18	kept
+2010-08-03	mule2010-08-03.peluso.flac16	Gov't Mule Live at House of Blues Myrtle Beach on 2010-08-03	kept
+2010-09-04	mule2010-09-04.mc930.flac24	Gov't Mule Live at Red Rocks on 2010-09-04	kept
+2010-10-01	mule2010-10-01	Govt Mule Live at the University of Iowa on 2010-10-01	kept
+2010-11-22	govtmule2010-11-22	Gov't Mule - Another One For Woody, Roseland Ballroom, New York, NY 2010-11-22	kept
+2010-12-28	mule2010-12-28.vwmule	Gov't Mule Live at Warner Theatre on 2010-12-28	kept
+2011-12-06	mule2011-12-06.peluso.4mic.flac16	Gov't Mule live at the Christmas Jam at 2011-12-06	kept
+2011-12-10	mule2011-12-10.ak40.flac24	Gov't Mule Live at Warren Haynes 23rd Annual Christmas Jam on 2011-12-10	kept
+2012-05-26	govtmule2012-05-26	Govt Mule Live at Three Sisters Park on 2012-05-26	kept
+2012-06-01	govtmule2012-06-01	Govt Mule - Mountain Jam 8, East Stage, Hunter Mountain, Hunter, NY 2012-06-01	kept
+2012-06-02	govtmule2012-06-02	Govt Mule - Mountain Jam 8, East Stage, Hunter Mountain, Hunter, NY 2012-06-02	kept
+2012-06-09	mule2012-06-09.dpa4022.flacf24	Gov't Mule Live at Time Warner Cable Uptown Amphitheatre on 2012-06-09	kept
+2012-06-09	mule2012-06-09.peluso.flac16	Gov't Mule live at Uptown Amphitheater on 2012-06-09	kept
+2012-06-12	mule2012-06-12.peluso.flac16	Gov't Mule Live at House of Blues Myrtle Beach on 2012-06-12	kept
+2012-06-12	mule2012-06-12.sps200flac16	Gov't Mule Live at House of Blues Myrtle Beach on 2012-06-12	kept
+2012-06-21	mule2012-06-21.460.ck1x-v3	Gov't Mule Live at Waterfront Pavilion on 2012-06-21	kept
+2012-09-12	govtmule2012-09-12	Govt Mule Live at Gothic Theater on 2012-09-12	kept
+2012-09-12	govtmule2012-09-12m210	Govt Mule Live at Gothic Theater on 2012-09-12	kept
+2012-09-12	mule2012-09-12.mc930.flac16	Gov't Mule Live at The Gothic Theater on 2012-09-12	kept
+2012-09-15	gm2012-09-15flac24mk2s	Gov't Mule Live at Town Park on 2012-09-15	kept
+2012-10-27	govtmule2012-10-27.schoeps.ackerman.flac24	Gov't Mule Live at State Theatre on 2012-10-27	kept
+2013-04-21	mule2013-04-21.peluso.flac16	Gov't Mule Live at the North Charleston Performing Arts Center on 2013-04-21	kept
+2013-04-30	gm2013-04-30.AKG461	Gov't Mule Live at the Uptown Theater in Kansas City, MO on 2013-04-30	kept
+2013-05-30	govtmule2013-05-30ck63.nbob.v3	Gov't Mule Live at Merrill Auditorium on 2013-05-30	kept
+2013-06-08	gm2013-06-08.km184.flac16	Gov't Mule Live at Mountain Jam on 2013-06-08	kept
+2013-06-08	govtmule2013-06-08	Gov't Mule - Mountain Jam IX, East Stage, Hunter Mountain, Hunter, NY 2013-06-08	kept
+2013-07-27	govtmule2013-07-27.elam260.414subs	Gov't Mule Live at Gathering of the Vibes on 2013-07-27	kept
+2013-09-05	mule2013-09-05.vwmule	Gov't Mule Live at Lockn on 2013-09-05	kept
+2013-09-15	mule2013-09-15.ck930.flac16	Gov't Mule Live at Grand Points North Festival on 2013-09-15	kept
+2013-11-05	gm2013-11-05	Govt Mule Live at Ogden Theater on 2013-11-05	kept
+2013-11-05	mule2013-11-05.ck930.flac24	Gov't Mule Live at the Ogden Theater on 2013-11-05	kept
+2013-12-13	mule2013-12-13.ak40.flac24	Gov't Mule Live at Warren Haynes Christmas Jam on 2013-12-13	kept
+2013-12-13	mule2013-12-13.peluso.busman.flac16	Gov't Mule Live at the Christmas Jam on 2013-12-13	kept
+2014-02-06	mule2014-02-06.peluso.4mic.flac16	Gov't Mule Live at Township Auditorium on 2014-02-06	kept
+2014-07-18	jesse-intro-to-govt-mule-2014-07-18-wessner-ampitheater-mn-01	Gov't Mule Live at The Weesner Ampitheater on 2014-07-18	kept
+2014-07-24	mule2014-07-24.peluso.flac16	Gov't Mule Live at Uptown Amphitheater on 2014-07-24	kept
+2014-08-14	mule2014-08-14.elam260.hyper.sxm2.ad2k	Gov't Mule Live at Hampton Beach Casino Ballroom on 2014-08-14	kept
+2014-09-30	govtmule_2014_09_30	Govt Mule live at the Sunshine Theater 9-30-14	kept
+2014-10-03	gm2014-10-03.AKG461	Gov't Mule Live at Crossroads KC on 2014-10-03	kept
+2014-11-06	govtmule2014-11-06	Gov't Mule Live at Warner Theatre on 2014-11-06	kept
+2014-12-13	govtmule2014-12-13.ak40.flac24	Gov't Mule Live at Warren Haynes Christmas Jam on 2014-12-13	kept
+2015-02-24	govtmule2015-02-24	Govt Mule Live at Ogden Theater on 2015-02-24	kept
+2015-02-24	mule2015-02-24.ck930.flac16	Gov't Mule Live at Ogden Theater on 2015-02-24	kept
+2015-03-11	mule2015-03-11.elam260-b6.sxm2	Gov't Mule Live at State Theater on 2015-03-11	kept
+2015-04-19	mule2015-04-19.peluso.ck21.flac16	Gov't Mule Live at Charleston Music Hall on 2015-04-19	kept
+2015-04-19	mule2015-04-19.peluso.ck4.flac16	Gov't Mule Live at Charleston Music Hall on 2015-04-19	kept
+2015-04-20	mule2015-04-20.peluso.ck4.flac16	Gov't Mule Live at Charleston Music Hall on 2015-04-20	kept
+2015-04-20	mule2015-04-20.peluso.flac16	Gov't Mule Live at Charleston Music Hall on 2015-04-20	kept
+2015-09-12	mule2015-09.12.vwmule	Gov't Mule Live at Lockn on 2015-09.12	kept
+2015-09-13	GovtMule2015-09-13	Gov't Mule Live at Lockn' Music Festival on 2015-09-13	kept
+2015-09-13	mule2015-09-13.vwmule	Gov't Mule Live at Lockn' on 2015-09-13	kept
+2015-09-15	govtmule2012-09-15	Govt Mule Live at Telluride Town Park on 2012-09-15	kept
+2015-12-30	govtmule2015-12-30.vwmule	Gov't Mule Live at Beacon Theatre on 2015-12-30	kept
+2016-04-18	mule2016-04-18.peluso.ck21.flac16	Gov't Mule Live at Music Farm Columbia on 2016-04-18	kept
+2016-04-18	mule2016-04-18.peluso.flac16	Gov't Mule Live at Music Farm Columbia on 2016-04-18	kept
+2016-08-11	mule2016-08-11.vwmule	Gov't Mule Live at Maine State Pier on 2016-08-11	kept
+2016-08-14	mule2016-08-14.m60-tk62	Gov't Mule Live at Peach Music Festival on 2016-08-14	kept
+2016-08-16	govtmule2016-08-16.mk41.burke.flac16	Gov't Mule live at F.X. Matt Brewing Company on 2016-08-16	kept
+2016-08-16	govtmule2016-08-16.mk41.burke.flac24	Gov't Mule live at F.X. Matt Brewing Company on 2016-08-16	kept
+2016-08-27	govtmule2016082716shesaidshesaid	Humphreys by the Bay 2016-08-27 Gov't Mule	kept
+2016-09-03	gm.2016-09-03.aud.16.44.flac	Gov't Mule Live at Big Sky Amphitheater on 2016-09-03	kept
+2016-09-10	mule2016-09-10.elam260.tk60.f8	Gov't Mule Live at Capitol Center for the Arts on 2016-09-10	kept
+2016-09-24	mule2016-09-24.vwmule	Gov't Mule Live at Jannus Live on 2016-09-24	kept
+2016-10-29	govt_mule2016-10-29.m20.burke.flac16	Gov't Mule live at Palace Theatre on 2016-10-29	kept
+2016-10-29	govt_mule2016-10-29.m20.burke.flac24	Gov't Mule live at Palace Theatre on 2016-10-29	kept
+2016-12-10	govtmule2016-12-10.ak40.flac24	Gov't Mule & Friends Live at Warren Haynes' 28th Annual Christmas Jam Asheville 	kept
+2016-12-10	mule2016-12-10.peluso.flac16	Gov't Mule Live at the Christmas Jam on 2016-12-10	kept
+2016-12-30	mule2016-12-30.vwmule	Gov't Mule Live at The Beacon Theatre on 2016-12-30	kept
+2017-05-19	mule2017-05-19.vwmule	Gov't Mule Live at Tower Theatre on 2017-05-19	kept
+2017-05-20	mule2017-05-20.vwmule	Gov't Mule Live at Warner Theatre on 2017-05-20	kept
+2017-05-27	mule2017-05-27.tascam	Gov't Mule 2017-05-27 - Three Sisters Park	kept
+2017-05-28	GovtMule2017-05-28.CA14.Flac24	Gov't Mule Live at Delfest X on May 28, 2017	kept
+2017-08-04	mule2017-08-04.peluso.ck21.flac16	Gov't Mule Live at Volvo Car Stadium on 2017-08-04	kept
+2017-08-04	mule2017-08-04.peluso.ck4.flac16	Gov't Mule Live at Volvo Car Stadium on 2017-08-04	kept
+2017-08-05	mule2018-08-05.flacf24	Gov't Mule Live at Charlotte Metro Credit Union Amphitheatre on 08/05/17	kept
+2017-08-12	mule2017-08-12.elam260.ck8.f8	Gov't Mule Live at Peach Music Festival on 2017-08-12	kept
+2017-08-18	mule2017-08-18.ck930.flac16	Gov't Mule Live at SumTur Ampitheater on 2017-08-18	kept
+2017-08-19	mule2017-08-19.ck930.flac16	Gov't Mule Live at Red Rocks on 2017-08-19	kept
+2017-09-25	GovtMule2017-09-25.fob-akg460-ck8.miller.144040.flac1644	Gov't Mule Live at Humphreys on 2017-09-25	kept
+2017-09-25	GovtMule2017-09-25.fob-akg460-ck8.miller.144067.flac2496	Gov't Mule Live at Humphreys on 2017-09-25	kept
+2017-10-12	gm2017-10-12.flac16	Gov't Mule - 2017-10-12 Fillmore, Detroit flac16	kept
+2017-11-07	govt-mule-rockpalast-germany-2017-wdr	Gov't Mule Rockpalast Germany 2017 WDR	kept
+2018-04-22	mule2018-04-21.vwmule	Gov't Mule Live at Hippodrome Theatre on 2018-04-21	kept
+2018-04-26	govt_mule2018-04-26.mk4vj.burke.flac16	Gov't Mule live at Palace Theatre on 2018-04-26	kept
+2018-04-26	govt_mule2018-04-26.mk4vj.burke.flac24	Gov't Mule live at Palace Theatre on 2018-04-26	kept
+2018-06-15	govt-mule-6-15-19	Gov't Mule at Bethel Woods Center For The Arts 6-15-19	kept
+2018-07-21	01EchoesPt.1	Government Mule, Peach Festival 2018	kept
+2018-08-05	mule2018-08-05.flacf16	Gov't Mule Live at Charlotte Metro Credit Union Amphitheatre on 2018/08/05	kept
+2018-08-18	mule2018-08-18.peluso.flac16	Gov't Mule Live at Volvo Car Stadium on 2018-08-18	kept
+2018-09-14	mule2018-09-14.ck930.flac24	Gov't Mule Live at Red Rocks on 2018-09-14	kept
+2019-05-04	govtmule2019-05-04	Govt Mule Live at Orpheum Theater on 2019-05-04	kept
+2019-06-14	govt-mule-2019-06-14	Gov't Mule live from Bethel Woods Center For The Arts 2019-06-14	kept
+2019-07-03	govtmule2019-07-03.m20.flac24	Gov't Mule Live at The Meadow at Highland Brewing on 2019-07-03	kept
+2019-08-18	mule2019-08-18.ck930.flac24	Gov't Mule Live at Red Rocks on 2019-08-18	kept
+2019-09-20	gm2019-09-20.flac24	Gov't Mule Live at Roxian Theatre on 2019-09-20	kept
+2019-10-04	mule2019-10-04.peluso.flac16	Gov't Mule Live at North Charleston Performing Arts Center on 2019-10-04	kept
+2019-12-27	whaynes2019122717blindmaninthedark	Warren Haynes 2019-12-27	kept
+2020-07-17	mule2010-07-17.vwmule	Gov't Mule Live at Artscape on 2010-07-17	kept
+2021-04-30	mule2021-04-30.vwmule	Gov't Mule Live at Westville Music Bowl on 2021-04-30	kept
+2021-05-01	mule2021-05-01.vwmule	Gov't Mule Live at Westville Music Bowl on 2021-05-01	kept
+2021-09-09	mule2021-09-09.oc818.cards.mp6ii	Gov't Mule Live at Leader Bank Pavilion on 2021-09-09	kept
+2021-10-22	govt-mule-20211022-09-fallen-down-mule	Govt Mule Hangtown Festival 10-22-21	kept
+2022-06-03	GovtMule2022-06-03.m20.flac24	Gov't Mule Live at Salvage Station on 2022-06-03	kept
+2022-06-03	Mule.2022-6-03	Gov't Mule Live at The Salvage Station on 2022-06-03	kept
+2022-06-03	mule2022-06-03.peluso.flac16	Gov't Mule Live at Salvage Station on 2022-06-03	kept
+2022-06-03	neumann-140s-150s-matrix	Gov't Mule Live at Salvage Station on 2022/06/03	kept
+2022-08-06	govtmule2022-08-06.akg460.ackerman.flac24	Gov't Mule Live at Beak and Skiff Apple Orchards on 2022-08-06	kept
+2022-08-09	mule2022-08-09.elam260.tk62.sxrt.flac	Gov't Mule Live at State Theater on 2022-08-09	kept
+2022-08-11	mule2022-08-11.elam260.tk62.sx-r4.24bit	Gov't Mule Live at Roadrunner on 2022-08-11	kept
+2022-08-26	gm2022-08-26	Gov't Mule live at Elmwood Park on 2022-08-26	kept
+2022-09-24	mule2022-09-24.peluso.flac16	Gov't Mule live at Charleston Music Hall on 2022-09-24	kept
+2023-05-05	gm2023-05-05-orpheum-theatre-new-orleans-la-schoeps-mstc64u-flynn	Gov't Mule Live at the Orpheum Theater on 2023-05-05	kept
+2023-05-19	GovtMule2023-05-19.m21.flac24	Gov't Mule Live at Salvage Station on 2023-05-19	kept
+2023-06-13	gmule2023-06-13	Gov't Mule Live at Red Butte Amphitheater, Salt Lake City, Utah 06-13-2023	kept
+2023-06-23	GovtMule2023-06-23.nak701.rhoades.167664.flac2496	Gov't Mule Live at Vetter Stone Amphitheater on 2023-06-23	kept
+2023-08-03	08-dark-side-of-the-moon	Gov't Mule - Dark Side of the Mule 2023-08-03	kept
+2023-08-05	2023-08-05-12	2023 08 05 Gov't Mule Council Bluffs	kept
+2023-08-05	gm2023-08-05km184	Gov’t Mule 2023.08.05 Stir Cove, Council Bluffs, IA	kept
+2023-08-12	gm2023-08-12-atlanta-schoeps-mstc64u	Gov't Mule Live at Chastain Amphitheater on 2023-08-12	kept
+2023-08-19	GovtMule08192023PNCHolmdelNJ	Gov't Mule 08-19-2023 PNC Arts Center Holmdel NJ	kept
+2023-10-01	mule2023-10-01.peluso.flac16	Gov't Mule Live at the Refinery on 2023-10-01	kept
+2023-10-03	GovtMule10.03.2023	Gov't Mule Live at Greenfield Lake Amphitheatre on 10.03.2023	kept
+2023-10-03	gm2023-10-03.cfox.4ch.schoeps.flac24	Gov't Mule 2023-10-03 Live @ Greenfield Lake Amphitheater - Wilmington, NC (4ch 	kept
+2023-10-03	gm2023-10-03.cfox.mk22.flac24	Gov't Mule 2023-10-03 Live @ Greenfield Lake Amphitheater - Wilmington, NC (mk22	kept
+2023-10-04	GovtMule10.04.2023	Gov't Mule Live at Greenfield Lake Amphitheatre on 10.04.2023	kept
+2023-10-04	gm2023-10-04.cfox.4ch.schoeps.flac24	Govt Mule 2023-10-04 Live @ Greenfield Lake Amphitheater - Wilmington, NC (4ch S	kept
+2023-10-04	gm2023-10-04.cfox.mk22.flac24	Gov't Mule 2023-10-04 Live @ Greenfield Lake Amphitheater - Wilmington, NC (mk22	kept
+2024-01-14	gm2024-01-14-paradise-cove-runaway-bay-jamaica-schoeps-mstc64u-flynn	Gov't Mule Live at Paradise Cove Jamaica on 2024-01-14	kept
+2024-01-15	gm2024-01-15-paradise-cove-runaway-bay-jamaica-schoeps-mstc64u-flynn	Gov't Mule Live at Paradise Cove Jamaica on 2024-01-15	kept
+2024-01-17	gm2024-01-17-paradise-cove-runaway-bay-jamaica-schopes-mstc64u-flynn	Gov't Mule Live at Paradise Cove Jamaica on 2024-01-17	kept
+2024-02-21	mule2024-02-21.mk4.cmc1k.sxr4.set2.16bit-08	Gov't Mule Live at Kiva Auditorium on 2024-02-21	kept
+2024-04-04	trey-anastasio-2025-04-04-4ch-matrix	Trey Anastasio 2025-04-04 4ch matrix	kept
+2024-05-01	GovtMule2024-05-01.fob-schoeps-ccm4v.zman.lee.flac2444	Gov't Mule Live at Daze Between Stage, Faubourg Brewing Co on 2024-05-01	kept
+2024-12-28	gm2024-12-28.ca-14.flac	Gov't Mule Live at College Street Music Hall, New Haven, CT on 2024-12-28	kept
+2024-12-30	gm2024-12-30.ca-14.flac	Gov't Mule Live at Beacon Theater, New York, NY on 2024-12-30	kept
+2024-12-31	gm2024-12-31.ca-14.flac	Gov't Mule Live at Beacon Theater, New York, NY on 2024-12-31	kept
+2025-01-19	govtmule2025-01-19.neumann_skm140.sunboy.flac24	Gov't Mule Live at Island Exodus 15, Runaway Bay, Jamaica on 2025-01-19	kept
+2025-01-20	govtmule2025-01-20.neumann_skm140.sunboy.flac24	Gov't Mule Live at Island Exodus 15, Runaway Bay, Jamaica on 2025-01-20	kept
+2025-01-22	govtmule2025-01-22.neumann_skm140.sunboy.flac24	Gov't Mule Live at Island Exodus 15, Runaway Bay, Jamaica on 2025-01-22	kept
+2025-03-07	Mule2025-03-07.DPA-AKGMatrix	Gov't Mule Live at Suwannee Amp Jam #1 - Spirit of the Suwannee Music Park on 20	kept
+2025-03-07	govtmule2025-03-07	Gov't Mule Amp Jam Live At Spirit Of The Suwanee Music Park Live Oak, Florida 20	kept
+2025-03-08	GM2025-03-08.Schoeps.Flac24	Gov't Mule Live at Amp Jam Suwannee Music Park 2025-03-08	kept
+2025-03-08	Mule2025-03-08.DPAMatrix	Gov't Mule Live at Suwannee Amp Jam #1 - Spirit of the Suwannee Music Park on 20	kept
+2025-04-04	trey-anastasio-2025-04-04-schoeps-mk21	Trey Anastasio 2025-04-04 Schoeps MK21	kept
+2025-04-04	trey-anastasio-2025-04-04-sound-devices-mix	Trey Anastasio 2025-04-04 sound devices mix	kept
+2025-07-26	govtmule2025-07-26.lineaudioCM4.zoomF6.flac2496	Gov't Mule - 2025-07-26 - Flood City Music Festival 2025 - Johnstown, PA	kept
+2025-08-27	GovtMule_2025-08-27_Milwaukee	Gov't Mule live at Aurora Pavilion on 2025-08-27	kept
+2025-08-27	govt-mule-2025-08-27-aurora-pavilion_202508	Gov't Mule 2025-08-27 @ Aurora Pavilion	kept
+2025-08-27	govtmule-2025-08-27-mbho-set-1-t-03	Gov't Mule 2025-08-27 Milwaukee, WI - Aurora Pavilion - MBHO KA500 HN (24/96)	kept
+2025-08-30	govtmule2025-08-30	Govt Mule Live at Peoria Blues & Heritage Music Festival on 2025-08-30	kept
+2025-09-03	20250903_Govt_Mule	Gov't Mule live at Budweiser Stage, 2025/09/03	kept
+2025-09-05	gm2025-09-05akgck63ck22	Gov't Mule Live at Saratoga Springs Performing Arts Center On 2025-09-05	kept
+2025-09-05	gm2025-09-05t05	Govt Mule SPAC Broadview Stage Saratoga Springs, NY	kept
+2025-09-05	govtmule2025-09-05.akgc61.ackerman.flac24	Gov't Mule Live at SPAC on 2025-09-05	kept
+2025-09-05	govtmule2025-09-05.neumann_km150.sunboy.flac24	Gov't Mule Live at Saratoga Performing Arts Center, Saratoga Springs, NY on 2025	kept
+2025-09-05	mule2025-09-05.ca-14.flac	Gov't Mule Live at Saratoga Performing Arts Center, Saratoga, NY on 2025-09-05	kept
+2025-09-06	govtmule2025-09-06.SAsl230mp.flac24	Gov't Mule 2025-09-06 Live at Xfinity Center in Mansfield, MA	kept
+2025-09-06	mule-2025-09-06-mk4	mule-2025-09-06-mk4	kept
+2025-09-06	mule2025-09-06.ca-14.flac	Gov't Mule Live at Xfinity Center, Mansfield, MA on 2025-09-06	kept
+2025-09-09	gm2025-09-09.e914.flac24	Gov't Mule Live in Chicago 2025-09-09	kept
+2025-09-09	govt-mule-2025-09-09-chicago-il	Gov't Mule 2025-09-09 Chicago, IL	kept
+2025-09-12	gm2025-09-12t13	Govt Mule The Big E Arena West Springfield, MA 2025-09-12	kept
+2025-09-12	gm2025.09.12.mg21t12	Gov't Mule live at The Big E 9/12/25	kept
+2025-09-12	gm25-09-12.4006.hsm.flac24	Gov't Mule - Springfield, MA - September 12, 2025 (2025-09-12) - 4006 - flac24	kept
+2025-09-12	govt-mule-2025-09-12.dpa-4023	Gov't Mule Live At The Big E Center Springfirld, MA 2025-09-12	kept
+2025-09-12	mule2025-09-12.ca-14.flac	Gov't Mule Live at The Big E Arena, Springfield, MA on 2025-09-12	kept
+2025-09-13	govtmule2025-09-06.mk41v.cmc1k.sxr4.2496	Gov't Mule 2025-09-06 Xfinity Center Mansfield, MA mk41v	kept
+2025-09-14	govtmule2025-09-06.mk4mk8ms.cmc1k.ad8.sxr4.2496.ms	Gov't Mule 2025-09-06 Xfinity Center Mansfield, MA mk4mk8 midside	kept
+2025-10-11	govtmule2025-10-11	Gov't Mule Live At Atrium Health Amphitheatre Macon, Georgia 2025-10-11	kept
+2025-10-11	govtmule2025-10-11.vwmule.t04	Gov't Mule Live in Macon, GA on 2025-10-11	kept
+2025-10-14	GM2025-10-14.AKGck63	Gov't Mule Live at Ruth Eckerd Hall on 2025-10-14	kept
+2025-10-14	govtmule2025-10-14	Gov't Mule Live At Ruth Eckerd Hall Clearwater, Florida 2025-10-14	kept
+2025-10-15	govtmule2025-10-15	Gov't Mule Live At Au Renet Theatre Broward Performing Arts Center Fort Lauderda	kept
+2025-10-17	mule2025-10-17.peluso.flac24	Government Mule Live at Greenfield Lake Amphitheater on 2025-10-17	kept
+2025-10-18	mule-2025-10-18-lincoln-theater-raleigh-nc-140s-19	Gov't. Mule - 2025-10-18 - Lincoln Theater Outside Stage - Raleigh, NC	kept
+2025-10-20	govtmule2025-09-06.mk21.cmc1k.ad8.sxr4.2496	Gov't Mule 2025-09-06 Xfinity Center Mansfield, MA mk21	kept
+2025-10-20	govtmule2025-09-06.mk22..cmc1k.sxr4.2496	Gov't Mule 2025-09-06 Xfinity Center Mansfield, MA mk22	kept
+2025-10-20	govtmule2025-09-06.mk4v.kc5.cmc6.ad8.sxr4.2496	Gov't Mule 2025-09-06 Xfinity Center Mansfield, MA mk4v	kept
+2025-10-21	gm-20251021t-11	Gov't Mule Live at Spartanburg Memorial Auditorium 10-21-2025	kept
+2025-10-21	govtmule2025-10-21.soundfield.st450	Gov't Mule Live at Spartanburg Memorial Auditorium, Spartanburg, SC on 2025-10-2	kept
+2025-10-21	govtmule2025-10-21s2t03	Gov't Mule 2025-10-21	kept
+2025-10-22	govtmule2025-10-22	Gov't Mule Live At Forum River Center Rome, Georgia 2025-10-22	kept
+2025-10-22	govtmulesndchksndchk	Gov't Mule - Soundcheck Live At Forum River Center Rome, Georgia 2025-10-22	kept
+2025-10-24	GovtMule2025-10-24.akg-ck1.longkilt10.flac2448	Gov't Mule Live at The Shed on 2025-10-24	kept
+2025-10-24	gm-20251026.41v-8ms-9-what-is-hip-ive-been-working-what-is-hip-reprise	GM 20251026.41vms	kept
+2025-10-24	gm-20251026.4v	GM20251026.4v	kept
+2025-10-24	gm20251026.4015	gm20251024.4015	kept
+2025-10-26	mtx.flac16	Gov't Mule Live in Charlottesville, VA on 26 Ocobter 2025	kept
+2025-10-26	mule2025-10-26.mtx.flac24	Gov't Mule Live in Charlottesville, VA on 26 Ocobter 2025	kept
+2025-10-26	mule2025-10-26.vwmule	Gov't Mule Live in Charlottesville, VA on 26 Ocobter 2025	kept
+2025-10-28	govt-mule-2025-10-28	Gov't Mule Live at Santander Performing Arts Center (Reading, PA) 2025-10-28	kept
+2025-10-30	gm2025-10-30akgc34	Gov't Mule live on 2025-10-30 at College Street Music Hall New Haven CT	kept
+2025-10-30	gmule2025-10-30akgc34dpa4060	Gov't Mule live on 2025-10-30 at College Street Music Hall New Haven CT	kept
+2025-10-30	mule2025-10-30.ca-14.flac	Gov't Mule Live at College Street Music Hall, New Haven, CT on 2025-10-30	kept
+2025-10-31	govt-mule-2025-10-31-matrix	Gov't Mule 2025-10-31 matrix	kept
+2025-10-31	govt-mule-2025-10-31-neumannak30	Gov't Mule 2025-10-31 Neumannak30	kept
+2025-10-31	govt-mule-2025-10-31-neumannak50	Gov't Mule 2025-10-31 neumannak50	kept
+2025-10-31	mule2025-10-31.ca-14.flac_202511	Gov't Mule Live at Warner Theater, Washington, DC on 2025-10-31	kept
+2025-10-31	mule2025-10-31.vwmule	Gov't Mule Live in Washington, D.C. on 2025-10-31	kept
+2025-11-01	mule2025-11-01.vwmule	Gov't Mule Live at The Met in Philadelphia on 2025-11-01	kept
+2025-12-28	gm25-12-284006.hsm.flac24	Gov't Mule - Schenectady, NY, USA - December 28, 2025 (2025-12-28) - 4006 - flac	kept
+2025-12-28	mule2025-12-28.ca-14.flac	Gov't Mule Live at Proctor’s Theater Schenectady, NY on 2025-12-28	kept
+2025-12-30	gm-2025-12-30t-19	Govt Mule 2025-12-30 The Beacon Theatre NYC, NY	kept
+2025-12-30	gm2025-12-30.ca-14.flac	Gov't Mule Live at Beacon Theater, New York, NY on 2025-12-30	kept
+2025-12-31	gm2025-12-31.ca-14.flac	Gov't Mule Live at Beacon Theater, New York, NY on 2025-12-31	kept
+2026-03-08	govt-mule-pine-knob-clarkston-mi-08	Govt Mule Live at Pine Knob Clarkston MI on 2023-08-02	kept
+2026-03-27	mule2026-03-27.dpa4061akg483.24bit	Gov't Mule Live at Mission Ballroom on 2026-03-27 DPA4061+AKG483 24bit	kept
+2026-03-27	mule2026-03-27.mk41v.24bit	Gov't Mule Live at Mission Ballroom on 2026-03-27 mk41v 24bit	kept
+2026-04-07	govt-mule-blue-gate-bac-shipshewawa-april-7-2026-sennheiser-802019	Govt Mule Blue Gate PAC Shipshewawa April 7 2026 Sennheiser 802019	kept
+2026-04-08	govt-mule-brown-county-music-center-04-08-2026	Gov't Mule Brown County Music Center 04-08-2026	kept
+2026-04-08	govt-mule-brown-county-music-center-nashville-in-17	Govt Mule Brown County Music Center Nashville IN 2026-04-08 AKGCK1	kept
+2026-04-08	govt-mule-brown-county-music-center-nashville-in-17_202604	Govt Mule Brown County Music Center Nashville IN Sennheiser 8020	kept
+2026-04-08	mule2026-04-08.ck63.mp6ii.flac2496	Gov't Mule Live at Brown County Music Center on 4/8/2026	kept
+2026-04-10	mule2026-04-10.peluso.flac24	Government Mule Live at The Charleston Refinery on 2026-04-10	kept
+2026-04-14	gm2026-04-14.AKG463	Gov't Mule Live at The Uptown on 2026-04-14	kept
+2026-04-15	2026-04-15-15	2026 04 15 Gov't Mule Des Moines, IA	kept
+2026-04-15	mule2026-04-15-fullshow	mule2026-04-15-fullshow	kept
+2026-04-17	govt-mule-26041510	Govt Mule 26041510	kept
+2026-04-19	govtmule2026-04-19	Gov't Mule Live At The Classic Center Theatre Athens, Georgia 2026-04-19	kept
+2026-04-20	gm_2026-04-20	Gov't Mule 2026-04-20 Chesterfield, MO	kept
+2026-04-23	govtmule2026-04-23	Gov't Mule Live At The Signal Concert Hall Chattanooga, Tennessee 2026-04-23	kept
+2026-04-24	govtmule2026-04-24	Gov't Mule Live At Sand Mountain Amphitheatre Albertsville, Alabama 2026-04-24	kept
+2026-04-27	mule2026-04-23s1t03	Gov't Mule 2026-04-23 The Signal Chatanooga	kept
+2026-05-01	GM2026-05-01.AKGck63	Gov't Mule Live at The Orpheum Theater on 2026-05-01	kept
+2026-05-01	govt-mule-2026-05-01-orpheum-theatre-new-orleans-la-fob-schoeps	Gov't Mule Live at Orpheum Theater on 2026-05-01	kept
+2026-07-22	gm26-07-22.4006.hsm.flac24	Gov't Mule - S. Deerfield, MA, USA - July 22, 2026 (22 July 2026) - 4006 - flac2	kept
+2026-07-22	mule2026-07-22.ca-14.flac	Gov't Mule Live at Tree House Brewery, South Deerfield, MA on 2026-07-22	kept
+2026-07-25	GovtMule2026-07-25.Hornsby-Mailander.akg451.buzzeo.flac1648	Gov't Mule Live at Main Stage, Shorefront Park on 2026-07-25	kept
+2026-08-01	govtmule2026-08-01.ca-14.flac	Gov't Mule Live at Bank Of New Hampshire Pavilion, Gilford, NH on 2026-08-01	kept
+2026-08-01	govtmule2026-08-20	Gov't Mule Live at Red Butte Gardens Amphitheater, SLC, UT on 2026-08-20	kept
+2026-08-13	gm2026-08-13.e914.flac24	Gov't Mule live at RiverEdge Park 2026-08-13	kept
+2026-08-19	gm2026-08-19-abayance17_202608	Gov't Mule - August 19, 2026 - Abayance Bay Marina - Rexford, MT	kept
+2026-08-23	gm2026-08-23flac24schoepsmk41	Government Mule Live at Gerald R. Ford Amphitheater on 2026-08-23	kept
+2026-08-23	govt-mule-live-at-gerald-ford-amphitheater-08-23-2026	Gov't Mule Live at Gerald Ford Amphitheater 08-23-2026	kept
+2026-09-25	GM2026-09-25.ak-40.flac24	Gov't Mule Live at Hellbender on 2026-09-25	kept
+2026-09-25	gm-2026-09-25.ck8.flac24	Gov't Mule Live at Hellbender on 2026-09-25	kept
+2026-09-25	gm2026-09-25.c34	Gov't Mule Live at Hellbender on 2026-09-25	kept
+2026-09-27	GovtMule2026-09-27flac24mg21	GovtMule2026-09-27flac24mg21	kept
+2026-10-03	gm2026-10-03.dpa40114061	Gov't Mule live at St. Augustine Amphitheatre in St. Augustine, FL	kept
+2026-12-11	govtmule2026-12-11	Gov't Mule Warren Haynes Christmas Pre-Jam Live At The Orange Peel Asheville, No	kept
+2026-12-12	GovtMule2026-12-12.main.fob-insta360micpro.bigt.flac2448	Gov't Mule Live at Main Stage, ExploreAsheville.com Arena on 2026-12-12	kept
+2026-12-12	GovtMule2026-12-12.side.fob-insta360micpro.bigt.flac2448	Gov't Mule Live at Side Stage, ExploreAsheville.com Arena on 2026-12-12	kept
+2026-12-12	gm2026-12-12.c460.ck8	Government Muler Live on 2026-12-12 at The 34th Warren Haynes Christmas Jam	kept
+2026-12-12	govtmule2026-12-12	Gov't Mule Warren Haynes Christmas Jam Live At Asheville Civic Center 2026-12-12	kept
+2026-12-12	govtmulefriends2026-12-12	Gov't Mule And Friends Warren Haynes Christmas Jam Live At Asheville Civic Cente	kept
+found 452, kept 450, first year 1994, last year 2026
+
+=== PerpetualGroove
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check PerpetualGroove
+run: PerpetualGroove 3s 2026-12-20 08:05:14
+query: collection:PerpetualGroove
+-- first 5 kept
+2002-03-29	pgroove2002-03-29.Lazor_Master	Perpetual Groove Live at Tringas Theatre on 2002-03-29	kept
+2002-05-18	pgroove2002-05-18.shnf	Perpetual Groove Live at Turtle Crossing Campitheatre on 2002-05-18	kept
+2002-06-29	pg2002-06-29.shnf	Perpetual Groove Live at J.J. Cagney's on 2002-06-29	kept
+2002-07-26	pgroove2002-07-26.shnf	Perpetual Groove Live at J.J. Cagney's on 2002-07-26	kept
+2002-09-27	pgroove2002-09-27.shnf	Perpetual Groove Live at HarvestFest on 2002-09-27	kept
+-- last 5 kept
+2026-04-03	pgroove2026-04-03.cnc5mk4v	Perpetual Groove Live at Citizens' Circle on 2026-04-03	kept
+2026-05-22	pgroove2026-05-22.4mic.flac24	Perpetual Groove Live at The Charleston Pour House on 2026-05-22	kept
+2026-05-22	pgroove2026-05-22.aud	Perpetual Groove Live at Charleston Pour House on 2026-05-22	kept
+2026-05-22	pgroove2026-05-22.neumann.flac24	Perpetual Groove Live at The Charleston Pour House on 2026-05-22	kept
+2026-05-23	pgroove2026-05-23.aud	Perpetual Groove Live at Charleston Pour House on 2026-05-23	kept
+found 920, kept 920, first year 2002, last year 2026
+
+=== KarlDensonsTinyUniverse
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check KarlDensonsTinyUniverse
+run: KarlDensonsTinyUniverse 3s 2026-12-20 08:05:17
+query: collection:KarlDensonsTinyUniverse
+-- first 5 kept
+1998-06-12	kdtu1998-06-12	Karl Denson's Tiny Universe Live at Higher Ground on 1998-06-12	kept
+1998-06-13	kdtu1998-06-13	Karl Denson's Tiny Universe Live at Birkshire Music Festival on 1998-06-13	kept
+1998-06-13	kdtu1998-06-13.km184	Karl Denson's Tiny Universe Live at Berkshire Mountain Music Festival on 1998-06	kept
+1998-06-14	kdtu1998-06-14.tlm170.flac16	Karl Denson's Tiny Universe Live at Wetlands on 1998-06-14	kept
+1998-07-12	kdtu1998-07-12.sbd.beeman.flac16	Karl Denson's Tiny Universe Live at Elevation on 1998-07-12	kept
+-- last 5 kept
+2026-08-06	kdtu2026-08-06.flac.24	Karl Denson's Tiny Universe Live at AVL Sounds Fest on 2026-08-06	kept
+2026-09-04	kdtu2026-09-04.ca-14.flac	Karl Denson's Tiny Universe Live at The Stone Church, Brattleboro, VT on 2026-09	kept
+2026-09-06	kdtu2026-09-06.akgck22ck63	Karl Denson's Tiny Universe Live at Adirondack Independence Music Festival Charl	kept
+2026-09-06	kdtu2026-09-06.ca14.flac16	Karl Denson's Tiny Universe Live at Charles R. Wood Festival Commons on 2026-09-	kept
+2026-09-06	kdtu2026-09-06.elam260.tk62.sx-r4.flac	Karl Denson's Tiny Universe Live at Adirondack Independence Music Festival on 20	kept
+found 767, kept 767, first year 1998, last year 2026
+
+=== Lettuce
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check Lettuce
+run: Lettuce 5s 2026-12-20 08:05:22
+query: collection:Lettuce
+-- first 5 kept
+1998-01-23	lettuce1998-01-23.at822	Lettuce Live at The Middle East on 1998-01-23	kept
+1998-05-22	lettuce1998-05-22	Lettuce Live at WERS FM Studio C on 1998-05-22	kept
+1998-06-13	lettuce1998-06-13.km184	Lettuce Live at Berkshire Mountain Music Fest on 1998-06-13	kept
+1998-06-27	lettuce1998-06-27.flac1644	Lettuce Live at Iron Horse on 1998-06-27	kept
+1998-07-04	lettuce1998-07-04.Live_at_the_3rd_Annual_Ho-Down_1998	Lettuce Live at Wendell State Forest on 1998-07-04	kept
+-- last 5 kept
+2026-10-04	lettuce2026-10-04.m20.m248.mp6ii	Lettuce Live at Greenfield Lake Amphitheatre on 2026-10-04	kept
+2026-10-08	lettuce2026-10-08.cmc65xt.sbd.matrix.flac16	Lettuce Live at Xanadu Roller Arts on 2026-10-08	kept
+2026-10-08	lettuce2026-10-08.cmc65xt.sbd.matrix.flac24	Lettuce Live at Xanadu Roller Arts on 2026-10-08	kept
+2026-10-09	lettuce2026-10-09.AKGC414XLII	Lettuce Live at Camp Ramblewood on 2026-10-09	kept
+2026-10-10	lettuce2026-10-10.ck930.matrix.flac24	Lettuce Live at The Smith Opera House on 2026-10-10	kept
+found 756, kept 756, first year 1998, last year 2026
+
+=== MyMorningJacket
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check MyMorningJacket
+run: MyMorningJacket 4s 2026-12-20 08:05:26
+query: collection:MyMorningJacket
+-- first 5 kept
+1999-12-14	mmj1999-12-14.shnf	My Morning Jacket Live at Bunbury Theatre on 1999-12-14	kept
+2000-01-26	mmj2000-01-26.avonden	My Morning Jacket Live at "De Avonden", VPRO Studio Amstel on 2000-01-26	kept
+2000-01-26	mmj2000-01-26.clublek	My Morning Jacket Live at Club Lek, VPRO Studio Amstel on 2000-01-26	kept
+2000-01-29	mmj2000-01-29.aud.flac16	My Morning Jacket Live at "De Nachten" festival, De Singel on 2000-01-29	kept
+2000-01-29	mmj2000-01-29.fm	My Morning Jacket Live at "Club Brussel live op De Nachten", Studio Brussel on 2	kept
+-- last 5 kept
+2026-07-25	mmj2026-07-25.4ch.flac24	My Morning Jacket Live at FloydFest on 2026-07-25	kept
+2026-08-15	mmj2026-08-15.flac24	My Morning Jacket Live at Hoochenanny Festival on 2026-08-15	kept
+2026-10-06	mmj2026-10-06	My Morning Jacket Live at The Fillmore on 2026-10-06	kept
+2026-10-07	mmj2026-10-07	My Morning Jacket Live at The Fillmore on 2026-10-07	kept
+2026-10-11	mmj2026-10-11	My Morning Jacket Live at The Fillmore on 2026-10-11	kept
+found 620, kept 620, first year 1999, last year 2026
+
+=== GalacticFunk
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check GalacticFunk
+run: GalacticFunk 5s 2026-12-20 08:05:31
+query: collection:GalacticFunk
+-- first 5 kept
+1994-03-18	galactic1994-03-18	Galactic Live at Muddy Waters - New Orleans, LA on 1994-03-18	kept
+1997-01-22	galactic1997-01-22	Galactic Live at Varsity Music Hall on 1997-01-22	kept
+1997-05-16	galactic1997-05-16.084633.sbd.flac1644	Galactic Live at The Covered Dish on 1997-05-16	kept
+1997-05-30	galactic1997-05-30	Galactic Live at High Hat - Athens, GA on 1997-05-30	kept
+1997-06-06	galactic1997-06-06.mg210.duro.flac24	Galactic Live at SOB's on 1997-06-06	kept
+-- last 5 kept
+2026-06-25	galactic2026-06-25.akg461_re-mastered	Galactic Live at Rochester International Jazz Festival on 2026-06-25	kept
+2026-06-25	galactic2026-06-25.flac24	Galactic Live at Parcel 5 at the Rochester International Jazz Festival on 2026-0	kept
+2026-06-26	galactic2026-06-26.ATPro37.heyman	Galactic Live at Brooklyn Bowl on 2026-06-26	kept
+2026-06-28	galactic2026-06-28	Galactic Live at Brooklyn Bowl on 2026-06-28	kept
+2026-10-16	galactic2026-10-16	Galactic Live at Goldring Woldenberg Riverfront Park, NOLA Funk Fest New Orleans	kept
+found 499, kept 499, first year 1994, last year 2026
+
+=== PigeonsPlayingPingPong
+command: ~/.venvs/gizzstream/bin/python tools/artists.py check PigeonsPlayingPingPong
+run: PigeonsPlayingPingPong 6s 2026-12-20 08:05:37
+query: collection:PigeonsPlayingPingPong
+-- first 5 kept
+2008-12-10	pppp2008-12-10	Pigeons Playing Ping Pong Live at Santa Fe Cafe on 2008-12-10	kept
+2009-10-01	PigeonsPlayingPingPongLiveThe8x10	Pigeons Playing Ping Pong Live at The 8x10 on 2009-10-01	kept
+2010-02-27	Pppp2010-02-27.liveTheWhiskey	Pigeons Playing Ping Pong Live at The Whiskey on 2010-02-27	kept
+2010-09-03	pppp2010-09-03.sbd	Pigeons Playing Ping Pong Live at Stamp Student Union Baltimore Room on 2010-09-	kept
+2011-04-01	PPPP2011-04-01	Pigeons Playing Ping Pong Live at The 8x10 on 2011-04-01	kept
+-- last 5 kept
+2026-03-08	pppp2026-03-08.spyder9.flac16	Pigeons Playing Ping Pong Live at Culture Room on 2026-03-08	kept
+2026-03-24	pppp2026-03-24	Pigeons Playing Ping Pong Live at Mesa Theater on 2026-03-24	kept
+2026-06-21	pppp2026-06-21	Pigeons Playing Ping Pong Live at Park Stage on 2026-06-21	kept
+2026-07-24	pppp2026-07-24.mg.m310.LineAudio.cm4.omni1.mixpre10ii.flac24	Pigeons Playing Ping Pong Live at Flood City Music Festival on 2026-07-24	kept
+2026-07-25	pppp2026-07-25.kk185.sxm2d2.pr4.flac2496	Pigeons Playing Ping Pong Live at Lincoln Hill Farms, Canandaigua, NY on 2026-07	kept
+found 466, kept 466, first year 2008, last year 2026

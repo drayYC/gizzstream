@@ -1,0 +1,156 @@
+diff --git a/e70c946fcfb14f98af542e466e1599c2c09553c6 b/e4f60226a8751eeb0951c52f822bb7f748bff0a8
+index e70c946..e4f6022 100644
+--- a/e70c946fcfb14f98af542e466e1599c2c09553c6
++++ b/e4f60226a8751eeb0951c52f822bb7f748bff0a8
+@@ -32,7 +32,8 @@ Close limit: expected to exceed; Close cites the validator's run (R5).
+ - Performer artists download with a new query; only wanted recordings are stored, each tagged with the artist's id.
+ - The Artist menu, ALL BANDS, names, years and the 1960 start year come from the list.
+ - `tools/artists.py` shows what an entry finds. It writes nothing.
+-- Year bars on the Dial are dimmer and shorter, with an amber triangle and bar on the chosen year.
++- Year bars on the Dial are dimmer and shorter, with an amber triangle and bar on the chosen year. A year without
++  shows goes from 2 px high to 1.
+ 
+ Inputs: `BRIEF.md` (rulings 1-12, settled), `MEMO.md` (owner answers 1a, 2a, 3a, 4a; cited, not reopened), the
+ discovery notes. Plan: `PLAN.md`. Details decided here: `AMENDMENTS.md`.
+@@ -165,7 +166,8 @@ def kept(entry, items) -> list[dict]       # new dicts, filtered and tagged
+ - `get_all_tapes`: for a performer entry, items go through `artists.kept` before both `store_metadata` calls. The next
+   page's date, the row count and the stop rule use the **raw** page: continue while `current_rows < 1.25 * total` and
+   the last raw page held an identifier not seen in this call. (Today's rule, "something new was stored", would stop
+-  early on a page that is all filtered out.) For every other name the loop is unchanged.
++  early on a page that is all filtered out.) The next date is that of the raw page's last item with a usable date
++  (3.1 rule 2, so a list gives its first element); with none, stop. For every other name the loop is unchanged.
+ - This covers each caller: first download (`load_current_tapes`), `reload_ids`, the `with_latest` and updater top-up
+   (`min_addeddate`), and the id refresh (`download_ids`, which passes the name explicitly because its folder is
+   `<id>_ids.refresh`).
+@@ -176,6 +178,13 @@ def kept(entry, items) -> list[dict]       # new dicts, filtered and tagged
+ - `GDSetBreaks.get_artist_set_dict`: a row matches when `sd.artist` equals the artist, or equals it once its spaces are
+   removed (memo 3a). Only `Jerry Garcia Band` has spaces in the file, so no other artist changes. Venues follow:
+   `GDTape.venue` already prefers the set-break file.
++- Nothing kept on a first download: no period file and no marker, so the search runs again at each start, as for an
++  empty collection today.
++- Known limit, accepted: the refresh compares the old folder's raw count with the filtered new one (98%, no period
++  file missing). Only a folder without the marker is refreshed, and a finished first download sets it, so a `skip` or
++  `years` edit never starts a refresh. A folder copied by hand, or whose first download was cut short, and whose entry
++  is then narrowed can fail at every start: one background download each time; its old files stay and load
++  filtered. Moving the folder away cures it (3.6).
+ - Unchanged: `store_metadata`, `REQUIRED_KEYS`, refresh swap rules, best-tape pick, players, `GDTape`.
+ 
+ **One recording in two artists' folders.** Each folder keeps its own copy with its own id. `GDTape.artist` is
+@@ -186,7 +195,8 @@ archive.org's own `collection` of the item also holds a chosen name earlier in `
+ ### 3.3 Added: `tools/artists.py` (ruling 9)
+ 
+ Standard library and `requests`. It loads `timemachine/artists.py` by file path (as `tools/ui_switch.py` does with its
+-module), so it needs no package import, and reads the checkout's `artists.json`.
++module), so it needs no package import, and reads the checkout's `artists.json`. It puts the module in `sys.modules`
++before running it; a dataclass with postponed annotations fails to load otherwise.
+ 
+ - `list`: one line per entry, tab separated: id, name (or `-`), how it is found, years (`1997-now`, or `-`). No network.
+ - `check <id>`: prints `query: <query>`, then one line per item sorted by date, undated last, tab separated:
+@@ -221,13 +231,14 @@ module), so it needs no package import, and reads the checkout's `artists.json`.
+ 
+ ### 3.5 Modified: `timemachine/ui/screens.py`, years footer (ruling 10, GZ-D-044)
+ 
+-Applies to one band and ALL BANDS. W = 160. `y` is the chosen year.
++Applies to one band's footer and to the combined one, drawn whenever more than one band is loaded (two bands or ALL
++BANDS). W = 160. `y` is the chosen year.
+ 
+ - **Span.**
+   - One band: `year_range`, with a `None` last year read as the latest year with a count (or first, if none). Then
+     widened, both ends, only to years whose count is above 0. With no range: first to last year with a count. With
+     neither: `y` alone.
+-  - ALL BANDS (`combined`): first to last year with a count, as today.
++  - Combined: first to last year with a count, as today.
+   - Never widened for a year without a recording, and never to fit `y`. `y` is always inside in use, because the Year
+     knob runs from the first to the last recorded year. If a caller passes a `y` outside, no bar is amber and there is
+     no triangle. The span depends on counts only, so it stays still while the knob turns.
+@@ -235,12 +246,13 @@ Applies to one band and ALL BANDS. W = 160. `y` is the chosen year.
+   - With gap, when `150 // n >= 4` (n <= 37; every bar stays 3 px or wider): `x1 = max(x0, next - 2)`.
+   - Without gap, n >= 38, for the whole footer: `x1 = max(x0, next - 1)`.
+   - Height in drawn rows, v the year's count, mx the highest count: `max(1, round(15*v/mx))` with shows, 1 without;
+-    the chosen year `max(3, that)`. Bottom row 124; top row `125 - h`, so never above row 110.
+-  - Color: `tuple(int(c * 0.45) for c in color)` of the band accent, or of `NEUTRAL[1]` for ALL BANDS (Grateful Dead
+-    `(114, 28, 37)`, ALL BANDS `(109, 109, 106)`). A year without shows is `OFF`. The chosen year is full `AMBER`.
++    the chosen year `max(3, that)`. Bottom row 124; top row `125 - h`, so never above row 110. Effect: a year without
++    shows goes from 2 rows to 1, the tallest bar from 20 to 15.
++  - Color: `tuple(int(c * 0.45) for c in color)` of the band accent, or of `NEUTRAL[1]` when combined (Grateful Dead
++    `(114, 28, 37)`, combined `(109, 109, 106)`). A year without shows is `OFF`. The chosen year is full `AMBER`.
+ - **Triangle.** `AMBER`, rows 105, 106, 107, widths 7, 5, 3. Centre `cx = (x0 + x1) // 2` of the chosen bar (an even
+   width rounds left), clamped to 3..W-4. Rows 108 and 109 stay clear. Drawn as three horizontal lines by a helper that
+-  takes `x0, x1`, so the clamp is testable.
++  takes `x0, x1`. Real centres lie in 5..154, so the clamp is only a guard, tested through the helper alone.
+ - The now-playing footer and everything above row 105 do not change. No decade labels.
+ - References regenerated with `tools/render_screens.py --update-references <names>`, nine files in
+   `test/reference/ui/screens/`: `S04a-dial-first-run`, `S04b-dial`, `S04b2-dial-rolling`, `S04c-dial-noshow`,
+@@ -252,8 +264,8 @@ Applies to one band and ALL BANDS. W = 160. `y` is the chosen year.
+ - `setup.py`: `metadata/artists.json` in `package_data`.
+ - `docs/AddingArchives.md`: short "Add an artist" section: edit `artists.json` (the keys of section 2), run
+   `tools/artists.py check <id>`, release. Says: a band still playing has `null` as last year; `skip` works at the next
+-  start; widening `years`, or changing `performer`, needs that `<id>_ids` folder moved away so it downloads again; a box
+-  on ALL BANDS gets a new artist after ALL BANDS is picked again.
++  start; widening `years`, or changing `performer`, needs that `<id>_ids` folder moved away so it downloads again, as
++  does a folder whose refresh fails at every start; a box on ALL BANDS gets a new artist after ALL BANDS is picked again.
+ - `README.md`: names the list and the tool.
+ - `docs/ARCHITECTURE.md`: the new module and its dependency row; list, performer search, tag and filter under archives;
+   `artists.json` under files; Artist menu, start year and Dial footer; tools; testing.
+@@ -263,14 +275,34 @@ Applies to one band and ALL BANDS. W = 160. `y` is the chosen year.
+ 
+ ### 3.7 Modified: existing tests
+ 
+-Only footer expectations change, in the sense of 3.5:
+-- `test/test_ui_screens.py`: `test_year_footer_range__*` (about :964-994: widened span, dimmed accents) and
+-  `test_empty_year_bars` (about :2192: 1 row, chosen 3 rows).
+-- `test/test_fix_pack.py`, the `test_r4_*` footer tests (about :1290-1352): the still-footer test compares shape
+-  outside the amber bar and triangle; heights 15; dimmed neutral and accent.
++Exactly nine tests change, all footer expectations; their names stay (V1 counts cases). Found by drawing 3.5 in a
++scratch copy of 7a55bf8 and running the whole suite. Dim neutral is `(109, 109, 106)`, dim Grateful Dead `(114, 28, 37)`.
+ 
+-`test_ui_engine.py` :338 and :375-423 (no built-in years for Osees and LittleFeat) stay as they are and pass. No test
+-relied on the Artist list coming from folders; any other test that has to change is reported in `AMENDMENTS.md`.
++In `test/test_fix_pack.py`:
++
++| Test | Expectation becomes |
++| --- | --- |
++| `test_r4_the_footer_does_not_move_when_the_dial_turns_to_a_date_of_another_band` (:1307) | colors amber, dim neutral, off, black; `shape` compares rows 110-124 only (the triangle moves with the year) |
++| `test_r4_the_bars_are_neutral_off_or_amber_and_their_heights_follow_the_shows` (:1323) | dim neutral; heights counted on rows 110-124: 1970 15, 1969 4, 1972 8 (no `+ 1`) |
++| `test_r4_the_bar_colour_is_the_neutral_one_whatever_the_shown_band` (:1338) | dim neutral |
++| `test_r4_with_one_band_the_footer_is_the_one_of_today` (:1344) | the 1969 pixel is dim Grateful Dead; the byte comparisons stay |
++| `test_r10_the_all_bands_footer_has_bars_of_mixed_height_and_the_current_year_amber` (:1801) | columns read on rows 110-124 (the triangle covers neighbouring years); dim neutral |
++| `test_r4_a_footer_whose_shows_are_all_in_one_year_is_one_bar` (:2048) | dim neutral; top row 110, row 109 black |
++
++In `test/test_ui_screens.py`:
++
++| Test | Expectation becomes |
++| --- | --- |
++| `test_year_footer_range__a_known_band_takes_its_table_range` (:964) | a count in 1999 widens the span to 1965-1999: x 153 dim Grateful Dead, 154 black, 5-7 still off; comment corrected |
++| `test_year_footer_range__an_unknown_band_takes_the_range_of_its_counts` (:977) | x 5, 33, 125, 153 are the dimmed accent |
++| `test_empty_year_bars` (:2192) | 1977 amber on rows 122-124; the other years off on row 124 and black on 122-123 |
++
++Green again without an edit once the nine references are redrawn: `test_screen_parity`, the two `test_tool_renders__*`
++tests of pictures and table, and `test_r10_each_new_picture_has_a_sample_and_a_reference_within_the_limits`.
++
++No other test changes. `test_ui_app.py`, `test_ui_menus.py`, `test_ui_render.py` and `test_ui_engine.py` (with :338 and
++:375-423, no built-in years for Osees and LittleFeat) pass as they are. No test calls `installed_collections` or
++`default_archive`. Any other test that has to change is reported in `AMENDMENTS.md`.
+ 
+ ### 3.8 Removed
+ 
+@@ -289,7 +321,7 @@ needs its own list patches `artists.PATH`.
+ | R3 | `artists.py` imports only the standard library, and nothing is read at import. | Import in a clean process with `timemachine` absent. |
+ | R4 | Performer queries are exactly 3.2's on every path; all others are byte for byte as before. | Full query strings for first download, top-up, `_get_chunk`, refresh for ABB, JGB (no `jgb` in the query), Osees; literal strings for `GratefulDead` in `_get_piece` (both forms) and `_get_chunk` with a list; all again with a broken list. |
+ | R5 | Only wanted performer items are stored, tagged with the id. | Each reason of 3.1 and its order; `null` last year across a new year; `date` and `collection` as string or list; `kept` twice equals once; input not mutated; a collection entry's items stored untouched, `years` or not. |
+-| R6 | Paging follows the raw pages. | A first page all filtered, then a good page: both fetched, good one stored; stops when a page brings nothing new; next date from the raw page; the collection loop makes the same requests as before. |
++| R6 | Paging follows the raw pages. | A first page all filtered, then a good page: both fetched, good one stored; stops when a page brings nothing new; next date from the raw page, also when its last item's `date` is a list, missing or broken; nothing kept writes no file and no marker; the collection loop makes the same requests as before. |
+ | R7 | Loading honours the list for folders already on the card. | Untagged performer folder loads its usable items; a new `skip` hides a stored item; newest `addeddate` from raw items; files unchanged on disk. |
+ | R8 | `GDTape.artist` is the artist's id, also with several names chosen and for a shared recording. | One name; several; the same identifier in two folders gives two tapes, one per artist; a raw collection with an earlier chosen name wins. |
+ | R9 | JGB gets its set breaks and the file's venue. | A date from `set_breaks.csv` for `JerryGarciaBand`: breaks and venue text; `GratefulDead`, `Ratdog`, `DeadAndCompany` rows same as by exact match. |
+@@ -297,8 +329,8 @@ needs its own list patches `artists.PATH`.
+ | R11 | The Artist list and ALL BANDS come from the list. | Rows: ALL BANDS, every entry sorted by name, BACK; an unlisted folder not shown and still on disk; unlisted chosen name loads, value as 3.4; ALL BANDS saves the list's ids; broken list gives the folders. |
+ | R12 | Names and years from the list, below overrides and `BANDS`. | ABB, JGB, Osees; override wins; `BANDS` wins; cleared gives today's answers; `main` sets them before anything is drawn; hold Play on a band with `null` last year. |
+ | R13 | Start year. | All listed: 1960, names file not opened, no warning; one unlisted and known: 1960; unlisted unknown: 1880; unlisted and no file: 1880 with the warning. |
+-| R14 | Footer span. | Range only; widened by a recorded year before and after; not by a zero count; `None` last year; no range; nothing at all; same span for every `y`; ALL BANDS; `y` outside draws no amber. |
+-| R15 | Bars and triangle. | Heights 1, 3 and 15 rows; quiet, busy and empty chosen year; exact colors; gap at n = 37, none at 38 and 62; triangle rows, widths, centre on odd and even bars, first and last year, clamp through the helper; rows 108-109 clear; pixels above row 105 equal before and after for both footers. |
++| R14 | Footer span. | Range only; widened by a recorded year before and after; not by a zero count; `None` last year; no range; nothing at all; same span for every `y`; combined with two bands and with ALL BANDS; `y` outside draws no amber. |
++| R15 | Bars and triangle. | Heights 1, 3 and 15 rows; quiet, busy and empty chosen year; exact colors; gap at n = 37, none at 38 and 62; triangle rows, widths, centre on odd and even bars, first and last year; the clamp, by calling the helper only; rows 108-109 clear; pixels above row 105 equal before and after for both footers. |
+ | R16 | Nine references redrawn, no other. | `test/test_ui_screens.py` reference comparison passes; `git diff --name-only` lists exactly those nine PNGs. |
+ | R17 | Docs as 3.6. | The doc files name `artists.json` and `tools/artists.py`; reviewer reads the rest. |
+ | R18 | Nothing else breaks. | Full suite once, no failure, `test/test_artists.py` ran. |
