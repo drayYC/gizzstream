@@ -177,6 +177,22 @@ def overrides():
     return _overrides
 
 
+_listed = None
+
+
+def set_listed(mapping):
+    """Names and year ranges of the shipped artist list, as {id: (name or None, years or None)}; years may end in
+    None for a band still playing. They sit below the overrides and BANDS and above the derived name. None clears
+    them. The caller reads the file: this module reads none (D-640)."""
+    global _listed
+    _listed = mapping
+
+
+def _listed_value(collection, index):
+    """The listed name (0) or years (1) of a collection, or None."""
+    return (_listed or {}).get(collection, (None, None))[index]
+
+
 def _override(overrides, collection, field):
     """The override value for a band's field, or None when it is missing, None or empty. With overrides=None
     the ones set by set_overrides are used."""
@@ -209,7 +225,7 @@ def band(collection, overrides=None):
             _hsv((h + 0.25) % 1, 0.75, 0.75),
             _hsv(h, 0.6, 0.18),
         ]
-        name = "".join(" " + c if c.isupper() and i else c for i, c in enumerate(collection))
+        name = _listed_value(collection, 0) or "".join(" " + c if c.isupper() and i else c for i, c in enumerate(collection))
     over_name = _override(overrides, collection, "name")
     over_accent = _override(overrides, collection, "accent")
     over_palette = _override(overrides, collection, "palette")
@@ -239,10 +255,12 @@ def show_colors(collection, date, overrides=None):
 
 
 def year_range(collection, overrides=None):
-    """(first, last) year of a band, or None for an unknown band with no override."""
+    """(first, last) year of a band, or None for an unknown band with no override. A listed band gives its list's
+    range, whose last year is None while the band still plays."""
     years = _override(overrides, collection, "years")
     if years is not None:
         return tuple(years)
     if collection in BANDS:
         return BANDS[collection][3]
-    return None
+    listed = _listed_value(collection, 1)
+    return tuple(listed) if listed is not None else None

@@ -2,6 +2,35 @@
 
 How to add an archive to the Arhchivary. An archive is something like the Internet Archive's Live Music Archive, or Phish.in's Phish archive.
 
+## Add an artist
+
+An artist on archive.org needs no new code. Add an entry to `timemachine/metadata/artists.json` and release it. The box then offers the artist in the Artist menu and under ALL BANDS.
+
+An entry is an object with these keys:
+
+- `id` (required): letters, digits, `.`, `_` and `-`; unique ignoring case. It is also the folder name `<id>_ids`, so it may not start with `Local_` or `Plex_`, or end with `_ids`.
+- `find` (required): one of
+  - `{"collection": "<id>"}`: the archive.org collection, which must equal the id.
+  - `{"phishin": true}`: only for `Phish`.
+  - `{"performer": ["Name", ...], "media": ["etree", "audio"]}`: recordings by performer name, with an optional `"identifier": "text"` that the recording's identifier must contain (ignoring case). Names may not hold `"` or `\`.
+- `name`: the screen name.
+- `years`: `[first, last]`. A band still playing has `null` as the last year. For a performer entry, a recording outside the years is left out.
+- `skip`: identifiers to leave out, exactly as written. Performer entries only.
+
+Steps:
+
+1. Edit `artists.json`. A bad entry is dropped, the rest is used, and one warning names it.
+2. Run `python tools/artists.py check <id>` on the Mac. It asks archive.org and prints one line per item, `kept` or `skipped` with the reason, then the first and last kept year. It writes nothing. `python tools/artists.py list` shows the whole list.
+3. Fix a wrong match with `skip` or a narrower performer name. Check again.
+4. Release.
+
+What happens on a box:
+
+- `skip` works at the next start: a skipped item is hidden when the folder loads, with no new download.
+- Widening `years`, or changing `performer` or `identifier`, adds recordings the folder never stored. Move that `<id>_ids` folder away (never delete it) so it downloads again.
+- A folder whose refresh fails at every start (a folder copied by hand, or one whose first download was cut short, and whose entry was then narrowed) is cured the same way: move the `<id>_ids` folder away.
+- A box on ALL BANDS gets the new artist only after ALL BANDS is picked again in the Artist menu.
+
 ## Classes to Implement
 
 ### TapeDownloader

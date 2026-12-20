@@ -1085,6 +1085,8 @@ class Controller:
         iso = self.rng.choice(dates)
         collection = self.lookup(iso, 0)[0]
         first, last = theme.year_range(collection, self.bands) or (self.model.first_year, self.today().year)
+        if last is None:  # a listed band still playing: its years end where the recordings do
+            last = max(first, self.model.last_year)
         years = tuple(self.rng.randint(first, last) for _ in range(TRIP_YEARS))
         self.model.set_date(datetime.date.fromisoformat(iso), 0)
         self._start_travel(iso, 0, now, years)

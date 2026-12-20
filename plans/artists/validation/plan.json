@@ -1,0 +1,70 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "artists",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_artists.py has a passing test for each of R1 to R15 and R17, the nine year-bar references match the drawing in test_ui_screens.py with the render-tool comparison (R16), none fail, none are skipped, and no test reaches the network",
+      "kind": "script",
+      "run": ["python3", "plans/artists/validation/v1-artists-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test passed from test/test_artists.py" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/artists/validation/v1-artists-tests-pass.py", "--xml", "plans/artists/validation/v1-planted-pass.xml"],
+        "from": "synthetic"
+      },
+      "timeout_s": 1260
+    },
+    {
+      "id": "V2",
+      "title": "Only the nine year-bar reference pictures changed (R16): the other 65 pictures, and the out-of-scope files of spec section 5 that can be named one by one, are byte for byte as at the base",
+      "kind": "script",
+      "run": ["python3", "plans/artists/validation/v2-only-nine-pictures-change.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V2: 9 of 9 year-bar references are still the base's" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/artists/validation/v2-only-nine-pictures-change.py", "--files", "plans/artists/validation/v2-planted-pass.json"],
+        "from": "base-output"
+      },
+      "timeout_s": 30
+    },
+    {
+      "id": "H1",
+      "title": "The list and the year bars: Menu > ARTIST lists ALL BANDS, every artist in the list by name, then BACK; on the Dial the amber triangle and bar always show the chosen year; the check tool prints the Osees items and which were kept",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1 (Wi-Fi \"This One\", Sonos room \"Office\"), on the build branch, once the pull request for build/artists is open and before you merge it. Run the checks in order, H1 to H4. Record each result in the build session (`record artists H1 pass` or `record artists H1 fail`) or from a Terminal tab. If a command reports an error, stop and report what it says. Use Menu > Restart, never pull the power. First, once, put the build branch on the box (this deploy step needs sudo over SSH; H1 itself does not): (a) On the Mac run `ssh drayensor@timemachine1.local`. (b) On the Pi run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/artists && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/artists\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. H1 needs: the box, and SSH without sudo. (1) At the box, open Menu > ARTIST and turn through the whole list. REPORT.md gives the final list, and names any of your picks that was left out. (2) Go BACK to the Dial. Turn the Year knob across a quiet year and a busy one, and watch the bars at the bottom. (3) On the Pi run `~/tm-env/bin/python ~/gizzstream/tools/artists.py check Osees`. On Dec 19 it would have kept 18 recordings; archive.org may have changed since, so another number is not a fail.",
+        "pass_when": "In step 1 the list is ALL BANDS, then every artist in the list by name, then BACK. In step 2 the amber triangle and the amber bar always show which year is chosen, in the quiet year and in the busy one. In step 3 the command prints the items, each marked `kept` or `skipped` with a reason, and a last line with the totals."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "New artists on the jack: Allman Brothers Band, Jerry Garcia Band and Osees each collect, open the Dial on their own years, and play on this box",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1. Needs: the box, headphones or a speaker on the jack. Record the result in the build session (`record artists H2 pass` or `record artists H2 fail`) or from a Terminal tab. (1) At the box, set Speaker to THIS BOX. (2) Menu > ARTIST > Allman Brothers Band. Wait while it says Collecting, then look at the Dial's years (the list says 1969 to 2014). Play a show. (3) Menu > ARTIST > Jerry Garcia Band, and do the same (the list says 1975 to 1995). Its shows are the ones archive.org files under Jerry Garcia with `jgb` in their name, as you chose. (4) Menu > ARTIST > Osees. Look at the Dial and play a date. Osees has only about 18 recordings, so most dates have no show. An MP3-only tape may show \"Couldn't play\": that is the known separate bug, so note the date and try another.",
+        "pass_when": "In steps 2 and 3 the box collects, then shows the Dial on that band's years, and the show plays. In step 4 the Dial shows Osees dates and one of them plays. A \"Couldn't play\" on an MP3-only Osees tape does not count as a fail if another date plays."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "Sonos: an Allman Brothers show plays in Office and the Sonos app shows its titles",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2. Needs: the box, the phone with the Sonos app, the Sonos room Office. Record the result in the build session (`record artists H3 pass` or `record artists H3 fail`) or from a Terminal tab. (1) At the box, Menu > ARTIST > Allman Brothers Band. (2) Set Speaker to Office. (3) Play a show. (4) Look at the titles in the Sonos app.",
+        "pass_when": "The Allman Brothers show plays in Office, and the Sonos app shows its titles."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "ALL BANDS and memory: the Dial shows all bands, the box process is under 400 MB, and the box plays",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H3. Needs: the box, and SSH without sudo. Record the result in the build session (`record artists H4 pass` or `record artists H4 fail`) or from a Terminal tab. (1) At the box, Menu > ARTIST > ALL BANDS. The first time, Collecting downloads every list not yet on the card, which can take several minutes. If the box loses archive.org during it, it restarts by itself and carries on with the lists still missing: that is not a fail, so keep waiting. (2) When the Dial shows, turn Day and Year a little, then play a show. (3) While it plays, on the Mac run `ssh drayensor@timemachine1.local`, then on the Pi run `ps -eo rss=,args= | grep '[b]in/timemachine'` and `free -m`. The first number `ps` prints is the box process's memory in KB: 400 MB is 409600. Paste both outputs into the build session. (4) At the box, Menu > ARTIST, and pick your usual band again.",
+        "pass_when": "In step 2 the Dial shows all bands and the show plays. In step 3 the first number `ps` prints is under 409600. In step 4 the box goes back to your usual band."
+      }
+    }
+  ]
+}

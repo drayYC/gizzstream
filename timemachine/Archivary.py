@@ -39,6 +39,7 @@ from tenacity.stop import stop_after_delay
 from typing import Callable, Optional
 
 import pkg_resources
+from timemachine import artists
 from timemachine import config
 from timemachine import showdata
 from timemachine import utils
@@ -84,6 +85,11 @@ def to_decade(datestring):
     if type(datestring) == list:  # handle one bad case on 2009.01.10
         datestring = datestring[0]
     return 10 * divmod(to_date(datestring[:10]).year, 10)[0]
+
+
+def _wanted(entry, items):
+    """The items to keep: all of them for a collection (`entry` None), the entry's filtered and tagged ones for a performer."""
+    return items if entry is None else artists.kept(entry, items)
 
 
 def is_valid_iso_date(s):
@@ -944,30 +950,62 @@ class IATapeDownloader(BaseTapeDownloader):
             min_date = f"{date_range[0]}-01-01"
             max_date = f"{date_range[0]}-12-31"
 
+        # The entry comes from the name passed in: in a refresh the folder is `<id>_ids.refresh`, not the id.
+        entry = artists.performer_entry(collection)
+        seen = set()  # identifiers of the raw pages so far; only used for a performer entry
         r = self._get_piece(min_date, max_date, min_addeddate, collection=collection, timeout=timeout)
         j = r.json()
         total = j["total"]
         logger.debug(f"total rows {total}")
         current_rows += j["count"]
-        tapes = j["items"]
+        raw_page = j["items"]
+        tapes = _wanted(entry, raw_page)
 
         if period_func is None:
             period_func = to_year if os.path.basename(iddir).replace("_ids", "") in yearly_collections else to_decade
         logger.debug("Loading tapes")
         n_tapes_added = self.store_metadata(iddir, tapes, period_func=period_func)
         n_tapes_total = n_tapes_added
+        brought_new = self._note_identifiers(seen, raw_page)
 
-        while (current_rows < 1.25 * total) and n_tapes_added > 0:
+        while current_rows < 1.25 * total:
+            if entry is None:
+                if n_tapes_added <= 0:
+                    break
+                min_date_field = tapes[-1]["date"]
+                min_date = min_date_field[:10]  # Should we subtract some days for overlap?
+            else:
+                # A page that is all filtered out still counts: paging follows what archive.org sent, not what was kept.
+                min_date = self._last_usable_date(raw_page) if brought_new else None
+                if min_date is None:
+                    break
             logger.debug("in while loop")
-            min_date_field = tapes[-1]["date"]
-            min_date = min_date_field[:10]  # Should we subtract some days for overlap?
             r = self._get_piece(min_date, max_date, min_addeddate, collection=collection, timeout=timeout)
             j = r.json()
             current_rows += j["count"]
-            tapes = j["items"]
+            raw_page = j["items"]
+            tapes = _wanted(entry, raw_page)
             n_tapes_added = self.store_metadata(iddir, tapes, period_func=period_func)
             n_tapes_total = n_tapes_total + n_tapes_added
+            brought_new = self._note_identifiers(seen, raw_page)
         return n_tapes_total
+
+    @staticmethod
+    def _note_identifiers(seen, items):
+        """Add the identifiers of `items` to `seen`; True when any of them was not there before."""
+        found = {i["identifier"] for i in items if isinstance(i, dict) and isinstance(i.get("identifier"), str)}
+        new = bool(found - seen)
+        seen |= found
+        return new
+
+    @staticmethod
+    def _last_usable_date(items):
+        """The date of the last of `items` that has a usable one, or None."""
+        for item in reversed(items):
+            date = artists.usable_date(item) if isinstance(item, dict) else None
+            if date is not None:
+                return date
+        return None
 
     def get_tapes(self, years):
         """Get a list of tapes.
@@ -1004,7 +1042,7 @@ class IATapeDownloader(BaseTapeDownloader):
             cursor = j["cursor"]
             current_rows += j["count"]
             tapes.extend(j["items"])
-        return tapes
+        return _wanted(artists.performer_entry(self.collection_list), tapes)
 
     def _get_piece(self, min_date, max_date, min_addeddate=None, collection=None, timeout=None):
         """Get one chunk of a year's tape information.
@@ -1014,11 +1052,12 @@ class IATapeDownloader(BaseTapeDownloader):
         n_tries = 0
         need_retry = False
         collection = self.collection_list if collection is None else collection
+        find = artists.find_clause(collection)
         if min_addeddate is None:
-            query = f"collection:{collection} AND date:[{min_date} TO {max_date}]"
+            query = f"{find} AND date:[{min_date} TO {max_date}]"
         else:
             # max_addeddate = datetime.datetime.now().strftime('%Y-%m-%dT%H:%M:%SZ')
-            query = f"collection:{collection} AND date:[{min_date} TO {max_date}] AND addeddate:[{min_addeddate} TO {max_date}]"
+            query = f"{find} AND date:[{min_date} TO {max_date}] AND addeddate:[{min_addeddate} TO {max_date}]"
         parms["q"] = query
         try:
             r = requests.get(self.api, params=parms, timeout=timeout)
@@ -1056,7 +1095,7 @@ class IATapeDownloader(BaseTapeDownloader):
         parms = self.parms.copy()
         if cursor is not None:
             parms["cursor"] = cursor
-        query = f"collection:{self.collection_list} AND year:{year}"
+        query = f"{artists.find_clause(self.collection_list)} AND year:{year}"
         parms["q"] = query
         r = requests.get(self.api, params=parms)
         logger.debug(f"url is {r.url}")
@@ -2019,6 +2058,9 @@ class GDArchive(BaseArchive):
                 self.downloader.save_all_collection_names()
             except Exception as e:
                 logger.warning(f"Error saving all collection_names {e}")
+        # A performer folder is judged by the list as it is now, so a folder stored before the tag existed, or before
+        # a `skip`, loads as the list wants. Only what is read is changed; the files stay as they are.
+        entry = artists.performer_entry(os.path.basename(meta_path).replace("_ids", ""))
         # loop over chunks -- get max addeddate before filtering collections.
         if os.path.isdir(meta_path):
             for filename in os.listdir(meta_path):
@@ -2029,11 +2071,13 @@ class GDArchive(BaseArchive):
                         logger.debug(f"loading time period {time_period}")
                         chunk = json.load(open(os.path.join(meta_path, filename), "r"))
                         addeddates.append(max([x["addeddate"] for x in chunk]))
+                        chunk = _wanted(entry, chunk)
                         chunk = [t for t in chunk if any(x in self.collection_list for x in t["collection"])]
                         tapes.extend(chunk)
         else:
             tapes = json.load(open(meta_path, "r"))
             addeddates.append(max([x["addeddate"] for x in tapes]))
+            tapes = _wanted(entry, tapes)
             tapes = [t for t in tapes if any(x in self.collection_list for x in t["collection"])]
         max_addeddate = max(addeddates) if len(tapes) > 0 else None
         return (tapes, max_addeddate)
@@ -2607,7 +2651,8 @@ class GDSetBreaks:
             return self.asd[artist]
 
         self.asd[artist] = {}
-        artist_rows = [sd for sd in self.set_rows if sd.artist == artist]
+        # The file spells "Jerry Garcia Band" with spaces; the artist's id has none.
+        artist_rows = [sd for sd in self.set_rows if sd.artist == artist or sd.artist.replace(" ", "") == artist]
         for s in artist_rows:
             if not s.date in self.asd[artist].keys():
                 self.asd[artist][s.date] = [s]

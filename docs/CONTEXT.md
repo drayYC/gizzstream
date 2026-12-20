@@ -30,6 +30,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - **Tape**: one recording of a show. A date can have several. The box picks the best (soundboard and matrix recordings first, then by star rating); holding Select steps through the others.
 - **Soundboard / audience**: recorded from the mixing desk, or by someone in the crowd.
 - **Collection**: the archive's name for a band's recordings, such as `GratefulDead`. The Artist menu shows friendlier names.
+- **Artist list**: the list shipped with the program (`timemachine/metadata/artists.json`) of the artists every box offers. An artist is found on archive.org by collection, by phish.in, or by the performer's name (Jerry Garcia Band, Osees, Gov't Mule).
 - **Set break**: the pause between sets. The box plays silence there. On Sonos it is skipped. Encore, location and record-flip breaks work the same way.
 - **Staged date**: the date the knobs are set to. Select loads and plays it.
 - **Playing date** (or selected date): the date of the loaded show. After 20 s without a turn, the screen shows it again in place of the staged date.
@@ -49,6 +50,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - Sonos playback. It replaces that room's queue. Volume is set in the Sonos app. Plex shows and shows stored only on the box do not play there.
 - The new screen. It is the default: a box runs it when the option `UI` is `gizz` or missing. The box boots, browses, plays, pauses, skips, sleeps, shows the moving art and has the menu above. Speaker switches live, with no restart. One command switches to classic and back (`tools/ui_switch.py`). The owner has not yet checked the menus on a real box.
 - The classic upstream screen, when the option `UI` is `classic`. It no longer pauses the music while its menu is open.
+- The Artist menu shows the shipped artist list, with names and years, and ALL BANDS is every artist on it. Some artists are found by performer name, and only wanted recordings are kept. The Dial's year bars are dimmer, with an amber triangle on the chosen year. The owner has not yet checked this on a real box.
 - Quick skips on Sonos are meant to move exactly the number of tracks pressed, on both screens. The owner has not yet checked this on a real box.
 
 "Live" means merged. The owner has checked Sonos playback and the new art engine on a real box.

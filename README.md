@@ -4,6 +4,8 @@ A raspberry pi controller with year, month, date knobs to stream shows from audi
 
 This fork runs a new screen with menus by default; the classic screen is one command away. See `docs/Trixie Setup.md`.
 
+The artists the box offers are listed in `timemachine/metadata/artists.json`. `python tools/artists.py list` shows them and `python tools/artists.py check <id>` shows what an entry finds on archive.org. See `docs/AddingArchives.md`.
+
 It also contains a simple, command-line-interface to the collections on archive.org, which can be used to see what's available and play a given tape.
 
 

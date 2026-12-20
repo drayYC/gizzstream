@@ -80,7 +80,11 @@ range of years. The table is `theme.BANDS`.
 | `Phish` | Phish | 60, 160, 255 | 1983 to 2026 |
 
 Any other collection still works. Its accent and palette come from its name, so they stay the same on every machine.
-The screen name is the collection name with a space before each capital after the first letter. The accent never lands
+A band in the shipped artist list (`timemachine/metadata/artists.json`) gets its name and years from there. `app.main`
+hands them to `theme.set_listed` (D-640); `theme.py` reads no file. The name comes from, in order: an override, `BANDS`,
+the list, then the derived name. The years follow the same order, then `None`. A listed range may end in `None`: the
+band still plays. Colors are not listed: a listed band's accent and palette are still derived from its name.
+The derived screen name is the collection name with a space before each capital after the first letter. The accent never lands
 near the amber used for "what you are turning" (GZ-D-007). `theme.NEUTRAL` holds the four colors used at boot and for
 "All bands".
 
@@ -568,7 +572,7 @@ A request is a frozen, cheap object. Build it on any thread. The renderer makes 
 | `ShutDown()` | See below. |
 | `Collecting(collections, done, count=None)` | The collections being read, with a box that moves along as `done` grows. |
 | `ListMenu(title, rows, sel, acc, current=None)` | A list menu. While a row is `searching` its dots run at 2.5 frames a second. |
-| `Dial(show, show_days, year_counts, hot=None, direction=1, **dial_options)` | The date reels. A change of the hot part rolls over 3 frames. A detent less than 100 ms after the one before shows its end at once. A year range does not roll. `dial_options` include `combined` (`{year: shows}` over all bands, or `None`): the years footer then spans those years for every date, with neutral bars. |
+| `Dial(show, show_days, year_counts, hot=None, direction=1, **dial_options)` | The date reels. A change of the hot part rolls over 3 frames. A detent less than 100 ms after the one before shows its end at once. A year range does not roll. `dial_options` include `combined` (`{year: shows}` over all bands, or `None`): the years footer then spans those years for every date, with dimmed neutral bars (see "Years footer" below). |
 | `Travel(show, from_year)` | The time tunnel. It runs on. |
 | `RandomTrip(show, years)` | A trip through 20 given years, then 12 eased ones, then `Travel`. The chip says `RANDOM SHOW`. |
 | `Landing(show)` | The landing, 16 frames, then `Spin(show)`. It waits until a running `Travel` has run 24 frames. |
@@ -796,8 +800,8 @@ token is old is dropped.
 
 - The Dial: the venue shows 250 ms after the last detent. At startup the Dial waits for the saved date's facts for up to
   3 s; with a late read it redraws (same hot part, no roll) and replaces `Venue unknown`. With more than one band
-  loaded, the year footer is the same for every date: the span of all bands, a bar per year counting shows, neutral
-  bars, the current year amber. A date with shows by two or more bands reads `N BANDS` top right in place of
+  loaded, the year footer is the same for every date: the span of all bands, a bar per year counting shows, dimmed
+  neutral bars, the current year amber. A date with shows by two or more bands reads `N BANDS` top right in place of
   `N TAPES`, and Select opens S24: one row per band (its name, `N TAPES` or `1 TAPE`), then BACK, with the highlight
   on the band the Dial shows. Select, Day or Year on a band row plays that band's best tape (or returns to Playing if
   it is the show playing); BACK, Stop, Month or 30 s idle return to the Dial with the date unchanged. Hold Select
@@ -806,6 +810,16 @@ token is old is dropped.
   for 3 s; a second press on that date goes to the next year with a show. A Day press moves to the next show and does
   not play it. After 30 s idle with a show playing the Dial goes back to Playing and resets to the playing date. Stop
   stops the player and stays on the Dial.
+- **Years footer (GZ-D-044).** Drawn on the Dial when nothing plays; `screens._year_span` and `_year_marker`. Rows 110 to
+  124 hold one bar per year; the amber triangle takes rows 105 to 107 (7, 5 and 3 px wide); rows 108 and 109 stay clear.
+  - Span, one band: its years (`theme.year_range`; a last year of `None` reads as the latest year with a count),
+    widened at either end only to a year with a recording on the box. With more than one band loaded: the first to the
+    last year with a count. The span uses counts only, so it does not move while the Year knob turns.
+  - Bars: 1 to 15 px high, in proportion to the year's shows; a year with shows is at least 1 px, and a year without
+    shows is a 1 px `OFF` line. A bar is dimmed to 45% of the band's accent, or of the neutral color for several bands.
+    There is a 2 px gap between bars up to 37 years; from 38 years the whole footer has none.
+  - The chosen year is full amber, at least 3 px high, with the triangle centred on it (an even width rounds left).
+    A chosen year outside the span draws no amber and no triangle.
 - Play/Pause flips the screen at once. FFwd and Rewind taps move the shown track at once and add up. The player gets
   one `jump_to(track)` 0.6 s after the last tap, or when its worker is free. A burst that only ends on the last track
   sends nothing. While a jump runs, a burst is open, or less than 4 s has passed since the newest jump returned, the
@@ -985,7 +999,7 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
 | `menu` | S10 main menu: ARTIST, SPEAKER, RANDOM SHOW, THIS DAY, TOUR MODE, TAPES, VISUALS, VOLUME, INFO, WI-FI, UPDATE, RESTART, SHUT DOWN, BACK | Month | the rows below; Month or Stop closes |
 | `thisday` | S22: the shows on today's month and day, oldest first, BACK last | THIS DAY | S10 (Month, idle), the origin (Stop), or Travel for a chosen show |
 | `volume` | S23: the level 0-100 and a bar | VOLUME | S10 (Select, Month, idle), the origin (Stop); the level is saved on any close |
-| `artist` | S11 band list: ALL BANDS, the installed bands, BACK | ARTIST | the current band closes the menu; another switches |
+| `artist` | S11 band list: ALL BANDS, the listed artists by name, BACK | ARTIST | the current band closes the menu; another switches |
 | `switching` | S11c, the new band's record spinning | a band | the program restarts |
 | `speaker` | S16: THIS BOX, the rooms, SEARCH AGAIN, BACK | SPEAKER | the current output closes the menu; another switches in place |
 | `info` | S12: Wi-Fi, IP, Version, MAC | INFO | S10, on any control or after 60 s |
@@ -1006,8 +1020,11 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
   opened from the Dial, else the playing show's date, and is muted with one tape or none; a tape from another band's row
   shows that band on Travel. VISUALS flips at once and saves `visuals` in `ui.json`, keeping its other keys: off means no
   Opening after the delay.
-- **Artist.** The menu opens on the current row. ALL BANDS is current when the chosen bands are all the installed
-  ones. Choosing another band saves state, saves `COLLECTIONS`, stops the player and restarts the program. A `stop()`
+- **Artist.** The menu opens on the current row. The rows are ALL BANDS, then every artist of the shipped list
+  (`artists.json`) sorted by name, then BACK; a folder on the card that is not in the list is not shown. ALL BANDS is
+  current when the chosen bands are all the listed ones, and picking it saves the list's ids. A chosen name outside the
+  list still loads but has no row; the Artist value is its name when alone, else `N bands`. With no usable list the
+  rows are the downloaded folders, as before. Choosing another band saves state, saves `COLLECTIONS`, stops the player and restarts the program. A `stop()`
   that raises still restarts.
 - **Speaker.** Rooms appear as their names are read, with LOOKING dots (and SEARCH AGAIN hidden) while the search runs,
   or a muted NO SONOS FOUND. The highlight stays on its item as rows arrive. Switching runs on `ui-player`: stop the old

@@ -69,6 +69,7 @@ setup(
             "fonts/Inter-Medium.otf",
             "fonts/licenses/Inter-OFL.txt",
             "fonts/licenses/LeagueGothic-OFL.txt",
+            "metadata/artists.json",
             "metadata/set_breaks.csv",
             "metadata/silence600.ogg",
             "metadata/silence120.ogg",

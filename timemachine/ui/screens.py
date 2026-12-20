@@ -320,6 +320,34 @@ def _reel(text, color, old=None, p=1.0, direction=1, w=52, align="m"):
     return tile
 
 
+def _year_span(collection, counts, y, combined=False):
+    """First and last year of the years footer. It depends on the counts only, so it stays still while the knobs turn.
+
+    One band: its table range, widened at either end only to a year with a recording on the box. A range still open
+    (no last year) ends at the latest recorded year. Several bands: the recorded years.
+    """
+    recorded = sorted(k for k, v in counts.items() if v > 0)
+    if combined:
+        return (recorded[0], recorded[-1]) if recorded else (y, y)
+    span = year_range(collection)
+    if span is None:
+        return (recorded[0], recorded[-1]) if recorded else (y, y)
+    first, last = span
+    if last is None:
+        last = recorded[-1] if recorded else first
+    if recorded:
+        first, last = min(first, recorded[0]), max(last, recorded[-1])
+    return first, last
+
+
+def _year_marker(d, x0, x1):
+    """Amber triangle above the chosen year's bar: rows 105-107, 7, 5 and 3 px wide, centred on the bar (left of
+    centre on an even width), kept clear of the screen edges. Rows 108 and 109 stay empty."""
+    cx = min(max((x0 + x1) // 2, 3), W - 4)
+    for row, half in ((105, 3), (106, 2), (107, 1)):
+        d.line((cx - half, row, cx + half, row), fill=AMBER)
+
+
 def dial(s, show_days, year_counts, hot=None, settled=True, now_playing=None, footer="auto",
          top_left=None, hint=False, flash_off=False, roll=None, combined=None):
     """S04 Dial, with S15 the year range on it. The three date reels, the day dots and the footer.
@@ -328,7 +356,8 @@ def dial(s, show_days, year_counts, hot=None, settled=True, now_playing=None, fo
     (amber). now_playing: the playing `ShowView` or None. footer: 'years' | 'now' | 'auto' (years unless
     something is playing). roll: None or (old_text, progress 0..1, direction +1/-1) for the hot reel.
     combined: None, or {year: shows} over every loaded band; the years footer then spans those years for every date
-    and draws its bars neutral, so it stays put while the knobs turn.
+    and draws its bars neutral, so it stays put while the knobs turn. The footer's bars are dimmed to 45%; the chosen year is
+    full amber with a small triangle above it.
     References: S04a-dial-first-run, S04b-dial, S04b2-dial-rolling, S04c-dial-noshow, S04d-dial-noyear,
     S04e-dial-while-playing, S04f-dial-today, S04g-dial-all-bands, S04h-dial-two-bands, S15-dial-year-range; strip A12-reel-roll.
     """
@@ -400,17 +429,21 @@ def dial(s, show_days, year_counts, hot=None, settled=True, now_playing=None, fo
         counts, bar = year_counts, acc
         if combined:
             counts, bar = combined, NEUTRAL[1]
-            y0, y1 = min(combined), max(combined)
-        else:
-            y0, y1 = year_range(s.collection) or ((min(year_counts), max(year_counts)) if year_counts else (y, y))
+        y0, y1 = _year_span(s.collection, counts, y, combined=bool(combined))
+        bar = tuple(int(c * 0.45) for c in bar)
         n = y1 - y0 + 1
         mx = max(counts.values(), default=0) or 1
+        gap = 2 if 150 // n >= 4 else 1  # a gap only while every bar stays 3 px or wider
         for i in range(n):
             v = counts.get(y0 + i, 0)
             x0 = 5 + int(i * 150 / n)
-            x1 = max(x0, 5 + int((i + 1) * 150 / n) - 2)
-            h = max(1, round(19 * v / mx)) if v else 1
-            d.rectangle((x0, 124 - h, x1, 124), fill=AMBER if y0 + i == y else (bar if v else OFF))
+            x1 = max(x0, 5 + int((i + 1) * 150 / n) - gap)
+            h = max(1, round(15 * v / mx)) if v > 0 else 1
+            if y0 + i == y:
+                d.rectangle((x0, 125 - max(3, h), x1, 124), fill=AMBER)
+                _year_marker(d, x0, x1)
+            else:
+                d.rectangle((x0, 125 - h, x1, 124), fill=bar if v > 0 else OFF)
     else:
         p = now_playing
         pm, pd, py = p.date
