@@ -27,10 +27,11 @@ import sys
 import threading
 import time
 
+from timemachine import artists
 from timemachine import config  # noqa: F401  (config before utils, as everywhere)
 from timemachine import showdata
 from timemachine import updater as release
-from timemachine.ui import adapters, menus
+from timemachine.ui import adapters, menus, theme
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Boot, Opening
 from timemachine.ui.input import GpioInput
@@ -142,7 +143,11 @@ def wire_player(player, post, is_room):
 
 def installed_collections():
     """The collections that have a downloaded show list, plus those configured, by screen name (as the Artist
-    list shows them)."""
+    list shows them). With an artist list, the list's ids alone: a folder outside it is neither shown nor touched,
+    and a chosen name outside it still loads but gets no row."""
+    listed = artists.entries()
+    if listed:
+        return menus.installed_names([e.id for e in listed])
     try:
         names = [d[: -len("_ids")] for d in os.listdir(config.DB_PATH) if d.endswith("_ids")]
     except OSError:
@@ -1180,13 +1185,18 @@ def default_archive(progress):
     from timemachine import Archivary
 
     start = 1880
-    try:
-        with open(os.path.join(os.getenv("HOME"), ".etree_collection_names.json")) as f:
-            known = [x["identifier"].lower() for x in json.load(f)["items"]]
-        if {x.lower() for x in config.optd["COLLECTIONS"]} <= set(known):
-            start = 1960
-    except Exception as e:
-        logger.warning("collection names not read (%s); the date range starts in 1880", type(e).__name__)
+    listed = {e.id.lower() for e in artists.entries()}
+    unlisted = [x for x in config.optd["COLLECTIONS"] if x.lower() not in listed]
+    if not unlisted:
+        start = 1960  # every chosen name is in the artist list: no names file to read
+    else:
+        try:
+            with open(os.path.join(os.getenv("HOME"), ".etree_collection_names.json")) as f:
+                known = [x["identifier"].lower() for x in json.load(f)["items"]]
+            if {x.lower() for x in unlisted} <= set(known):
+                start = 1960
+        except Exception as e:
+            logger.warning("collection names not read (%s); the date range starts in 1880", type(e).__name__)
     return Archivary.Archivary(
         config.DB_PATH, reload_ids=config.RELOAD_COLLECTIONS, with_latest=False,
         collection_list=config.optd["COLLECTIONS"], date_range=(start, datetime.datetime.now().year), progress=progress)
@@ -1218,6 +1228,7 @@ def main(parms):
     collections = list(config.optd["COLLECTIONS"])
     settings = ui_settings.load(known=collections)
     ui_settings.apply(settings)
+    theme.set_listed({e.id: (e.name, e.years) for e in artists.entries()} or None)
     board = controls.Time_Machine_Board(mdy_bounds=None, with_screen=False)
     display = Display(brightness=settings.brightness)
     made = []

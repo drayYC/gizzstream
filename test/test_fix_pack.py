@@ -1207,7 +1207,7 @@ def fp_footer(image):
     return image.crop((0, 100, 160, 128)).tobytes()
 
 
-FP_NEUTRAL = fp_screens.NEUTRAL[1]
+FP_NEUTRAL = (109, 109, 106)  # the neutral bar colour at 45%
 FP_MAY = fp_screens.ShowView("GratefulDead", (5, 8, 1977), "The Hall")
 
 
@@ -1316,7 +1316,8 @@ def test_r4_the_footer_does_not_move_when_the_dial_turns_to_a_date_of_another_ba
     for image in (first, second):  # the amber year moves with the date; span, heights and the other colours do not
         footer = [image.getpixel((x, y)) for x in range(160) for y in range(100, 128)]
         assert set(footer) <= colours | {fp_screens.BLACK}
-    shape = lambda image: [image.getpixel((x, y)) != fp_screens.BLACK for x in range(160) for y in range(100, 128)]  # noqa: E731
+    # the triangle above rows 110-124 moves with the year; the bars below it do not
+    shape = lambda image: [image.getpixel((x, y)) != fp_screens.BLACK for x in range(160) for y in range(110, 125)]  # noqa: E731
     assert shape(first) == shape(second)
 
 
@@ -1328,11 +1329,11 @@ def test_r4_the_bars_are_neutral_off_or_amber_and_their_heights_follow_the_shows
     assert image.getpixel((x[1], 124)) == fp_screens.AMBER  # the shown year, the tallest
     assert image.getpixel((x[2], 124)) == fp_screens.OFF  # no show: an empty bar
     assert image.getpixel((x[3], 124)) == FP_NEUTRAL
-    assert fp_screens.NEUTRAL[1] == (244, 244, 236)
-    tall = [y for y in range(100, 125) if image.getpixel((x[1], y)) == fp_screens.AMBER]
-    assert len(tall) == 19 + 1  # the tallest bar is the full height (the rectangle takes both ends)
-    assert len([y for y in range(100, 125) if image.getpixel((x[0], y)) == FP_NEUTRAL]) == round(19 * 1 / 4) + 1
-    assert len([y for y in range(100, 125) if image.getpixel((x[3], y)) == FP_NEUTRAL]) == round(19 * 2 / 4) + 1
+    assert tuple(int(c * 0.45) for c in fp_screens.NEUTRAL[1]) == FP_NEUTRAL
+    tall = [y for y in range(110, 125) if image.getpixel((x[1], y)) == fp_screens.AMBER]
+    assert len(tall) == 15  # the tallest bar is the full height
+    assert len([y for y in range(110, 125) if image.getpixel((x[0], y)) == FP_NEUTRAL]) == round(15 * 1 / 4)
+    assert len([y for y in range(110, 125) if image.getpixel((x[3], y)) == FP_NEUTRAL]) == round(15 * 2 / 4)
 
 
 def test_r4_the_bar_colour_is_the_neutral_one_whatever_the_shown_band():
@@ -1345,8 +1346,8 @@ def test_r4_with_one_band_the_footer_is_the_one_of_today():
     plain = fp_screens.dial(FP_MAY, {8}, {1969: 3, 1977: 5})
     assert plain.tobytes() == fp_screens.dial(FP_MAY, {8}, {1969: 3, 1977: 5}, combined=None).tobytes()
     assert plain.tobytes() == fp_screens.dial(FP_MAY, {8}, {1969: 3, 1977: 5}, combined={}).tobytes()
-    # the band's own span (1965-1995) and colour, as before: 1969 is the fifth of 31 bars
-    assert plain.getpixel((5 + int(4 * 150 / 31) + 1, 124)) == fp_screens.band("GratefulDead")[1]
+    # the band's own span (1965-1995) and its accent at 45%: 1969 is the fifth of 31 bars
+    assert plain.getpixel((5 + int(4 * 150 / 31) + 1, 124)) == (114, 28, 37)
     rig = fp_bands_rig(fp_band_snapshot({d: ("GratefulDead",) for d in FP_BAND_DATES}))
     assert fp_picture(rig.last).tobytes() == fp_screens.dial(
         rig.last.show, rig.last.show_days, rig.last.year_counts, hot=None, settled=True, now_playing=None,
@@ -1806,7 +1807,7 @@ def test_r10_the_all_bands_footer_has_bars_of_mixed_height_and_the_current_year_
     heights, amber = {}, []
     for i in range(n):
         x = 5 + int(i * 150 / n)
-        column = [image.getpixel((x, y)) for y in range(100, 125)]
+        column = [image.getpixel((x, y)) for y in range(110, 125)]  # below the triangle, which covers neighbours
         heights[y0 + i] = sum(1 for c in column if c not in (fp_screens.BLACK,))
         if fp_screens.AMBER in column:
             amber.append(y0 + i)
@@ -2050,7 +2051,7 @@ def test_r4_a_footer_whose_shows_are_all_in_one_year_is_one_bar():
     own = fp_screens.dial(fp_screens.ShowView("Phish", (5, 8, 1977), "x"), {8}, {}, combined={1977: 3})
     for image, colour in ((other, FP_NEUTRAL), (own, fp_screens.AMBER)):
         assert image.getpixel((6, 124)) == colour and image.getpixel((153, 124)) == colour  # the bar spans 5..153
-        assert image.getpixel((6, 124 - 19)) == colour and image.getpixel((6, 124 - 20)) == fp_screens.BLACK
+        assert image.getpixel((6, 110)) == colour and image.getpixel((6, 109)) == fp_screens.BLACK
 
 
 def test_r6_a_band_of_another_date_than_the_playing_show_travels_even_with_the_same_number():

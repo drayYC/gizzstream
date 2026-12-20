@@ -968,10 +968,11 @@ def test_year_footer_range__a_known_band_takes_its_table_range():
     assert [row[x] for x in (125, 126, 127, 128)] == [theme.AMBER] * 4
     assert row[124] == theme.BLACK and row[129] == theme.BLACK  # the gaps between bars
     assert row[130] == theme.OFF  # 1991, no shows
-    # 1965 is the first year: x 5 to 7, no shows, the off colour. A count only in 1999 does not move the range.
+    # 1965 is the first year: x 5 to 7, no shows, the off colour. A count in 1999 widens the range to 1965-1999
+    # (35 years): 1999 is the last bar, x 153, in the band's accent at 45%, and the column after it is black.
     row = footer_row(screens.dial(s, ui_samples.MAY77, {1990: 4, 1999: 9}))
     assert [row[x] for x in (5, 6, 7)] == [theme.OFF] * 3
-    assert row[153] == theme.OFF and row[154] == theme.BLACK
+    assert row[153] == (114, 28, 37) and row[154] == theme.BLACK
 
 
 def test_year_footer_range__an_unknown_band_takes_the_range_of_its_counts():
@@ -979,10 +980,11 @@ def test_year_footer_range__an_unknown_band_takes_the_range_of_its_counts():
     acc = theme.band("SomeNewBand")[1]
     row = footer_row(screens.dial(s, set(), {2000: 3, 2002: 6, 2004: 6}))
     # 2000 to 2004 is five years over 150 px, 30 each: 2000 at x 5 to 33, 2002 at 65 to 93, 2004 at 125 to 153.
-    assert row[5] == acc and row[33] == acc
+    dim = tuple(int(c * 0.45) for c in acc)
+    assert row[5] == dim and row[33] == dim
     assert row[40] == theme.OFF  # 2001 has no shows
     assert row[65] == theme.AMBER and row[93] == theme.AMBER
-    assert row[125] == acc and row[153] == acc
+    assert row[125] == dim and row[153] == dim
     assert row[154] == theme.BLACK
 
 
@@ -2192,14 +2194,17 @@ def test_long_title_now_playing(kind, expected, shoot):
 def test_empty_year_bars():
     # 1977 in the Grateful Dead's 1965 to 1995 range is the bar at x 63 to 65; every other year has no shows.
     picture = fresh(screens.dial, GD, ui_samples.MAY77, {})
-    for y in (123, 124):
+    # The chosen year is three rows tall; a year without shows is one row.
+    for y in (122, 123, 124):
         row = [picture.getpixel((x, y)) for x in range(160)]
         assert row[63:66] == [(255, 190, 40)] * 3
-        for x in range(5, 155):
-            if x not in (63, 64, 65) and row[x] != (0, 0, 0):  # black is the gap between two bars
-                assert row[x] == (46, 46, 58), (x, y, row[x])
-        assert (46, 46, 58) in row and (255, 190, 40) in row
-    assert picture.getpixel((10, 122)) == (0, 0, 0)  # the bars are two rows high, no more
+        if y < 124:
+            assert all(c in ((0, 0, 0), (255, 190, 40)) for c in row), y
+    row = [picture.getpixel((x, 124)) for x in range(160)]
+    for x in range(5, 155):
+        if x not in (63, 64, 65) and row[x] != (0, 0, 0):  # black is the gap between two bars
+            assert row[x] == (46, 46, 58), (x, row[x])
+    assert (46, 46, 58) in row
 
 
 def test_empty_seek_bar():
