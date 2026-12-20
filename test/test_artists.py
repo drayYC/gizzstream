@@ -63,6 +63,25 @@ def _refuse_request(*args, **kwargs):
 def no_unfaked_requests(monkeypatch):
     """Any request a test did not fake fails that test at once; tests that fake `requests.get` replace this."""
     monkeypatch.setattr(requests, "get", _refuse_request)
+    monkeypatch.setattr(requests.sessions.Session, "request", _refuse_request)
+
+
+FROZEN_TODAY = "2026-07-15"
+
+
+@pytest.fixture
+def frozen_today(monkeypatch):
+    """The date the code's own clock gives (`A.datetime.datetime.now()`), fixed; returns it as `YYYY-MM-DD`."""
+
+    class Frozen(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 7, 15, 12, 0, 0)
+
+    clock = type(datetime)("datetime")
+    clock.__dict__.update(vars(datetime), datetime=Frozen)
+    monkeypatch.setattr(A, "datetime", clock)
+    return FROZEN_TODAY
 
 
 @pytest.fixture(autouse=True)
@@ -626,9 +645,9 @@ def test_r6_a_collection_pages_by_what_was_new_and_asks_the_same_questions_as_be
     "entry_id, term",
     [("AllmanBrothersBand", ABB_TERM), ("JerryGarciaBand", JGB_TERM), ("Osees", OSEES_TERM)],
 )
-def test_r4_a_performer_query_is_the_list_term_and_the_date_window_on_every_path(answers, tmp_path, entry_id, term):
+def test_r4_a_performer_query_is_the_list_term_and_the_date_window_on_every_path(answers, tmp_path, entry_id, term, frozen_today):
     window = "date:[1960-01-01 TO 2026-12-31]"
-    today = datetime.datetime.now().date().strftime("%Y-%m-%d")
+    today = frozen_today
     fake = answers(*[Reply([]) for _ in range(6)])
     dl = A.IATapeDownloader()
     dl._get_piece("1960-01-01", "2026-12-31", collection=entry_id)  # first download
@@ -914,13 +933,13 @@ def test_r7_a_folder_whose_every_stored_item_is_filtered_out_loads_no_tapes_and_
     assert folder_bytes(folder) == before
 
 
-def test_r6_a_top_up_whose_new_items_are_all_filtered_out_stores_nothing_and_keeps_the_tapes(perf_list, answers, tmp_path):
+def test_r6_a_top_up_whose_new_items_are_all_filtered_out_stores_nothing_and_keeps_the_tapes(perf_list, answers, tmp_path, frozen_today):
     folder = write_folder(tmp_path / "Perf_ids", [raw("keep", "1980-05-05", addeddate="2011-01-11T02:26:08Z")])
     archive = A.GDArchive(dbpath=str(tmp_path), collection_list=["Perf"])
     before = folder_bytes(folder)
     fake = answers(Reply([raw("too-old", "1970-01-01", addeddate="2012-01-01T00:00:00Z"), raw("skipped", "1980-06-06")]))
     archive.load_archive(reload_ids=False, with_latest=True)  # what the updater does
-    today = datetime.datetime.now().date().strftime("%Y-%m-%d")
+    today = frozen_today
     assert fake.queries == [
         f"{artists.find_clause('Perf')} AND date:[1880-01-01 TO {today}] AND addeddate:[2011-01-11 01:26:08 TO {today}]"
     ]
@@ -1500,6 +1519,7 @@ def test_r12_main_with_a_broken_list_leaves_the_theme_as_it_was(monkeypatch, tmp
     from timemachine import controls
 
     monkeypatch.setenv("HOME", str(tmp_path))
+    theme.set_listed({"Osees": ("Osees", (1997, None))})  # `main` has to clear this
     seen = []
 
     def board(**_):
@@ -1624,7 +1644,7 @@ from timemachine.ui import screens  # noqa: E402
 
 DIM_DEAD = (114, 28, 37)  # the Grateful Dead accent (255, 64, 84) at 45%
 DIM_NEUTRAL = (109, 109, 106)  # NEUTRAL[1] at 45%
-BASE_COMMIT = "7a55bf8"  # the last commit with the old footer
+TOP_CROPS = Path(__file__).resolve().parent / "fixtures" / "artists_footer"  # rows 0-104 as drawn before the new footer
 
 
 def view(collection="Newcomer", year=2002):
@@ -1836,22 +1856,10 @@ def test_r15_the_marker_is_kept_inside_the_screen(x0, x1, left, right):
     assert len(row_runs(image, 106)) == 1 and len(row_runs(image, 107)) == 1
 
 
-def old_reference_top(name):
-    """The rows above 105 of a picture as the base commit drew it, from git; None when that history is not here."""
-    git = subprocess.run(["git", "show", f"{BASE_COMMIT}:test/reference/ui/screens/{name}.png"], cwd=ROOT,
-                         capture_output=True)
-    if git.returncode:
-        return None
-    import io
-    return Image.open(io.BytesIO(git.stdout)).convert("RGB").crop((0, 0, 160, 105))
-
-
 @pytest.mark.parametrize("name", ["S04b-dial", "S04g-dial-all-bands"])
 def test_r15_nothing_above_row_105_changes_for_one_band_and_for_all_bands(name):
     assert ui_samples.raqm_problem() is None, ui_samples.RAQM_MESSAGE
-    before = old_reference_top(name)
-    if before is None:
-        pytest.skip(f"commit {BASE_COMMIT} is not in this clone")
+    before = Image.open(TOP_CROPS / f"{name}-top.png").convert("RGB")
     now = ui_samples.SCREENS[name]().convert("RGB").crop((0, 0, 160, 105))
     found = ui_samples.compare(before, now)
     assert found.ok and found.pixels == 0, found  # the references differ by font noise of a few levels, no more
