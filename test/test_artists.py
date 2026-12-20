@@ -9,6 +9,8 @@ import logging
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -312,6 +314,33 @@ def test_r2_entry_finds_an_id_exactly(tmp_path, monkeypatch):
     write_list(tmp_path, [good()], monkeypatch)
     assert artists.entry("Band").id == "Band"
     assert artists.entry("band") is None
+
+
+def test_r2_threads_asking_at_once_read_the_file_once_and_log_one_warning(tmp_path, monkeypatch, caplog):
+    write_list(tmp_path, [good(extra=1), good(id="Fine", find={"collection": "Fine"})], monkeypatch)
+    real_load, reads = artists.load, []
+
+    def slow_load(path):
+        reads.append(path)
+        time.sleep(0.05)  # long enough for every thread to be inside `entries()` before the first one is done
+        return real_load(path)
+
+    monkeypatch.setattr(artists, "load", slow_load)
+    ready, got = threading.Barrier(6), []
+
+    def ask():
+        ready.wait(timeout=5)
+        got.append(artists.entries())
+
+    threads = [threading.Thread(target=ask) for _ in range(6)]
+    with caplog.at_level(logging.WARNING, logger=artists.logger.name):
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+    assert len(reads) == 1 and len(got) == 6
+    assert all(g is got[0] for g in got) and [e.id for e in got[0]] == ["Fine"]
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
 
 
 # --- the module stands alone ----------------------------------------------------------------
@@ -663,6 +692,19 @@ def test_r4_the_year_download_keeps_what_the_performer_entry_keeps(answers, tmp_
     assert tapes[0]["collection"] == ["etree", "Perf"]
 
 
+def test_r4_an_id_that_differs_from_a_listed_one_only_in_case_is_a_plain_collection_for_the_query_and_the_filter(
+    answers, tmp_path, monkeypatch
+):
+    write_list(tmp_path, [performer(years=[1975, 1995])], monkeypatch)
+    fake = answers(Reply([raw("old", "1970-01-01", collection=["perf"])]))
+    assert artists.entry("perf") is None and artists.performer_entry("perf") is None
+    assert artists.find_clause("perf") == "collection:perf"
+    folder = tmp_path / "perf_ids"
+    assert download(folder) == 1  # outside the list's years, but the list does not know this name: stored as it came
+    assert fake.queries == ["collection:perf AND date:[1960-01-01 TO 2026-12-31]"]
+    assert [i["collection"] for part in stored(folder).values() for i in part] == [["perf"]]
+
+
 # --- performer items: what is stored and how the pages go ---------------------------------------
 
 
@@ -857,6 +899,83 @@ def test_r7_a_collection_folder_is_loaded_as_before(perf_list, tmp_path):
     write_folder(tmp_path / "Band_ids", [raw("b-1", "1970-01-01", collection=["Band"]), raw("other", "1970-01-01", collection=["etree"])])
     archive = A.GDArchive(dbpath=str(tmp_path), collection_list=["Band"])
     assert [t.identifier for t in archive.tapes] == ["b-1"]
+
+
+def test_r7_a_folder_whose_every_stored_item_is_filtered_out_loads_no_tapes_and_asks_for_nothing(perf_list, tmp_path):
+    # The suite's request guard fails the test if the load or the with_latest top-up asks archive.org for anything.
+    folder = write_folder(
+        tmp_path / "Perf_ids", [raw("too-old", "1970-01-01"), raw("skipped", "1980-06-06")], name="ids_1980.json"
+    )
+    before = folder_bytes(folder)
+    for with_latest in (False, True):
+        archive = A.GDArchive(dbpath=str(tmp_path), collection_list=["Perf"], with_latest=with_latest)
+        assert archive.tapes == [] and archive.dates == [] and archive.tape_dates == {}
+    assert archive.load_current_tapes(meta_path=str(folder)) == ([], None)
+    assert folder_bytes(folder) == before
+
+
+def test_r6_a_top_up_whose_new_items_are_all_filtered_out_stores_nothing_and_keeps_the_tapes(perf_list, answers, tmp_path):
+    folder = write_folder(tmp_path / "Perf_ids", [raw("keep", "1980-05-05", addeddate="2011-01-11T02:26:08Z")])
+    archive = A.GDArchive(dbpath=str(tmp_path), collection_list=["Perf"])
+    before = folder_bytes(folder)
+    fake = answers(Reply([raw("too-old", "1970-01-01", addeddate="2012-01-01T00:00:00Z"), raw("skipped", "1980-06-06")]))
+    archive.load_archive(reload_ids=False, with_latest=True)  # what the updater does
+    today = datetime.datetime.now().date().strftime("%Y-%m-%d")
+    assert fake.queries == [
+        f"{artists.find_clause('Perf')} AND date:[1880-01-01 TO {today}] AND addeddate:[2011-01-11 01:26:08 TO {today}]"
+    ]
+    assert [t.identifier for t in archive.tapes] == ["keep"]
+    assert folder_bytes(folder) == before and not (folder / A.FIELDS_MARKER).exists()
+
+
+def refreshed_world(tmp_path, old_files):
+    """A GDArchive over `Perf_ids` holding `old_files` ({file: items}, no marker), inside an Archivary that holds it."""
+    folder = tmp_path / "Perf_ids"
+    for name, items in old_files.items():
+        write_folder(folder, items, name=name)
+    archive = A.GDArchive(dbpath=str(tmp_path), collection_list=["Perf"])
+    arch = object.__new__(A.Archivary)
+    arch.collection_list, arch.archives = ["Perf"], [archive]
+    arch.tape_dates = arch.get_tape_dates()
+    arch.dates = sorted(arch.tape_dates)
+    return folder, archive, arch
+
+
+def test_r7_a_refreshed_performer_folder_is_swapped_in_with_the_tag_and_loads_as_its_artist(perf_list, answers, tmp_path):
+    folder, archive, arch = refreshed_world(
+        tmp_path, {"ids_1980.json": [raw("old-1", "1980-05-05"), raw("old-2", "1981-01-01")]}
+    )
+    assert archive.stale_id_dirs() == [str(folder)]  # no marker: downloaded before the venue fields
+    fake = answers(
+        Reply([raw("old-1", "1980-05-05"), raw("old-2", "1981-01-01"), raw("new-3", "1982-02-02"), raw("old", "1970-01-01")])
+    )
+    assert arch.refresh_ids(threading.Lock()) == ["Perf_ids"]
+    assert fake.queries[0].startswith(artists.find_clause("Perf")) and len(fake.calls) == 1
+    assert sorted(t.identifier for t in archive.tapes) == ["new-3", "old-1", "old-2"]
+    assert {t.artist for t in archive.tapes} == {"Perf"}
+    assert sorted(i["identifier"] for part in stored(folder).values() for i in part) == ["new-3", "old-1", "old-2"]
+    assert all(i["collection"] == ["etree", "Perf"] for part in stored(folder).values() for i in part)
+    assert A.ids_current(folder) and archive.stale_id_dirs() == []
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("Perf")) == ["Perf_ids"]
+    assert [t.identifier for t in arch.tape_dates["1982-02-02"]] == ["new-3"]
+
+
+def test_r7_a_refresh_is_refused_when_the_old_folder_has_a_period_file_that_only_held_filtered_items(
+    perf_list, answers, tmp_path, caplog
+):
+    # The accepted limit of the spec: the new folder cannot hold a file for a period in which nothing is kept.
+    folder, archive, arch = refreshed_world(
+        tmp_path,
+        {"ids_1980.json": [raw("old-1", "1980-05-05")], "ids_1970.json": [raw("too-old", "1970-01-01")]},
+    )
+    before = folder_bytes(folder)
+    answers(Reply([raw("old-1", "1980-05-05"), raw("too-old", "1970-01-01")]))
+    with caplog.at_level(logging.WARNING):
+        assert arch.refresh_ids(threading.Lock()) == []
+    assert "id refresh failed for Perf_ids" in caplog.text
+    assert folder_bytes(folder) == before and not A.ids_current(folder)
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("Perf")) == ["Perf_ids"]
+    assert [t.identifier for t in archive.tapes] == ["old-1"]
 
 
 # --- who a tape belongs to -------------------------------------------------------------------
