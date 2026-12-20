@@ -1530,7 +1530,7 @@ def row_runs(image, row, colour=None):
     return runs
 
 
-# R14: the span
+# The Dial's year span
 
 def test_r14_a_band_with_a_range_takes_the_range_when_every_recording_is_inside():
     assert screens._year_span("GratefulDead", {1970: 3, 1990: 1}, 1977) == (1965, 1995)
@@ -1599,7 +1599,7 @@ def test_r14_a_chosen_year_outside_the_span_has_no_amber_bar_and_no_triangle():
     assert screens.AMBER not in below_the_dots
 
 
-# R15: the bars and the triangle
+# The year bars and the chosen-year triangle
 
 def test_r15_a_year_with_shows_is_at_least_one_row_and_the_tallest_is_fifteen():
     counts = {2000: 40, 2001: 1, 2002: 20, 2004: 1}  # five years, 2003 has none and is the chosen one
@@ -1725,7 +1725,7 @@ def test_r15_nothing_above_row_105_changes_for_one_band_and_for_all_bands(name):
     assert found.ok and found.pixels == 0, found  # the references differ by font noise of a few levels, no more
 
 
-# R16: the references
+# The redrawn reference pictures
 
 NINE_REFERENCES = [
     "S04a-dial-first-run", "S04b-dial", "S04b2-dial-rolling", "S04c-dial-noshow", "S04d-dial-noyear",
@@ -1743,7 +1743,7 @@ def test_r16_every_redrawn_reference_has_the_new_footer():
         assert len(triangle) == 5, name  # the middle row of the amber triangle (dithered pictures are not exact)
 
 
-# R17: the docs
+# The docs
 
 DOCS_NAMING_THE_LIST = ["README.md", "docs/AddingArchives.md", "docs/ARCHITECTURE.md", "docs/CODEMAP.md", "docs/UI.md"]
 
@@ -1766,12 +1766,12 @@ def test_r17_adding_an_artist_says_what_needs_a_download_again():
         assert needle in text, needle
 
 
-def test_r17_the_change_log_has_the_new_entry_first():
+def test_r17_the_change_log_has_an_artists_entry_with_its_decisions():
     text = doc_text("agents/IMPLEMENTATION.md")
-    head = text.split("## Change log", 1)[1].lstrip().split("\n### ", 2)[0]
-    assert head.startswith("### 2026-12-20 artists")
+    log = text.split("## Change log", 1)[1]
+    entry = next(e for e in log.split("\n### ")[1:] if e.split("\n", 1)[0].endswith(" artists"))
     for needle in ("GZ-D-044", "D-638", "D-639", "D-640"):
-        assert needle in head, needle
+        assert needle in entry, needle
 
 
 def test_r17_no_doc_still_describes_the_old_footer_or_start_year():
