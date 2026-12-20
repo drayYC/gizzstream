@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import requests
 
 from timemachine import Archivary as A
 from timemachine import artists, config
@@ -49,6 +50,17 @@ SHIPPED_ORDER = [
 ]
 # Picks the live check leaves out for having fewer than 10 recordings; none so far.
 LEFT_OUT = []
+
+
+def _refuse_request(*args, **kwargs):
+    # pytest.fail is not an Exception, so the retry loops in Archivary cannot swallow it.
+    pytest.fail(f"a test sent a request it did not fake: {args} {kwargs}", pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def no_unfaked_requests(monkeypatch):
+    """Any request a test did not fake fails that test at once; tests that fake `requests.get` replace this."""
+    monkeypatch.setattr(requests, "get", _refuse_request)
 
 
 @pytest.fixture(autouse=True)
@@ -868,8 +880,9 @@ def test_r8_one_recording_in_two_folders_is_two_tapes_one_for_each_artist(perf_l
 
 def test_r8_a_raw_collection_with_an_earlier_chosen_name_wins(perf_list, tmp_path):
     write_folder(tmp_path / "Perf_ids", [raw("shared", "1980-05-05", collection=["Band", "etree"])])
+    write_folder(tmp_path / "Band_ids", [raw("b-1", "1970-01-01", collection=["Band"])])
     archive = A.GDArchive(dbpath=str(tmp_path), collection_list=["Band", "Perf"])
-    assert [(t.identifier, t.artist) for t in archive.tapes] == [("shared", "Band")]
+    assert sorted((t.identifier, t.artist) for t in archive.tapes) == [("b-1", "Band"), ("shared", "Band")]
 
 
 # --- set breaks -----------------------------------------------------------------------------
