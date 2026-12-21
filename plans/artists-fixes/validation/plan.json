@@ -1,0 +1,79 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "artists-fixes",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_artists_fixes.py has a passing test for each of R1 to R15; the Collecting and Couldn't play reference parity tests, the render-tool comparison, the pinned progress call shape, the classic empty-year test, the 19 px docs pin and title_place's adversarial-text test pass; none fail, none are skipped, at least 5313 cases, and no test reaches the network (R1-R16)",
+      "kind": "script",
+      "run": ["python3", "plans/artists-fixes/validation/v1-artists-fixes-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test passed from test/test_artists_fixes.py" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/artists-fixes/validation/v1-artists-fixes-tests-pass.py", "--cases", "plans/artists-fixes/validation/v1-base-cases.json", "--add", "plans/artists-fixes/validation/v1-planted-additions.json"],
+        "from": "base-output"
+      },
+      "timeout_s": 1020
+    },
+    {
+      "id": "V2",
+      "title": "Only the allowed reference pictures change (R14, ruling 12): S18-fetch-failed is redrawn, S03b-collecting-many and S03c-collecting-many-start are added, and every other file under test/reference/ and the out-of-scope files of spec section 4 that can be named one by one are byte for byte as at 07a810b",
+      "kind": "script",
+      "run": ["python3", "plans/artists-fixes/validation/v2-only-allowed-pictures-change.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V2: S18-fetch-failed is still the base's picture" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/artists-fixes/validation/v2-only-allowed-pictures-change.py", "--planted", "plans/artists-fixes/validation/v2-planted-pass.json"],
+        "from": "base-output"
+      },
+      "timeout_s": 30
+    },
+    {
+      "id": "H1",
+      "title": "H1 (Year knob)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, on the build branch, once the pull request for build/artists-fixes is open and before you merge it. Run the checks in order, H1 to H5. Record each result in the build session (`record artists-fixes H1 pass` or `record artists-fixes H1 fail`) or from a Terminal tab. If a command reports an error, stop and report what it says. First, once, put the build branch on the box (this deploy step needs sudo over SSH; H1 itself does not): on the Mac run `ssh drayensor@timemachine1.local`, then on the Pi run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/artists-fixes && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/artists-fixes\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. H1 needs: the box. The check, as the brief writes it, is under pass_when.",
+        "pass_when": "Artist Osees. Turn the Year knob forward from 2009: 2010, 2013, 2022, 2023, 2024, 2025, 2026, then it stays. Back again the same way. Every stop shows a show and the bars never change shape or color. Then ALL BANDS: the Year knob still moves and the bars stay still."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "H2 (venues)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1, on the build branch. Needs: the box, and SSH without sudo. Record the result in the build session (`record artists-fixes H2 pass` or `record artists-fixes H2 fail`) or from a Terminal tab. The check, as the brief writes it, is under pass_when.",
+        "pass_when": "leave the box idle (nothing playing) about 15 minutes after start so the refresh can run; `journalctl -u timemachine | grep \"id refresh\"` shows `id refresh finished` for the new artists. Then Osees and Allman Brothers Band dates show a venue on the Dial (a few may still say Venue unknown when the title has no place)."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "H3 (MP3-only tape)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2, on the build branch. Needs: the box, and headphones or a speaker on the jack (the check also plays on the Sonos room). Record the result in the build session (`record artists-fixes H3 pass` or `record artists-fixes H3 fail`) or from a Terminal tab. The check, as the brief writes it, is under pass_when.",
+        "pass_when": "Artist Widespread Panic (or the MP3-only date REPORT names), play it on the jack: music within ~15 s and FFwd moves to the next track. Then the same on the Sonos room."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "H4 (Couldn't play)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H3, on the build branch. Needs: the box. REPORT names the way to reach Couldn't play. Record the result in the build session (`record artists-fixes H4 pass` or `record artists-fixes H4 fail`) or from a Terminal tab. The check, as the brief writes it, is under pass_when.",
+        "pass_when": "REPORT names a way to reach Couldn't play on purpose without touching the network (e.g. a date whose only tape has no audio). On the screen the hint says how to leave; Stop goes back to the Dial on that date; Month opens the menu."
+      }
+    },
+    {
+      "id": "H5",
+      "title": "H5 (Collecting)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H4, on the build branch. Needs: the box. REPORT gives the command that moves 3 id folders aside and the one that puts them back. Record the result in the build session (`record artists-fixes H5 pass` or `record artists-fixes H5 fail`) or from a Terminal tab. The check, as the brief writes it, is under pass_when.",
+        "pass_when": "Menu > Artist > ALL BANDS on a box where some lists are not yet on the card (REPORT gives a command that moves 3 id folders aside first, including one big band, and puts them back after). No faded copy of the previous screen ever shows; the record keeps turning the whole time, the show count climbs during each download, records appear one at a time, and nothing piles up."
+      }
+    }
+  ]
+}

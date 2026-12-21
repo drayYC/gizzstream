@@ -2,14 +2,15 @@
 """Show what an entry of the artist list finds on archive.org. Writes nothing.
 
     python tools/artists.py list          one line per entry: id, name, how it is found, years (no network)
-    python tools/artists.py check <id>    the query, one line per item with kept or the reason it is left out, totals
+    python tools/artists.py check <id>    the query, one line per item with kept (and the venue line the box shows) or
+                                          the reason it is left out, totals
 
 Exit codes: 0 done, 1 the list is broken or archive.org failed, 2 wrong usage or an id not in the list.
 
-The reader (timemachine/artists.py) is loaded by file path, as tools/ui_switch.py does with its helper, so this file
-needs no package import and works where the box's player libraries are missing. It is registered in sys.modules under
-a name of its own: its dataclass needs the entry to load, and the plain name `artists` would be this script (or the
-package module) in the interpreter.
+The reader (timemachine/artists.py) and the venue rules (timemachine/showdata.py) are loaded by file path, as
+tools/ui_switch.py does with its helper, so this file needs no package import and works where the box's player
+libraries are missing. Each is registered in sys.modules under a name of its own: the reader's dataclass needs the
+entry to load, and the plain name `artists` would be this script (or the package module) in the interpreter.
 """
 import importlib.util
 import logging
@@ -21,8 +22,10 @@ import requests
 HERE = os.path.dirname(os.path.abspath(__file__))
 READER_FILE = os.path.join(HERE, os.pardir, "timemachine", "artists.py")
 READER_NAME = "_gizzstream_artist_reader"
+SHOWDATA_FILE = os.path.join(HERE, os.pardir, "timemachine", "showdata.py")
+SHOWDATA_NAME = "_gizzstream_showdata"
 API = "https://archive.org/services/search/v1/scrape"
-FIELDS = "identifier,title,date,addeddate,collection"
+FIELDS = "identifier,title,date,addeddate,collection,venue,coverage"
 TIMEOUT = 60
 COUNT = 10000
 MAX_PAGES = 500  # a cursor that never ends must not hold the tool for ever
@@ -34,16 +37,20 @@ class Failure(Exception):
     """A failure whose text is safe to print: no address, no body, no traceback."""
 
 
-def load_reader():
-    spec = importlib.util.spec_from_file_location(READER_NAME, READER_FILE)
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    sys.modules[READER_NAME] = module
+    sys.modules[name] = module
     try:
         spec.loader.exec_module(module)
     except BaseException:
-        sys.modules.pop(READER_NAME, None)
+        sys.modules.pop(name, None)
         raise
     return module
+
+
+def load_reader():
+    return load_module(READER_NAME, READER_FILE)
 
 
 def clean(value, width=None):
@@ -109,7 +116,16 @@ def command_list(entries):
     return 0
 
 
-def command_check(reader, entry, get):
+def venue_line(showdata, names, item, date, identifier):
+    """The venue line the box shows for one item: its scraped venue and city, else the one its title carries.
+
+    The line is taken from the whole title, uncapped, unlike the box's 200-character cap on the title it keeps.
+    """
+    line = showdata.place([(clean(item.get("venue")), clean(item.get("coverage")))])
+    return line or showdata.title_place(clean(item.get("title")), names, date, identifier)
+
+
+def command_check(reader, showdata, entry, get):
     query = reader.find_clause(entry.id)
     print(f"query: {query}")
     if entry.kind == "phishin":
@@ -120,15 +136,18 @@ def command_check(reader, entry, get):
     except Failure as e:
         print(e, file=sys.stderr)
         return 1
+    names = showdata.title_names(entry.id, entry.name, entry.performers)
     rows = []
     for item in items:
         date = reader.usable_date(item)
         why = reader.reason(entry, item)
-        rows.append((date is None, date or "", clean(item.get("identifier")), clean(item.get("title"), TITLE_WIDTH), why, date))
+        identifier = clean(item.get("identifier"))
+        venue = "" if why else venue_line(showdata, names, item, date, identifier)
+        rows.append((date is None, date or "", identifier, clean(item.get("title"), TITLE_WIDTH), why, date, venue))
     rows.sort(key=lambda r: r[:3])
     years = []
-    for _, _, identifier, title, why, date in rows:
-        verdict = f"skipped: {clean(why)}" if why else "kept"
+    for _, _, identifier, title, why, date, venue in rows:
+        verdict = f"skipped: {clean(why)}" if why else f"kept\t{venue or '-'}"
         print("\t".join([date or "-", identifier, title, verdict]))
         if not why:
             years.append(int(date[:4]))
@@ -146,7 +165,9 @@ def main(argv=None, get=None, list_path=None):
         return 2
     try:
         reader = load_reader()
+        showdata = load_module(SHOWDATA_NAME, SHOWDATA_FILE)
     except Exception as e:
+        sys.modules.pop(READER_NAME, None)
         print(f"the artist reader could not be loaded ({type(e).__name__})", file=sys.stderr)
         return 1
     try:
@@ -166,9 +187,10 @@ def main(argv=None, get=None, list_path=None):
         if entry is None:
             print(f"no artist with the id {clean(argv[1], 60)} in the list", file=sys.stderr)
             return 2
-        return command_check(reader, entry, get)
+        return command_check(reader, showdata, entry, get)
     finally:
         sys.modules.pop(READER_NAME, None)
+        sys.modules.pop(SHOWDATA_NAME, None)
 
 
 if __name__ == "__main__":

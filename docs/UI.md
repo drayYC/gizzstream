@@ -570,7 +570,7 @@ A request is a frozen, cheap object. Build it on any thread. The renderer makes 
 | `Static(name, draw)` | One picture from `draw()`: menus, notices, info, confirm, the tape list. The box sleeps afterwards. |
 | `Boot(title=("TIME","MACHINE"), status="Connecting to Wi-Fi", sub="This can take a minute", collection=None)` | The boot screen. With `collection` it is the switching screen and the other arguments are unused. A boot after a boot carries on. It runs on. |
 | `ShutDown()` | See below. |
-| `Collecting(collections, done, count=None)` | The collections being read, with a box that moves along as `done` grows. |
+| `Collecting(collections, done, count=None, order=())` | The collections being read. `done` names the band the loader has reached; the record on show steps to it one band every 0.15 s (`COLLECT_STEP`), never past it, and its angle is kept across posts. `order` names the bands in the order the loader reaches them. No crossfade in. |
 | `ListMenu(title, rows, sel, acc, current=None)` | A list menu. While a row is `searching` its dots run at 2.5 frames a second. |
 | `Dial(show, show_days, year_counts, hot=None, direction=1, **dial_options)` | The date reels. A change of the hot part rolls over 3 frames. A detent less than 100 ms after the one before shows its end at once. A year range does not roll. `dial_options` include `combined` (`{year: shows}` over all bands, or `None`): the years footer then spans those years for every date, with dimmed neutral bars (see "Years footer" below). |
 | `Travel(show, from_year)` | The time tunnel. It runs on. |
@@ -614,7 +614,7 @@ in over 0.3 s. A `wake()` with nothing to draw only fades in.
 
 When the kind of request changes and `knob=False`, three blends at 1/4, 2/4 and 3/4 come first, then the request
 starts. A crossfade runs on posts only, never on a hand-over from one request to the next. It does not run for
-`Landing`, `Opening`, `Closing` and `ShutDown`, which have their own way in, nor after `wake()`, nor when there is no
+`Landing`, `Opening`, `Closing`, `ShutDown` and `Collecting`, which have their own way in, nor after `wake()`, nor when there is no
 earlier picture. The blends are not counted in the numbers or the slow-scene guard.
 
 ### Frame rate
@@ -648,7 +648,7 @@ what changed is pushed.
   first frame of every request is pushed this way. `ListMenu` and the list screens use it throughout.
 - The spin box only (84, 0, 76, 66): `Spin`, the boot record and `ShutDown`.
 - The whole screen: `Travel`, `Landing`, `RandomTrip`, crossfades, `Opening`, `Closing`, `Ambient` and live scenes.
-- The 22x22 box: `Collecting`.
+- The 22x22 box: `Collecting`, while only the turning record moves; the whole panel when the band, the row, the count or the names change.
 - `Dial`: the first frame pushes what changed. The other two push only the hot reel's box: (3, 17, 52, 36),
   (60, 17, 31, 36) or (96, 17, 61, 36).
 - The hold bar: the bar, (0, 0, 160, 17).
@@ -784,7 +784,7 @@ token is old is dropped.
 | --- | --- | --- |
 | Boot | `Boot`: Connecting to Wi-Fi; after 60 s Still looking for Wi-Fi | Loading, once the box has an address; Setup if none comes (about 90 s) |
 | Loading | `Boot`: Loading shows | Collecting when a download starts, else the Dial; with a saved date that has a show, it stays until that date's facts are read or 3 s pass |
-| Collecting | `Collecting`: the collections, with done and count | the Dial, when the saved date's facts are read or after 3 s (see the Dial note below) |
+| Collecting | `Collecting`: the collections in a row of records, one turning, with the count read. Up to 8 bands all show; from 9 a window of 7 slides along, the bands out of view counted by `+N` at the left and right of "First time only" (S03b, S03c). Steps not yet shown are dropped when the Dial opens | the Dial, when the saved date's facts are read or after 3 s (see the Dial note below) |
 | Dial | `Dial`: the reels, venue, year bars or the now-playing footer | Travel (Select), Bands (Select on a date with two or more bands), Tapes, Random, Sleep, a notice |
 | Bands | `Static` band list (S24): a row per band with its tape count, then BACK | Travel (a band row), or the Dial unchanged (BACK, Stop, Month, 30 s idle) |
 | Travel | `Travel`, then `Landing` once the player reports playback | Playing; the Dial on a knob (the load goes on) or Stop (it is cancelled); Couldn't play after 20 s with no audio |
@@ -810,6 +810,10 @@ token is old is dropped.
   for 3 s; a second press on that date goes to the next year with a show. A Day press moves to the next show and does
   not play it. After 30 s idle with a show playing the Dial goes back to Playing and resets to the playing date. Stop
   stops the player and stays on the Dial.
+- **Year knob (D-641).** One detent moves to the next year with a recording, not the next year of the list; the month
+  lands on the first show at or after it, else the last. A turn with too few such years left stops at the last. From a
+  year with no recording the next one in the direction turned is one step. At either end nothing moves, and the date
+  and show stay. With more than one band the years are those of all bands together.
 - **Years footer (GZ-D-044).** Drawn on the Dial when nothing plays; `screens._year_span` and `_year_marker`. Rows 110 to
   124 hold one bar per year; the amber triangle takes rows 105 to 107 (7, 5 and 3 px wide); rows 108 and 109 stay clear.
   - Span, one band: its years (`theme.year_range`; a last year of `None` reads as the latest year with a count),
@@ -847,7 +851,7 @@ token is old is dropped.
 | Notice | Text | Ends |
 | --- | --- | --- |
 | Sonos room not found | `SONOS` / Can't find the room / Playing on this box instead. | 4 s, or any control |
-| Couldn't play | `COULDN'T PLAY` / the date / Press SELECT to try again | Select retries; a date knob goes to the Dial |
+| Couldn't play | `COULDN'T PLAY` / the date / SELECT tries again · STOP goes back | Select retries; Stop goes to the Dial on that date; Month opens the menu (it returns to the Dial); a date knob goes to the Dial; other buttons do nothing. A show already playing keeps playing |
 | No Wi-Fi | `NO WI-FI` / Can't reach the archive / Music resumes on its own | when a retry (every 10 s) works; any control closes it |
 | Rolled back | `UPDATE` / Rolled back / The last update was undone. | 5 s, or any control |
 

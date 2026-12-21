@@ -1,0 +1,156 @@
+{
+"created": 1797787669,
+"d1": "ia601401.us.archive.org",
+"d2": "ia801401.us.archive.org",
+"dir": "/4/items/kglw2021-02-26",
+"files": [
+{
+"name": "_HOUR_00_tomp3.cc -King Gizzard  The Lizard Wizard  Live in Melbourne 21.afpk",
+"source": "derivative",
+"format": "Columbia Peaks",
+"original": "tomp3.cc -King Gizzard  The Lizard Wizard  Live in Melbourne 21.mp3",
+"mtime": "1674334423",
+"size": "837240",
+"md5": "6466ccb4ddf7e13f4b5ab2c8fd158c21",
+"crc32": "42570ca6",
+"sha1": "5f949b938c23dcf42c760a55931ba3bd1b26687a"
+},
+{
+"name": "_HOUR_01_tomp3.cc -King Gizzard  The Lizard Wizard  Live in Melbourne 21.afpk",
+"source": "derivative",
+"format": "Columbia Peaks",
+"original": "tomp3.cc -King Gizzard  The Lizard Wizard  Live in Melbourne 21.mp3",
+"mtime": "1674334438",
+"size": "382792",
+"md5": "50f17a4865ea8fce830cc0c918bc990b",
+"crc32": "f067cfd6",
+"sha1": "5ef04a7b97fdc3020206a674bd1c6654a48d42fe"
+},
+{
+"name": "__ia_thumb.jpg",
+"source": "original",
+"mtime": "1674334502",
+"size": "3781",
+"md5": "ad90b144d16ead99aacb4d79646d519b",
+"crc32": "51489f2c",
+"sha1": "a80f3a7781805e20fd06dd7237348bd9ebe6f879",
+"format": "Item Tile",
+"rotation": "0"
+},
+{
+"name": "kglw2021-02-26_files.xml",
+"source": "original",
+"format": "Metadata",
+"md5": "b881bfeed1f1b65c041bd79a40ff36ed",
+"summation": "md5"
+},
+{
+"name": "kglw2021-02-26_meta.sqlite",
+"source": "original",
+"mtime": "1674334306",
+"size": "20480",
+"md5": "ff8e6e01929857fcd88f49f6483d5949",
+"crc32": "e1f108f8",
+"sha1": "489d41f15761bba7aed66c431e486d6b6938a2f3",
+"format": "Metadata"
+},
+{
+"name": "kglw2021-02-26_meta.xml",
+"source": "original",
+"mtime": "1676062776",
+"size": "1055",
+"md5": "6cd1898fca4f6374766f7c0ae975c432",
+"crc32": "8bd51ed7",
+"sha1": "0da1f8be9d398df1ec852a6df26daf5e5f7d52dd",
+"format": "Metadata"
+},
+{
+"name": "kglw2021-02-26_reviews.xml",
+"source": "original",
+"mtime": "1674743138",
+"size": "558",
+"md5": "a6397a19afb9865f5b28997f27c17309",
+"crc32": "0b33aa52",
+"sha1": "d161780ae4b228bb960f63d9c74e9fbda7a5ac07",
+"format": "Metadata"
+},
+{
+"name": "tomp3.cc -King Gizzard  The Lizard Wizard  Live in Melbourne 21.afpk",
+"source": "derivative",
+"format": "Columbia Peaks",
+"original": "tomp3.cc -King Gizzard  The Lizard Wizard  Live in Melbourne 21.mp3",
+"mtime": "1674334481",
+"size": "1222440",
+"md5": "9f8e758e70e93874461f6c266e3ad034",
+"crc32": "cf05cfed",
+"sha1": "8cd7b034cec199fb2e8bccd5956556cf8edc29eb"
+},
+{
+"name": "tomp3.cc -King Gizzard  The Lizard Wizard  Live in Melbourne 21.mp3",
+"source": "original",
+"mtime": "1674334277",
+"size": "84978898",
+"md5": "7aab505a3500f33e5c3eddc89b293bd2",
+"crc32": "fa7666ab",
+"sha1": "9fd759f60d46a83e481e9524d2f2324df8f15096",
+"format": "VBR MP3",
+"length": "5311.1",
+"track": "01"
+},
+{
+"name": "tomp3.cc -King Gizzard  The Lizard Wizard  Live in Melbourne 21.png",
+"source": "derivative",
+"format": "PNG",
+"original": "tomp3.cc -King Gizzard  The Lizard Wizard  Live in Melbourne 21.mp3",
+"mtime": "1674334337",
+"size": "32967",
+"md5": "4f747ac84322038c6ba331502e1ad89d",
+"crc32": "a7bed703",
+"sha1": "44573b6b138fa14145715ab93875f8fe05367416"
+},
+{
+"name": "tomp3.cc -King Gizzard  The Lizard Wizard  Live in Melbourne 21_spectrogram.png",
+"source": "derivative",
+"format": "Spectrogram",
+"original": "tomp3.cc -King Gizzard  The Lizard Wizard  Live in Melbourne 21.mp3",
+"mtime": "1674334373",
+"size": "270023",
+"md5": "a43de2efb7f4910aa88c743ab1f76df9",
+"crc32": "1585fa00",
+"sha1": "0e0f177185d2b075b25591a21a0e5a6acb9dedc8"
+}
+],
+"files_count": 11,
+"item_last_updated": 1676062776,
+"item_size": 87750234,
+"metadata": {
+"identifier": "kglw2021-02-26",
+"mediatype": "etree",
+"collection": [
+"KingGizzardAndTheLizardWizard",
+"etree"
+],
+"coverage": "Melbourne, Australia",
+"creator": "King Gizzard & The Lizard Wizard",
+"date": "2021-02-26",
+"description": "You're Welcome nerds",
+"scanner": "Internet Archive HTML5 Uploader 1.7.0",
+"source": "YouTube > MP3",
+"subject": "Live concert",
+"title": "King Gizzard & The Lizard Wizard Live at Sidney Myer Music Bowl on 2021-02-26",
+"type": "sound",
+"venue": "Sidney Myer Music Bowl",
+"year": "2021",
+"uploader": "julianmemphissmith@gmail.com",
+"publicdate": "2023-01-21 20:51:39",
+"addeddate": "2023-01-21 20:51:39",
+"noarchivetorrent": "true",
+"curation": "[curator]ChristopherB[/curator][date]20230210205925[/date][state]un-dark[/state][comment]apparent mistaken identification[/comment]"
+},
+"server": "ia601401.us.archive.org",
+"uniq": 2057538169,
+"workable_servers": [
+"ia601401.us.archive.org",
+"ia801401.us.archive.org"
+]
+}

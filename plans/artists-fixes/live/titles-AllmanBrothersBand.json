@@ -1,0 +1,885 @@
+[
+{
+"identifier": "abb1973-12-31",
+"date": "1973-12-31T00:00:00Z",
+"title": "Allman Brothers Band 1973-12-31 Cow Palace San Francisco",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1979-12-30.mrsifter",
+"date": "1979-12-30T00:00:00Z",
+"title": "The Allman Brothers Band 1979-12-30 Nassau Coliseum, Uniondale, NY (Mr. Sifter remaster)",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb1981-05-16.mrsifter",
+"date": "1981-05-16T00:00:00Z",
+"title": "The Allman Brothers Band 1981-05-16 Fox Theater, Atlanta, GA (Mr. Sifter remaster)",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb1989-07-21.flac24",
+"date": "1989-07-21T00:00:00Z",
+"title": "Allman Brothers Band at Charlotte Coliseum - Charlotte, NC, USA on 1989-07-21",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1989-08-10.flac24",
+"date": "1989-08-10T00:00:00Z",
+"title": "Allman Brothers Band Live at Concord Pavilion - Concord, CA, USA on 1989-08-10",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "allman-brothers-band-1990-08-24-toronto_remaster",
+"date": "1990-08-24T00:00:00Z",
+"title": "Allman Brothers Band 1990-08-24 (Remastered by Mr. Sifter)",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb1991-02-22",
+"date": "1991-02-22T00:00:00Z",
+"title": "Allman Brothers Band 1991-02-22 CU Fieldhouse University of Colorado Boulder",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1991-08-14",
+"date": "1991-08-14T00:00:00Z",
+"title": "Allman Brothers Band 1991-08-14 Red Rocks",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "AllmanBrothersBand1991-10-05-CalExpo",
+"date": "1991-10-05T00:00:00Z",
+"title": "Allman Brothers Band Live at Cal Expo on 1991-10-05",
+"venue": "Cal Expo",
+"coverage": "Sacramento, California USA",
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "20240916_20240916_0121",
+"date": "1992-06-28T00:00:00Z",
+"title": "Allman Brothers Band June 28, 1992 Roy Wilkins Auditorium, St. Paul, MN (Mr. Sifter Remaster)",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1992-07-15",
+"date": "1992-07-15T00:00:00Z",
+"title": "Allman Brothers Band 1992-07-15 Desert Sky Pavilion Phoenix",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1992-07-15.flac16",
+"date": "1992-07-15T00:00:00Z",
+"title": "Allman Brothers Band Live at Desert Sky Paviliion on 1992-07-15",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1992-07-17.costa_mesa.ca.strizak.master24.48-001",
+"date": "1992-07-17T00:00:00Z",
+"title": "Allman Brothers Band Live at Pacific Amphitheatre on 1992-07-17",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1992-07-25.senn441.mcminn.shnf",
+"date": "1992-07-25T00:00:00Z",
+"title": "Allman Brothers Band Live at Cal Expo on 1992-07-25",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1992-08-01.flac24",
+"date": "1992-08-01T00:00:00Z",
+"title": "Allman Brothers Band Live at Chateau Ste. Michelle Winery Amphitheatre - Woodinville, WA, USA on 1992-08-01",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb-1992-08-14s-2t-02_202608",
+"date": "1992-08-14T00:00:00Z",
+"title": "Allman Brothers Band live at Holman Stadium on 1992-08-14",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1992-08-23.akg451.baadshaug.flac16",
+"date": "1992-08-23T00:00:00Z",
+"title": "Allman Brothers Band Live at Veteran's Memorial Coliseum on 1992-08-23",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "AllmanBrothersBand1993-05-29-FM",
+"date": "1993-05-29T00:00:00Z",
+"title": "Allman Brothers Band Live at Laguna Seca Raceway ~ Laguna Seca Daze on 1993-05-29 (FM)",
+"venue": [
+"Laguna Seca Recreation Area",
+"Laguna Seca Raceway"
+],
+"coverage": "Monterey / Salinas, California USA",
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "AllmanBrothersBand1993-05-29-PZM",
+"date": "1993-05-29T00:00:00Z",
+"title": "Allman Brothers Band Live at Laguna Seca Raceway ~ Laguna Seca Daze 1993-05-29",
+"venue": "Laguna Seca Recreation Area",
+"coverage": "Monterey / Salinas, California USA",
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1993-07-03.flac24",
+"date": "1993-07-03T00:00:00Z",
+"title": "Allman Brothers Band Live at Coca-Cola Lakewood Amphitheatre - Atlanta, GA, USA on 1993-07-03",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1993-07-30.dssman.flac16",
+"date": "1993-07-30T00:00:00Z",
+"title": "Allman Brothers Band Live at Saratoga Performing Arts Center on 1993-07-30",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1993-08-01.schoeps.leclair.flac16",
+"date": "1993-08-01T00:00:00Z",
+"title": "Allman Brothers Band Live at Great Woods on 1993-08-01",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-05-22.silberman",
+"date": "1994-05-22T00:00:00Z",
+"title": "Allman Brothers Band 1994-05-22 Warfield, San Francisco, CA",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb1994-07-15.flac16",
+"date": "1994-07-15T00:00:00Z",
+"title": "Allman Brothers Band Live at Deer Creek Amphitheatre on 1994-07-15",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-07-16.schmit.flac16",
+"date": "1994-07-16T00:00:00Z",
+"title": "Allman Brothers Band Live at Val du Lakes on 1994-07-16",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "AllmanBrothersBand1994-07-23-morst",
+"date": "1994-07-23T00:00:00Z",
+"title": "Allman Brothers Band Live at Riverport Amphitheatre 1994-07-23",
+"venue": "Riverport Amphitheatre",
+"coverage": "Maryland Heights, Missouri USA",
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-07-27.white.flac16",
+"date": "1994-07-27T00:00:00Z",
+"title": "Allman Brothers Band Live at Santa Fe Downs on 1994-07-27",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-07-31",
+"date": "1994-07-31T00:00:00Z",
+"title": "Allman Brothers Band HORDE 1994-07-31 Shorelilne Amphitheatre Mt. View CA",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "allmanbrothersband1994-07-31.vp88.flac16",
+"date": "1994-07-31T00:00:00Z",
+"title": "Allman Brothers Band Live at Shoreline Amphitheatre on 1994-07-31",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "ABB1997-08-17DralleMaster",
+"date": "1994-08-17T00:00:00Z",
+"title": "Allman Brothers Band 1994-08-17 Riverside Stadium Agawam, MA",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-08-20.white.flac16",
+"date": "1994-08-20T00:00:00Z",
+"title": "Allman Brothers Band Live at Darien Lake Performing Arst Center on 1994-08-20",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-08-27.white.flac16",
+"date": "1994-08-27T00:00:00Z",
+"title": "Allman Brothers Band Live at Montage Mountain on 1994-08-27",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-08-28.white.flac16",
+"date": "1994-08-28T00:00:00Z",
+"title": "Allman Brothers Band Live at Mann Music Center on 1994-08-28",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-08-30.mrsifter",
+"date": "1994-08-30T00:00:00Z",
+"title": "The Allman Brothers Band 1994/08/30 New York State Fairgrounds, Syracuse, NY (Mr. Sifter remaster)",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb1994-08-30.shnf",
+"date": "1994-08-30T00:00:00Z",
+"title": "Allman Brothers Band Live at New York State Fairgrounds on 1994-08-30",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-08-31.dipaola.flac16",
+"date": "1994-08-31T00:00:00Z",
+"title": "Allman Brothers Band Live at Jones Beach Amphitheatre on 1994-08-31",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-08-31.white.flac16",
+"date": "1994-08-31T00:00:00Z",
+"title": "Allman Brothers Band Live at Jones Beach Amphitheatre on 1994-08-31",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-09-01.dipaola.flac16",
+"date": "1994-09-01T00:00:00Z",
+"title": "Allman Brothers Band Live at Jones Beach Amphitheatre on 1994-09-01",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-09-01.white.flac16",
+"date": "1994-09-01T00:00:00Z",
+"title": "Allman Brothers Band Live at Jones Beach Amphitheatre on 1994-09-01",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-09-03.white.flac16",
+"date": "1994-09-03T00:00:00Z",
+"title": "Allman Brothers Band Live at Saratoga Performing Arts Center on 1994-09-03",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-09-04.nak.flac16",
+"date": "1994-09-04T00:00:00Z",
+"title": "Allman Brothers Band Live at Waterloo Village on 1994-09-04",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-09-04.white.flac16",
+"date": "1994-09-04T00:00:00Z",
+"title": "Allman Brothers Band Live at Waterloo Village on 1994-09-04",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1994-11-12.mrsifter",
+"date": "1994-11-12T00:00:00Z",
+"title": "The Allman Brothers Band 1994-11-12 Florida Expo Park, Tampa, FL (Mr. Sifter remaster)",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb1995-07-07",
+"date": "1995-07-07T00:00:00Z",
+"title": "Allman Brothers Band 1995-07-07 Mesa Amphitheatre",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1995-07-07mesa.az.audience.strizak.16.32.flac",
+"date": "1995-07-07T00:00:00Z",
+"title": "Allman Brothers Band 1995-07-07 LIVE at Mesa Amphitheatre, Mesa Arizona",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1995-07-08",
+"date": "1995-07-08T00:00:00Z",
+"title": "Allman Brothers Band 1995-07-08 Pima Co. Fairgrounds Tucson",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1995-07-29",
+"date": "1995-07-29T00:00:00Z",
+"title": "Allman Brothers Band 1995-07-29 Walnut Creek Amphitheatre - Raleigh, NC",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1995-08-04",
+"date": "1995-08-04T00:00:00Z",
+"title": "The Allman Brothers Band 1995-08-04 Great Woods, Mansfield, MA",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb1995-08-09.nak300.eac.flac16",
+"date": "1995-08-09T00:00:00Z",
+"title": "The Allman Brothers Band Live at Jones Beach Amphitheater on 1995-08-09",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "allman-brothers-1995-09-09-subpzm-d7_202509",
+"date": "1995-09-09T00:00:00Z",
+"title": "The Allman Brothers Band 1995-09-09 Live at Riverport Amphitheatre",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb1996-03-01.km184.shn",
+"date": "1996-03-01T00:00:00Z",
+"title": "The Allman Brothers Band Live at Beacon Theater on 1996-03-01",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "allman-brothers-07.19.96",
+"date": "1996-07-19T00:00:00Z",
+"title": "Allman Brothers 07.19.96",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1996-07-28.cs",
+"date": "1996-07-28T00:00:00Z",
+"title": "Allman Brothers Band 1996-07-28 - Deer Creek",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "AllmanBrothers_1996-08-01_Milwaukee",
+"date": "1996-08-01T00:00:00Z",
+"title": "The Allman Brothers Band live at Wisconsin State Fair on 1996-08-01",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1996-08-03",
+"date": "1996-08-03T00:00:00Z",
+"title": "The Allman Brothers Band - Red Rocks Amphitheatre, Morrison, CO 1996-08-03",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1998-03-14.akg391.duro.flac24",
+"date": "1998-03-14T00:00:00Z",
+"title": "Allman Brothers Band Live at Beacon Theatre on 1998-03-14",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "allman-brothers-06.20.98",
+"date": "1998-06-20T00:00:00Z",
+"title": "Allman Brothers 06.20.98",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "AllmanBrothers_1998-08-07_deercreek",
+"date": "1998-08-07T00:00:00Z",
+"title": "The Allman Brothers Band live at Deer Creek Music Center on 1998-08-07",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "AllmanBrothersBand_1998-08-11-_wi-state-fair",
+"date": "1998-08-11T00:00:00Z",
+"title": "The Allman Brothers Band at Wisconsin State Fair on 1998-08-11",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb1999-06-29.flac16",
+"date": "1999-06-29T00:00:00Z",
+"title": "Allman Brothers Band Live at Riverbend Ampitheatre on 1999-06-29",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1999-07-31.mrsifter",
+"date": "1999-07-31T00:00:00Z",
+"title": "The Allman Brothers Band 1999/07/31 Greek Theater, Los Angeles, CA (Mr. Sifter remaster)",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "allman_brothers_band_july-31-1999_greek_theater_los_angeles_mr_sifter_remaster",
+"date": "1999-07-31T00:00:00Z",
+"title": "Allman Brothers Band - July 31, 1999 Greek Theater, Los Angeles, CA (Mr. Sifter Remaster)",
+"venue": "Greek Theater",
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb1999-08-28",
+"date": "1999-08-28T00:00:00Z",
+"title": "Allman Brothers Band Live at Saratoga Performing Arts Center on 1999-08-28",
+"venue": "Saratoga Performing Arts Center",
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb1999-08-31.aud",
+"date": "1999-08-31T00:00:00Z",
+"title": "Allman Brothers Band Live at New York State Fairgrounds on 1999-08-31",
+"venue": "New York State Fairgrounds",
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "ABB1999-09-05",
+"date": "1999-09-05T00:00:00Z",
+"title": "Allman Brothers Band Live at Walnut Creek Alltell Pavilion on 1999-09-05",
+"venue": "Walnut Creek Alltell Pavilion",
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "AllmanBrothers_2000-08-25_Madison",
+"date": "2000-08-25T00:00:00Z",
+"title": "The Allman Brothers Band live at Madison Blues Fest on 2000-08-25",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers band"
+},
+{
+"identifier": "abb2000-08-25",
+"date": "2000-08-25T00:00:00Z",
+"title": "Allman Brothers Band Madison Blues Fest 2000-08-25",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "allman-brothers-2000-09-23-walnut-creek-ampitheater-raleigh-nc-14_202601",
+"date": "2000-09-23T00:00:00Z",
+"title": "Allman Brothers Band - 2000-09-23 - Walnut Creek Ampitheater - Raleigh,NC",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb2001-06-24.akg480.ackerman.flac24",
+"date": "2001-06-24T00:00:00Z",
+"title": "Allman Brothers Band Live at SPAC on 2001-06-24",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2001-08-14.flac16",
+"date": "2001-08-14T00:00:00Z",
+"title": "The Allman Brothers Band Live at Fox Theatre on 2001-08-14",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb2001-08-26.flac16",
+"date": "2001-08-26T00:00:00Z",
+"title": "Allman Brothers Band, 2001-08-26, ctnow.com Meadows Music Theatre, Hartford, CT",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2002-06-22",
+"date": "2002-06-22T00:00:00Z",
+"title": "Allman Brothers Band live at Chicago Theater on 06-22-2002",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "AllmanBrothers_2002-06-28_Milwaukee",
+"date": "2002-06-28T00:00:00Z",
+"title": "The Allman Brothers Band live at Marcus Ampitheater on 2002-06-28",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "ABB06292002DeerCreek",
+"date": "2002-06-29T00:00:00Z",
+"title": "Allman Brothers 06/29/2002 Verizion Wireless Amphitheater Noblesville Indiana",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2002-06-29",
+"date": "2002-06-29T00:00:00Z",
+"title": "Allman Brothers Band Deer Creek 2002-06-29",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2003-06-14.akg481.flac16",
+"date": "2003-06-14T00:00:00Z",
+"title": "Allman Brothers Band Live at Bonnaroo Music Festival on 2003-06-14",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2003-06-14.tlm170.fob",
+"date": "2003-06-14T00:00:00Z",
+"title": "The Allman Brothers Band - What Stage, Bonnaroo Music Festival, Manchester, TN 2003-06-14",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2003-07-12.schoeps.ackerman.flac24",
+"date": "2003-07-12T00:00:00Z",
+"title": "Allman Brothers Band Live at Indian Lookout Country Club on 2003-07-12",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2003-09-17",
+"date": "2003-09-17T00:00:00Z",
+"title": "Allman Brothers Band 2003-09-17 AVA Amphitheater Tucson",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2004-07-12.AKG463.flac16",
+"date": "2004-07-12T00:00:00Z",
+"title": "Allman Brothers Band Live at the Uptown Theater on 2004-07-12",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2004-07-17",
+"date": "2004-07-17T00:00:00Z",
+"title": "Allman Brothers Band Live at Fox Cities Stadium on 2004-07-17",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "allman-brothers-08.28.05",
+"date": "2005-08-28T00:00:00Z",
+"title": "Allman Brothers Band Live at Champlain Valley Fairgrounds on 2005-08-28",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "AllmanBrothersBand2005-09-17.dpa4011.flac16",
+"date": "2005-09-17T00:00:00Z",
+"title": "Allman Brothers Band Live At The Mid America Center 2005-09-17",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb2005-09-18.oktavaMC012.flac16",
+"date": "2005-09-18T00:00:00Z",
+"title": "Allman Brothers Band Live at Red Rocks on 2005-09-18",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2006-04-15.vwmule",
+"date": "2006-04-15T00:00:00Z",
+"title": "The Allman Brothers Band Live at Wanee on 2006-04-15",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb2007-08-18.teac.me80.flac16",
+"date": "2007-08-18T00:00:00Z",
+"title": "Allman Brothers Band Live at Tom Ridge Pavilion on 2007-08-18",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2008-08-30.split.dpa4060.flac16",
+"date": "2008-08-30T00:00:00Z",
+"title": "Allman Brothers Band Live at Red Rocks on 2008-08-30",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2008-10-04.flacf24",
+"date": "2008-10-04T00:00:00Z",
+"title": "Allman Brothers Band Live at Verizon Wireless Amphitheatre on 10/04/2008",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2008-12-12.ak40v3.flacf24",
+"date": "2008-12-12T00:00:00Z",
+"title": "Allman Brothers Band Live at Warren Haynes Christmas Jam @ The Asheville Civic Center on 2008-12-12",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2008-12-12.akg483.flac24",
+"date": "2008-12-12T00:00:00Z",
+"title": "Allman Brothers Band Live at Warren Haynes Christmas Jam on 2008-12-12",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2009-03-19",
+"date": "2009-03-19T00:00:00Z",
+"title": "The Allman Brothers Band - The Beacon Theatre, New York, NY 2009-03-19",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2009-03-21.duro.flac16",
+"date": "2009-03-21T00:00:00Z",
+"title": "Allman Brothers Band Live at Beacon Theatre on 2009-03-21",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2009-09-05.mc930.flac16",
+"date": "2009-09-05T00:00:00Z",
+"title": "Allman Brothers Band Live at Red Rocks on 2009-09-05",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2009-09-05.vm44.flac24",
+"date": "2009-09-05T00:00:00Z",
+"title": "Allman Brothers Band Live at Red Rocks on 2009-09-05",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2009-10-04.dpa4022.flacf24",
+"date": "2009-10-04T00:00:00Z",
+"title": "Allman Brothers Band at Verizon Wireless Amphitheatre on 2009-10-04",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2009-10-06.vwmule",
+"date": "2009-10-06T00:00:00Z",
+"title": "The Allman Brothers Band Live at Merriweather Post Pavilion on 2009-10-06",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb2010-04-16.vwmule",
+"date": "2010-04-16T00:00:00Z",
+"title": "The Allman Brothers Band Live at Wanee on 2010-04-16",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb2010-04-17.vwmule",
+"date": "2010-04-17T00:00:00Z",
+"title": "The Allman Brothers Band Live at Wanee on 2010-04-17",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb2010-11-22",
+"date": "2010-11-22T00:00:00Z",
+"title": "The Allman Brothers Band - Another One For Woody, Roseland Ballroom, New York, NY 2010-11-22",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2011-04-16.vwmule",
+"date": "2011-04-16T00:00:00Z",
+"title": "The Allman Brothers Band Live at Wanee on 2011-04-16",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "allman-brothers-band-03-21-2012-beacon-tht-nyc",
+"date": "2012-03-21T00:00:00Z",
+"title": "Allman Brothers Band 03-21-2012 Beacon Theater NYC",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2012-03-25",
+"date": "2012-03-25T00:00:00Z",
+"title": "The Allman Brothers Band - The Beacon Theatre, New York, NY 2012-03-25",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2012-04-20.vwmule",
+"date": "2012-04-20T00:00:00Z",
+"title": "The Allman Brothers Band Live at Wanee on 2012-04-20",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb2012-04-21.vwmule",
+"date": "2012-04-21T00:00:00Z",
+"title": "The Allman Brothers Live at Wanee on 2012-04-21",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb2013-04-19.vwmule",
+"date": "2013-04-19T00:00:00Z",
+"title": "The Allman Brothers Band Live at Wanee on 2013-04-19",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb2013-04-20.vwmule",
+"date": "2013-04-20T00:00:00Z",
+"title": "The Allman Brothers Band Live at Wanee on 2013-04-20",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb2014-03-08",
+"date": "2014-03-08T00:00:00Z",
+"title": "The Allman Brothers Band - The Beacon Theater, New York, NY 2014-03-08",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2014-03-18",
+"date": "2014-03-18T00:00:00Z",
+"title": "The Allman Brothers Band - The Beacon Theater, New York, NY 2014-03-18",
+"venue": null,
+"coverage": null,
+"creator": "Allman Brothers Band"
+},
+{
+"identifier": "abb2014-04-12.vwmule",
+"date": "2014-04-12T00:00:00Z",
+"title": "The Allman Brothers Band Live at Wanee on 2014-04-12",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+},
+{
+"identifier": "abb2014-10-25.vwmule",
+"date": "2014-10-25T00:00:00Z",
+"title": "The Allman Brothers Band Live at Beacon Theater on 2014-10-25",
+"venue": null,
+"coverage": null,
+"creator": "The Allman Brothers Band"
+}
+]

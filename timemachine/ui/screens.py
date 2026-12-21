@@ -578,15 +578,35 @@ def switching(collection, rot):
                 tex=art(collection), ring=acc, title_color=acc)
 
 
-def collecting(collections, done, rot, count):
-    """S03 Collecting shows (first run). done: index of the band now loading; count: shows collected so far.
+COLLECT_WINDOW = 7  # records in view once the row no longer fits
+COLLECT_FROM = 9  # bands from which the row is a window that slides
 
-    Reference: S03-collecting.
+
+def collecting_row(n, done):
+    """(first band in view, pixels from one record to the next, bands in view) of a row of n bands, `done` loading.
+
+    Up to 8 bands every one is in view, as the row has always been drawn. From 9 on, 7 are, and `done` stays the
+    fourth from the left except near the ends of the row.
+    """
+    if n < COLLECT_FROM:
+        return 0, (min(19, 150 // n) if n else 0), n
+    return max(0, min(done - 3, n - COLLECT_WINDOW)), 19, COLLECT_WINDOW
+
+
+def collecting(collections, done, rot, count, order=()):
+    """S03 Collecting shows (first run). done: index of the band now loading; count: shows collected so far.
+    order: the bands in the order the loader reaches them; band i is `order[i]` when there is one, else `collections[i]`.
+
+    From 9 bands a window of 7 slides along the row; the bands out of view on either side are counted by `+N` on the
+    "First time only" line, which is then centred.
+
+    Reference: S03-collecting, S03b-collecting-many, S03c-collecting-many-start.
     """
     im = Image.new("RGB", (W, H), BLACK)
     d = ImageDraw.Draw(im)
     collections = list(collections or ())
     n = len(collections)
+    collections = [order[i] if i < len(order) else c for i, c in enumerate(collections)]
     done = max(0, min(done, n - 1)) if n else 0
     counter = f"{done + 1}/{n}" if n else "0/0"
     label(d, (5, 1), fit(d, "COLLECTING SHOWS", LABEL(), W - 10 - d.textlength(counter, font=LABEL()) - 6), MUTE)
@@ -601,12 +621,20 @@ def collecting(collections, done, rot, count):
         _put(d, (4, 66), shown, shrink(d, shown, (54, 46, 38, 30), W - 10), INK, W - 10, anchor="ls")
     if n:
         _put(d, (5, 72), band(collections[done])[0], TEXT(14), INK, W - 10)
-    d.text((5, 88), "First time only", font=TEXT(12, "Medium"), fill=MUTE)
-    step = min(19, 150 // n) if n else 0
-    for i, c in enumerate(collections):
-        cx, cy = 14 + i * step, 114
+    first, step, seen = collecting_row(n, done)
+    if n < COLLECT_FROM:
+        d.text((5, 88), "First time only", font=TEXT(12, "Medium"), fill=MUTE)
+    else:
+        d.text((W // 2, 88), "First time only", font=TEXT(12, "Medium"), fill=MUTE, anchor="ma")
+        if first:
+            d.text((5, 88), f"+{first}", font=TEXT(12, "Medium"), fill=MUTE)
+        if n - COLLECT_WINDOW - first > 0:
+            d.text((W - 5, 88), f"+{n - COLLECT_WINDOW - first}", font=TEXT(12, "Medium"), fill=MUTE, anchor="ra")
+    for slot in range(seen):
+        i = first + slot
+        cx, cy = 14 + slot * step, 114
         if i <= done:
-            rc = mini_record(c, rot if i == done else 0)
+            rc = mini_record(collections[i], rot if i == done else 0)
             im.paste(rc, (cx - 8, cy - 8), rc)
             if i == done:
                 d.ellipse((cx - 11, cy - 11, cx + 10, cy + 10), outline=INK)

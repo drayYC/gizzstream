@@ -550,13 +550,21 @@ ADVERSARIAL = {
     "breaks": run_of("a\r\n"),
     "zero-width": run_of("\u200b"),
     "domain": run_of("a.", tail="com"),
+    # every word distinct and each next to a day token, so no repeat can be cached or skipped
+    "unique-words-by-days": ("".join(f"w{i:05d} {i % 28 + 1} " for i in range(9_000)))[:50_000],
 }
 
 
 @pytest.mark.parametrize(
     "fn",
-    [lambda t: sd.clean_track(t, 7), sd.clean_place, sd.classify, lambda t: sd.classify("x", t)],
-    ids=["clean_track", "clean_place", "classify-identifier", "classify-source"],
+    [
+        lambda t: sd.clean_track(t, 7),
+        sd.clean_place,
+        sd.classify,
+        lambda t: sd.classify("x", t),
+        lambda t: sd.title_place(t, ("Osees", "Allman Brothers Band", "Gov't Mule"), "2013-02-16", "abc"),
+    ],
+    ids=["clean_track", "clean_place", "classify-identifier", "classify-source", "title_place"],
 )
 def test_adversarial_text__each_set_finishes_in_a_second(fn):
     assert all(len(text) == 50_000 for text in ADVERSARIAL.values())

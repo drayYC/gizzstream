@@ -264,6 +264,191 @@ def place(pairs) -> str:
     return ", ".join(p for p in (venue, city) if p)
 
 
+# --- venue from an item title ---------------------------------------------------------------------------
+
+_SQUARE_NOTE = re.compile(r"\[[^\[\]]*\]")
+_ROUND_GROUP = re.compile(r"\([^()]*\)")
+_CAMEL_BREAK = re.compile(r"(?<=[a-z])(?=[A-Z])")
+_LETTER_RUN = re.compile(r"[^\W\d_]+")
+# Every date pattern has bounded quantifiers and digit guards on both sides, so a long digit run costs one pass.
+_DATE_YEAR_FIRST = re.compile(r"(?<!\d)(?:19|20)\d\d[-/.](?:\d{1,2}|xx)(?:[-/.](?:\d{1,2}|xx))?(?!\d)", re.IGNORECASE)
+_DATE_SPACED = re.compile(r"(?<!\d)(?:19|20)\d\d \d\d \d\d(?!\d)")
+_DATE_YEAR_LAST = re.compile(r"(?<!\d)\d{1,2}[-/.]\d{1,2}[-/.](?:\d{4}|\d{2})(?!\d)")
+_DATE_COMPACT = re.compile(r"(?<!\d)(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)")
+_APOSTROPHE_YEAR = re.compile(r"(?<![\w'\u2019])['\u2019]\d\d(?!\d)")
+_BARE_YEAR = re.compile(r"(?<!\d)(?:19\d\d|20\d\d|2100)(?!\d)")
+_DAY_SUFFIX = re.compile(r"(?:st|nd|rd|th)$", re.IGNORECASE)
+
+_NOTE_WORDS = frozenset(("sbd", "aud", "matrix", "fm", "bit", "khz", "set", "disc", "source"))
+_MONTHS = (
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
+    "december",
+)
+_MONTH_SHORT = frozenset(("jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"))
+_WEEKDAYS = frozenset(("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"))
+_FUZZY_MONTH_MIN = 5  # shorter words sit within two edits of too many ordinary words
+_FILLER = frozenset(("live", "at", "in", "from", "on", "@"))
+_SESSION = frozenset(("session", "sessions"))
+_THE = frozenset(("the", "thee"))
+_TITLE_EDGE = "-\u2013\u2014:,|/@. "
+_NO_VENUE = frozenset(("unknown venue", "unknown"))
+
+
+def _is_recording_note(inner) -> bool:
+    """A bracket body that describes the tape (source, format, remaster, date) and not a place."""
+    for w in _LETTER_RUN.findall(inner.casefold()):
+        if w.startswith("remaster") or w in _NOTE_WORDS or (w.endswith("s") and w[:-1] in _NOTE_WORDS):
+            return True
+    flat = " ".join(inner.split())
+    return _strip_dates(flat) != flat
+
+
+def _edits_within(a, b, limit) -> bool:
+    """Whether the edit distance of two short words is at most `limit`; longer gaps in length fail at once."""
+    if abs(len(a) - len(b)) > limit:
+        return False
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        new = [i]
+        for j, cb in enumerate(b, 1):
+            new.append(min(row[j] + 1, new[j - 1] + 1, row[j - 1] + (ca != cb)))
+        row = new
+    return row[-1] <= limit
+
+
+def _core(token) -> str:
+    return token.strip(_TITLE_EDGE + "()'\u2019").casefold()
+
+
+def _is_month(token) -> bool:
+    w = _core(token)
+    if w in _MONTHS or w in _MONTH_SHORT:
+        return True
+    return len(w) >= _FUZZY_MONTH_MIN and w.isalpha() and any(
+        len(m) >= _FUZZY_MONTH_MIN and _edits_within(w, m, 2) for m in _MONTHS
+    )
+
+
+def _is_day(token) -> bool:
+    w = _DAY_SUFFIX.sub("", _core(token))
+    return w.isdigit() and len(w) <= 2 and 1 <= int(w) <= 31
+
+
+def _is_year(token) -> bool:
+    w = _core(token)
+    if not w.isdigit():
+        return False
+    if len(w) == 4:
+        return 1900 <= int(w) <= 2100
+    return len(w) == 2 and token.lstrip(_TITLE_EDGE)[:1] in ("'", "\u2019")
+
+
+def _strip_dates(text) -> str:
+    """The text without dates: numeric forms, month words with a day or year beside them, `'25`, bare years."""
+    for pattern in (_DATE_YEAR_FIRST, _DATE_SPACED, _DATE_YEAR_LAST, _DATE_COMPACT):
+        text = pattern.sub(" ", text)
+    tokens = text.split()
+    drop = [False] * len(tokens)
+    months = {}  # the fuzzy match is the costly step, and a long text repeats its words
+    for i, tok in enumerate(tokens):
+        before = i > 0 and _is_day(tokens[i - 1])
+        after = i + 1 < len(tokens) and (_is_day(tokens[i + 1]) or _is_year(tokens[i + 1]))
+        if not (before or after or (i > 0 and _is_year(tokens[i - 1]))):
+            continue
+        if tok not in months:
+            months[tok] = _is_month(tok)
+        if not months[tok]:
+            continue
+        drop[i] = True
+        if before:
+            drop[i - 1] = True
+        if i + 1 < len(tokens) and (_is_day(tokens[i + 1]) or _is_year(tokens[i + 1])):
+            drop[i + 1] = True
+            if _is_day(tokens[i + 1]) and i + 2 < len(tokens) and _is_year(tokens[i + 2]):
+                drop[i + 2] = True
+        first = i - 1 if before else i
+        if first > 0 and _core(tokens[first - 1]) in _WEEKDAYS:
+            drop[first - 1] = True
+    text = " ".join(t for t, d in zip(tokens, drop) if not d)
+    return " ".join(_BARE_YEAR.sub(" ", _APOSTROPHE_YEAR.sub(" ", text)).split())
+
+
+def _name_key(token) -> str:
+    return "".join(c for c in token.casefold().replace("&", "and") if c.isalnum())
+
+
+def _drop_names(tokens, names) -> list:
+    """The tokens without any run of whole words that spells one of `names`; a `The` or `Thee` before it goes too."""
+    keys = set()
+    for n in names:
+        k = _name_key(n)
+        if k:
+            keys.add(k)
+            if k.endswith("band") and len(k) > 4:
+                keys.add(k[:-4])  # "Allman Brothers" for "Allman Brothers Band"
+    ordered = sorted(keys, key=len, reverse=True)
+    token_keys = [_name_key(t) for t in tokens]
+    out, i = [], 0
+    while i < len(tokens):
+        end = 0
+        for name in ordered:
+            acc, j = "", i
+            while j < len(tokens) and token_keys[j] and len(acc) < len(name) and name.startswith(acc):
+                acc += token_keys[j]
+                j += 1
+            if acc == name:
+                end = j
+                break
+        if end:
+            if out and _core(out[-1]) in _THE:
+                out.pop()
+            i = end
+        else:
+            out.append(tokens[i])
+            i += 1
+    return out
+
+
+def title_names(artist_id, name=None, performers=()) -> list:
+    """The names an artist goes by in item titles: the id, the id split at its capitals, the list name, performers."""
+    names = [artist_id, _CAMEL_BREAK.sub(" ", artist_id)]
+    if name:
+        names.append(name)
+    return names + list(performers)
+
+
+def title_place(title, names, iso_date, identifier) -> str:
+    """The venue line an archive.org item title carries, else "".
+
+    The title loses its bracketed notes, the artist `names`, dates in any common form and filler words (`Live at`,
+    `on`), and `clean_place` tidies what is left. Round brackets stay unless they describe the recording, so
+    `(Reading, PA)` is kept. A result that is empty, only digits, the `identifier` or `Unknown (Venue)` is no venue.
+    """
+    if not title:
+        return ""
+    text = " ".join(unicodedata.normalize("NFKC", str(title)).split())
+    if text.casefold() == str(identifier).casefold() or (" " not in text and any(c.isdigit() for c in text)):
+        return ""  # a file code or the identifier again, not a sentence that names a place
+    text = _SQUARE_NOTE.sub(" ", text)
+    text = _ROUND_GROUP.sub(lambda m: " " if _is_recording_note(m.group()[1:-1]) else m.group(), text)
+    # A date written without separators is the tape's own: `20250912`, `250912`.
+    own = set()
+    if len(iso_date) == 10:
+        own = {iso_date[:4] + iso_date[5:7] + iso_date[8:10], iso_date[2:4] + iso_date[5:7] + iso_date[8:10]}
+    tokens = [t for t in _drop_names(text.split(), names) if _core(t) not in own and _core(t) not in _SESSION]
+    tokens = _strip_dates(" ".join(tokens)).split()
+    tokens = [t for i, t in enumerate(tokens) if i == 0 or t.strip(_TITLE_EDGE) or tokens[i - 1].strip(_TITLE_EDGE)]
+    lo, hi = 0, len(tokens)
+    while lo < hi and (_core(tokens[lo]) in _FILLER or not tokens[lo].strip(_TITLE_EDGE)):
+        lo += 1
+    while hi > lo and (_core(tokens[hi - 1]) in _FILLER or not tokens[hi - 1].strip(_TITLE_EDGE)):
+        hi -= 1
+    line = clean_place(" ".join(tokens[lo:hi]).strip(_TITLE_EDGE))
+    if not any(c.isalpha() for c in line) or line.casefold() in (str(identifier).casefold(), *_NO_VENUE):
+        return ""
+    return line
+
+
 # --- track titles -------------------------------------------------------------------------------------
 
 _URL = re.compile(r"(?<!\w)(?:https?://|www\.)[^\s()\[\]{}<>]*", re.IGNORECASE)

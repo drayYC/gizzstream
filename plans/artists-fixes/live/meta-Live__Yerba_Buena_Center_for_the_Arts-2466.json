@@ -1,0 +1,359 @@
+{
+"alternate_locations": {
+"servers": [
+{
+"server": "dn711007.ca.archive.org",
+"dir": "/0/items/Live__Yerba_Buena_Center_for_the_Arts-2466"
+}
+],
+"workable": [
+{
+"server": "dn711007.ca.archive.org",
+"dir": "/0/items/Live__Yerba_Buena_Center_for_the_Arts-2466"
+}
+]
+},
+"created": 1797787677,
+"d1": "dn601201.us.archive.org",
+"dir": "/0/items/Live__Yerba_Buena_Center_for_the_Arts-2466",
+"files": [
+{
+"name": "Live__Yerba_Buena_Center_for_the_Arts-2466.jpg",
+"source": "original",
+"format": "JPEG",
+"mtime": "1329516345",
+"size": "147872",
+"md5": "c7095cf3a8f3581118705f4f02d64e2c",
+"crc32": "a1b6b3fc",
+"sha1": "035ecefee89e113142f65d0ba56971ee114d4cd9",
+"rotation": "0"
+},
+{
+"name": "Live__Yerba_Buena_Center_for_the_Arts-2466.jpg_meta.txt",
+"source": "original",
+"format": "Metadata",
+"mtime": "1329516345",
+"size": "342",
+"md5": "4081b7f9a6a4c621cd21bee29bdf4334",
+"crc32": "6bdb4b6d",
+"sha1": "a751d49f89498b80e08e48821369ef1a9ce64690"
+},
+{
+"name": "Live__Yerba_Buena_Center_for_the_Arts-2466_archive.torrent",
+"source": "metadata",
+"btih": "86e61200195b705be873be5477bf06c026d7f3ac",
+"mtime": "1555507892",
+"size": "6248",
+"md5": "a016e0d4518913f9f87b1ee5f1bbd247",
+"crc32": "dd976074",
+"sha1": "e97bc2476e87a2228b2971fdaf76c5ea58341d30",
+"format": "Archive BitTorrent"
+},
+{
+"name": "Live__Yerba_Buena_Center_for_the_Arts-2466_files.xml",
+"source": "original",
+"format": "Metadata",
+"md5": "8dbeddb62123bebaad612550b9c8d9fd",
+"summation": "md5"
+},
+{
+"name": "Live__Yerba_Buena_Center_for_the_Arts-2466_meta.xml",
+"source": "original",
+"format": "Metadata",
+"mtime": "1555507891",
+"size": "1131",
+"md5": "382102063933786a70b545d180f2da17",
+"crc32": "3292d4f1",
+"sha1": "dd9473257be4fdf246af022db3f35d18412b07ee"
+},
+{
+"name": "Live__Yerba_Buena_Center_for_the_Arts-2466_thumb.jpg",
+"source": "derivative",
+"format": "JPEG Thumb",
+"original": "Live__Yerba_Buena_Center_for_the_Arts-2466.jpg",
+"mtime": "1415737429",
+"size": "4836",
+"md5": "d86cb2f95e9767f93d9e9f32cbbff7b2",
+"crc32": "851aa475",
+"sha1": "9817fb0ebdb5b50f5ce8c513c0ff48b250762e49"
+},
+{
+"name": "Thee_Oh_Sees_-_01_-_Dreadful_Heart_Live.mp3",
+"source": "original",
+"format": "VBR MP3",
+"length": "243.71",
+"mtime": "1318646888",
+"size": "5849118",
+"md5": "f4a532c2f876f16a4e8f390a10b7e87f",
+"crc32": "3bcfb0a5",
+"sha1": "de66baa7104d7cac6fce84dee8d6cdb64fbcef19",
+"height": "0",
+"width": "0",
+"title": "Dreadful Heart (Live)",
+"artist": "Thee Oh Sees",
+"track": "1",
+"album": "Live @ Yerba Buena Center for the Arts",
+"genre": "Rock",
+"external-identifier": "urn:acoustid:0da2dca8-4f72-4734-b679-0db31a8c88fc",
+"external-identifier-match-date": "acoustid:2019-04-17T13:31:08Z"
+},
+{
+"name": "Thee_Oh_Sees_-_01_-_Dreadful_Heart_Live.ogg",
+"source": "derivative",
+"format": "Ogg Vorbis",
+"original": "Thee_Oh_Sees_-_01_-_Dreadful_Heart_Live.mp3",
+"mtime": "1318875325",
+"size": "2150312",
+"md5": "8a45c90b6fad64755e0e469f0d28c3ad",
+"crc32": "1c072db2",
+"sha1": "da6712f0f2f0e76838d0e446c738a2839bffbe5b",
+"length": "238.17",
+"height": "0",
+"width": "0"
+},
+{
+"name": "Thee_Oh_Sees_-_01_-_Dreadful_Heart_Live.png",
+"source": "derivative",
+"format": "PNG",
+"original": "Thee_Oh_Sees_-_01_-_Dreadful_Heart_Live.mp3",
+"mtime": "1415737453",
+"size": "10709",
+"md5": "0b28681b8879fdfa40b89438fa5fac0a",
+"crc32": "a4b12ab7",
+"sha1": "72b33532aaa548ec58e726d3408514d2380b5f5d"
+},
+{
+"name": "Thee_Oh_Sees_-_02_-_Iceberg_Live.mp3",
+"source": "original",
+"format": "VBR MP3",
+"length": "184.02",
+"mtime": "1318646893",
+"size": "4416562",
+"md5": "6d87bbbf800b5b83667551796c63382b",
+"crc32": "61f0c341",
+"sha1": "39daeb19b9283fe724fb301452eb09e0729bce5a",
+"height": "0",
+"width": "0",
+"title": "Iceberg (Live)",
+"artist": "Thee Oh Sees",
+"track": "2",
+"album": "Live @ Yerba Buena Center for the Arts",
+"genre": "Rock",
+"external-identifier": "urn:acoustid:ba50f2e7-ca12-4d79-8344-bfda65df1977",
+"external-identifier-match-date": "acoustid:2019-04-17T13:31:08Z"
+},
+{
+"name": "Thee_Oh_Sees_-_02_-_Iceberg_Live.ogg",
+"source": "derivative",
+"format": "Ogg Vorbis",
+"original": "Thee_Oh_Sees_-_02_-_Iceberg_Live.mp3",
+"mtime": "1318875316",
+"size": "1999792",
+"md5": "5cb49e21c2a72b959d28fcb7e614fdd3",
+"crc32": "3728a894",
+"sha1": "657fc3347d54269531326535f142b8089bb0977f",
+"length": "180.75",
+"height": "0",
+"width": "0"
+},
+{
+"name": "Thee_Oh_Sees_-_02_-_Iceberg_Live.png",
+"source": "derivative",
+"format": "PNG",
+"original": "Thee_Oh_Sees_-_02_-_Iceberg_Live.mp3",
+"mtime": "1415737467",
+"size": "5733",
+"md5": "ecb980f001cccdce95667ffd8da261b3",
+"crc32": "48af1fde",
+"sha1": "33328ac848c502cc1bdb06cf10f77c540698979e"
+},
+{
+"name": "Thee_Oh_Sees_-_03_-_Island_Raiders_Live.mp3",
+"source": "original",
+"format": "VBR MP3",
+"length": "219.15",
+"mtime": "1318646941",
+"size": "5259795",
+"md5": "5d779914b374daa8ce97913a7563f304",
+"crc32": "8c51695f",
+"sha1": "21d4232ba249e1d6887720934b636aca967022a0",
+"height": "0",
+"width": "0",
+"title": "Island Raiders (Live)",
+"artist": "Thee Oh Sees",
+"track": "3",
+"album": "Live @ Yerba Buena Center for the Arts",
+"genre": "Rock",
+"external-identifier": "urn:acoustid:ed11c61d-f0ce-4be5-9a12-174ee5f7da3c",
+"external-identifier-match-date": "acoustid:2019-04-17T13:31:08Z"
+},
+{
+"name": "Thee_Oh_Sees_-_03_-_Island_Raiders_Live.ogg",
+"source": "derivative",
+"format": "Ogg Vorbis",
+"original": "Thee_Oh_Sees_-_03_-_Island_Raiders_Live.mp3",
+"mtime": "1318875309",
+"size": "1936754",
+"md5": "6ca5c1a76057152970066599026d399d",
+"crc32": "1fd7e0f7",
+"sha1": "6eba3fac56c68787097e9b8b7805d3899e984741",
+"length": "213.74",
+"height": "0",
+"width": "0"
+},
+{
+"name": "Thee_Oh_Sees_-_03_-_Island_Raiders_Live.png",
+"source": "derivative",
+"format": "PNG",
+"original": "Thee_Oh_Sees_-_03_-_Island_Raiders_Live.mp3",
+"mtime": "1415737460",
+"size": "12910",
+"md5": "d3e3d4d36121da5a6e09278d98b34b38",
+"crc32": "d2046529",
+"sha1": "25596efee3c678ec69f4952a8c2828a88444a024"
+},
+{
+"name": "Thee_Oh_Sees_-_04_-_If_I_Had_a_Reason_Live.mp3",
+"source": "original",
+"format": "VBR MP3",
+"length": "138.23",
+"mtime": "1318646891",
+"size": "3317539",
+"md5": "bbbbdb81902d649be1b8a94a11697810",
+"crc32": "715997b2",
+"sha1": "cf8186927c44cfc54eed9c13d041f6b4eff43c7d",
+"height": "0",
+"width": "0",
+"title": "If I Had a Reason (Live)",
+"artist": "Thee Oh Sees",
+"track": "4",
+"album": "Live @ Yerba Buena Center for the Arts",
+"genre": "Rock",
+"external-identifier": "urn:acoustid:a8e3f76d-58ce-49ea-821c-5d816895dc11",
+"external-identifier-match-date": "acoustid:2019-04-17T13:31:08Z"
+},
+{
+"name": "Thee_Oh_Sees_-_04_-_If_I_Had_a_Reason_Live.ogg",
+"source": "derivative",
+"format": "Ogg Vorbis",
+"original": "Thee_Oh_Sees_-_04_-_If_I_Had_a_Reason_Live.mp3",
+"mtime": "1318875300",
+"size": "1197526",
+"md5": "ae942d71bca5cd7e88eee1318a46403e",
+"crc32": "dd4b06c4",
+"sha1": "83e92d3f155870a0c5f1fd3e73354c23d4ced1d9",
+"length": "133.73",
+"height": "0",
+"width": "0"
+},
+{
+"name": "Thee_Oh_Sees_-_04_-_If_I_Had_a_Reason_Live.png",
+"source": "derivative",
+"format": "PNG",
+"original": "Thee_Oh_Sees_-_04_-_If_I_Had_a_Reason_Live.mp3",
+"mtime": "1415737436",
+"size": "11373",
+"md5": "b4a48ca99a7fc032cadc7631e1a013a5",
+"crc32": "c8250a19",
+"sha1": "f5c84349144fdc047239ec14bff10edf89b619b9"
+},
+{
+"name": "Thee_Oh_Sees_-_05_-_I_Agree_Live.mp3",
+"source": "original",
+"format": "VBR MP3",
+"length": "163.51",
+"mtime": "1318646937",
+"size": "3924415",
+"md5": "9573a1dba30d99a0c4f9b2c639418d38",
+"crc32": "d362f8b5",
+"sha1": "c79af53914d75c12c406a358501cdb647d0bcf1c",
+"height": "0",
+"width": "0",
+"title": "I Agree (Live)",
+"artist": "Thee Oh Sees",
+"track": "5",
+"album": "Live @ Yerba Buena Center for the Arts",
+"genre": "Rock",
+"external-identifier": "urn:acoustid:49283991-a1e3-4668-9824-7682c2b5085b",
+"external-identifier-match-date": "acoustid:2019-04-17T13:31:08Z"
+},
+{
+"name": "Thee_Oh_Sees_-_05_-_I_Agree_Live.ogg",
+"source": "derivative",
+"format": "Ogg Vorbis",
+"original": "Thee_Oh_Sees_-_05_-_I_Agree_Live.mp3",
+"mtime": "1318875296",
+"size": "1774409",
+"md5": "e76f29fe136c9ac5da85a4d27a7e2e89",
+"crc32": "d3f6d118",
+"sha1": "9580082f491e6eb44bf3d83d27ee6afcd24f9551",
+"length": "158.37",
+"height": "0",
+"width": "0"
+},
+{
+"name": "Thee_Oh_Sees_-_05_-_I_Agree_Live.png",
+"source": "derivative",
+"format": "PNG",
+"original": "Thee_Oh_Sees_-_05_-_I_Agree_Live.mp3",
+"mtime": "1415737443",
+"size": "7648",
+"md5": "9b0c496e0d693aab50384db492c4c5e3",
+"crc32": "6b599ce4",
+"sha1": "5e33d2b1631d46c8e1040a8cbcb1c52352818774"
+},
+{
+"name": "__ia_thumb.jpg",
+"source": "original",
+"mtime": "1542215668",
+"size": "12764",
+"md5": "80dc95942fc208d6d42155a7dfcded6b",
+"crc32": "6ccad8dd",
+"sha1": "116ab335ab95acd1ea401110dc090f7f4f13b593",
+"format": "Item Tile",
+"rotation": "0"
+}
+],
+"files_count": 22,
+"item_last_updated": 1785795156,
+"item_size": 32047788,
+"metadata": {
+"description": "<p>A beautiful 5 song set from the Hounds of Foggy Notion days. A live performance at the Yerba Buena Center for the Arts.</p>",
+"creator": [
+"Thee Oh Sees",
+"Thee Oh Sees"
+],
+"title": "Live @ Yerba Buena Center for the Arts",
+"source": "http://freemusicarchive.org/music/Thee_Oh_Sees/Live__Yerba_Buena_Center_for_the_Arts/",
+"artistUrl": "http://freemusicarchive.org/music/Thee_Oh_Sees/",
+"date": "2009-04-05",
+"artist_website": "http://www.myspace.com/ohsees",
+"licenseurl": "http://creativecommons.org/licenses/by-nc/3.0/us/",
+"mediatype": "audio",
+"collection": "freemusicarchive",
+"identifier": "Live__Yerba_Buena_Center_for_the_Arts-2466",
+"uploader": "jake@archive.org",
+"addeddate": "2011-10-17 18:11:52",
+"publicdate": "2011-10-17 18:15:35",
+"boxid": "OL100020508",
+"backup_location": "ia903704_13",
+"external_metadata_update": "2019-04-17T13:31:08Z"
+},
+"server": "dn601201.us.archive.org",
+"simplelists": {
+"solo_manifest": {
+"solo_manifest_dn601201": {
+"sys_changed_by": {
+"source": "task",
+"task_id": "5544475865"
+},
+"sys_last_changed": "2026-08-03 22:12:42.730469"
+}
+}
+},
+"solo": true,
+"uniq": 1471973721,
+"workable_servers": [
+"dn601201.us.archive.org"
+]
+}

@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import abc
 import codecs
+import contextlib
 import csv
 import datetime
 import difflib
@@ -29,6 +30,7 @@ import re
 import requests
 import shutil
 import string
+import sys
 import tempfile
 import time
 from threading import Event, Lock, Thread
@@ -111,13 +113,46 @@ def is_valid_iso_date(s):
 # collection), checks it, then swaps it in with `.old` kept until the reload succeeds. Every step can be undone
 # or recovered from at the next load, so the old files survive a failure at any point.
 YEARLY_COLLECTIONS = ("etree", "georgeblood")  # ids are split per year; every other collection per decade
-FIELDS_MARKER = "fields-v2"  # file in an id folder downloaded with the venue and coverage fields
+FIELDS_MARKER = "fields-v3"  # file in an id folder downloaded with the venue, coverage and title fields
 REFRESH_SUFFIX = ".refresh"
 OLD_SUFFIX = ".old"
 FAILED_SUFFIX = ".failed"
 PIECE_TIMEOUT = 60  # seconds per archive.org request in a refresh: a background job must not hang on a dead socket
 MIN_KEEP = 0.98  # the new folder must hold at least this share of the old folder's tapes
 REQUIRED_KEYS = ("identifier", "date", "addeddate", "collection")  # read by key, not .get, in load_current_tapes
+PAGE_SIZE = 10000  # records per archive.org request; the load the first-run screen waits for asks for fewer
+WAITING_PAGE_SIZE = 1000  # smaller pages let the screen count while a band downloads
+SWITCH_INTERVAL = 0.0005  # seconds a loader thread may keep the interpreter while the screen's thread waits for it
+
+
+_holds_lock = Lock()
+_holds_open = 0  # uses of short_holds that have not left yet
+_holds_saved = 0.0  # the interval to restore when the last one leaves
+
+
+@contextlib.contextmanager
+def short_holds():
+    """Run a long load with the interpreter handed over every `SWITCH_INTERVAL`, not every 5 ms.
+
+    A loop that never waits keeps the interpreter until the next switch, and a frame of the render thread needs it back
+    at every numpy or PIL call. At 5 ms a frame takes many times its own time and the picture stands still.
+
+    The interval is process-wide, so overlapping uses share it: the first one in saves the value and the last one out
+    restores it, whatever order they leave in.
+    """
+    global _holds_open, _holds_saved
+    with _holds_lock:
+        if _holds_open == 0:
+            _holds_saved = sys.getswitchinterval()
+            sys.setswitchinterval(SWITCH_INTERVAL)
+        _holds_open += 1
+    try:
+        yield
+    finally:
+        with _holds_lock:
+            _holds_open -= 1
+            if _holds_open == 0:
+                sys.setswitchinterval(_holds_saved)
 
 
 def _period_files(path):
@@ -240,7 +275,7 @@ class BaseTapeDownloader(abc.ABC):
             if os.path.exists(outpath):
                 orig_tapes = json.load(open(outpath, "r"))
             tapes_from_period = [t for t in tapes if period_func(t["date"]) == period]
-            new_ids = [x["identifier"] for x in tapes_from_period]
+            new_ids = {x["identifier"] for x in tapes_from_period}  # a set: a list made this loop take longer than the writes
             period_tapes = [x for x in orig_tapes if not x["identifier"] in new_ids] + tapes_from_period
             n_period_tapes_added = len(period_tapes) - len(orig_tapes)
             n_tapes_added = n_tapes_added + n_period_tapes_added
@@ -302,8 +337,11 @@ class Archivary:
         date_range=None,
         local_home=os.path.join(os.getenv("HOME"), "archive"),
         progress=None,
+        started=None,
     ):
-        # `progress(done, total, count)` is called by the archive.org load after each collection; classic passes none
+        # `progress(done, total, count)` is called after each collection and each downloaded page; `started(index, total,
+        # count, collection)` before each collection. Phish is band 1 when chosen; Local_ and Plex_ are not reported.
+        # Classic passes neither.
         # if 'rElOaD' in collection_list:
         #     self.reload_ids = True
         #     collection_list.remove('rElOaD')
@@ -320,13 +358,26 @@ class Archivary:
         plex_collections = [x for x in self.collection_list if x.startswith("Plex_")]
 
         local_mode = utils.get_local_mode()
+        phish_chosen = ("Phish" in self.collection_list) & (local_mode < 3)
+        first = 1 if phish_chosen else 0  # bands reported before the archive.org ones
+        total = len(ia_collections) + first
+        ia_progress, ia_started = progress, started
 
-        if ("Phish" in self.collection_list) & (local_mode < 3):
+        if phish_chosen:
+            if started:
+                started(1, total, 0, "Phish")
             try:
                 phishin_archive = PhishinArchive(dbpath=dbpath, reload_ids=reload_ids, with_latest=with_latest)
             except Exception:
                 logger.error(f"Unable to initialize the Phishin archive")
                 pass
+            phish_count = len(phishin_archive.tapes) if phishin_archive is not None else 0
+            if progress:
+                progress(1, total, phish_count)
+            if progress:
+                ia_progress = lambda done, _total, count: progress(done + first, total, count + phish_count)
+            if started:
+                ia_started = lambda index, _total, count, name: started(index + first, total, count + phish_count, name)
         if len(local_collections) > 0:
             if utils.is_writable(local_home):
                 local_archive = LocalArchive(collection_list=local_collections, url=f"file://{local_home}")
@@ -339,7 +390,8 @@ class Archivary:
                 with_latest=with_latest,
                 collection_list=ia_collections,
                 date_range=date_range,
-                progress=progress,
+                progress=ia_progress,
+                started=ia_started,
             )
         if len(plex_collections) > 0:
             plex_servers = config.normalize_plex_servers(config.optd.get("PLEX_SERVERS", []))
@@ -681,6 +733,10 @@ class BaseArchive(abc.ABC):
         return tapes
 
 
+LOSSLESS_ORIGINAL_FORMATS = ("Flac", "24bit Flac", "Shorten", "WAVE", "AIFF", "Apple Lossless Audio")
+ORIGINAL_TRACK_FORMATS = ("VBR MP3", "MP3", "Ogg Vorbis")  # an original in one of these plays as it is
+
+
 class BaseTape(abc.ABC):
     def __init__(self, dbpath, raw_json, set_data=None):
         self.dbpath = dbpath
@@ -856,6 +912,7 @@ class IATapeDownloader(BaseTapeDownloader):
             "addeddate",
             "venue",
             "coverage",
+            "title",
         ]
         sorts = ["date asc", "avg_rating desc", "num_favorites desc", "downloads desc"]
         self.parms = {
@@ -915,7 +972,10 @@ class IATapeDownloader(BaseTapeDownloader):
         logger.info(f"saved {current_rows} collection names to {collection_path}")
         return j
 
-    def get_all_tapes(self, iddir, min_addeddate=None, date_range=None, collection=None, period_func=None, timeout=None):
+    def get_all_tapes(
+        self, iddir, min_addeddate=None, date_range=None, collection=None, period_func=None, timeout=None,
+        page_size=PAGE_SIZE, on_page=None,
+    ):
         """Get a list of all tapes.  Write all tapes to a folder by time period
         Args:
             iddir (str) : path where id's metadata will be written
@@ -924,6 +984,8 @@ class IATapeDownloader(BaseTapeDownloader):
             collection (str, optional): archive.org collection; default from the folder name
             period_func (callable, optional): date -> period of the file; default from the folder name
             timeout (float, optional): seconds for each request; default no timeout
+            page_size (int): records asked for in each request
+            on_page (callable, optional): `on_page(kept)` after each page is stored, with the tapes stored so far
         Returns:
             int : Number of tapes retrieved.
         """
@@ -941,10 +1003,15 @@ class IATapeDownloader(BaseTapeDownloader):
             min_date = f"{date_range[0]}-01-01"
             max_date = f"{date_range[1]}-12-31"
         elif len(date_range) > 2:
-            result_list = [
-                self.get_all_tapes(iddir, min_addeddate, [x], collection=collection, period_func=period_func, timeout=timeout)
-                for x in date_range
-            ]
+            result_list = []
+            for x in date_range:
+                before = sum(result_list)
+                result_list.append(
+                    self.get_all_tapes(
+                        iddir, min_addeddate, [x], collection=collection, period_func=period_func, timeout=timeout,
+                        page_size=page_size, on_page=(lambda kept, before=before: on_page(before + kept)) if on_page else None,
+                    )
+                )
             return sum(result_list)
         elif len(date_range) == 1:
             min_date = f"{date_range[0]}-01-01"
@@ -953,7 +1020,7 @@ class IATapeDownloader(BaseTapeDownloader):
         # The entry comes from the name passed in: in a refresh the folder is `<id>_ids.refresh`, not the id.
         entry = artists.performer_entry(collection)
         seen = set()  # identifiers of the raw pages so far; only used for a performer entry
-        r = self._get_piece(min_date, max_date, min_addeddate, collection=collection, timeout=timeout)
+        r = self._get_piece(min_date, max_date, min_addeddate, collection=collection, timeout=timeout, page_size=page_size)
         j = r.json()
         total = j["total"]
         logger.debug(f"total rows {total}")
@@ -967,6 +1034,8 @@ class IATapeDownloader(BaseTapeDownloader):
         n_tapes_added = self.store_metadata(iddir, tapes, period_func=period_func)
         n_tapes_total = n_tapes_added
         brought_new = self._note_identifiers(seen, raw_page)
+        if on_page:
+            on_page(n_tapes_total)
 
         while current_rows < 1.25 * total:
             if entry is None:
@@ -980,7 +1049,7 @@ class IATapeDownloader(BaseTapeDownloader):
                 if min_date is None:
                     break
             logger.debug("in while loop")
-            r = self._get_piece(min_date, max_date, min_addeddate, collection=collection, timeout=timeout)
+            r = self._get_piece(min_date, max_date, min_addeddate, collection=collection, timeout=timeout, page_size=page_size)
             j = r.json()
             current_rows += j["count"]
             raw_page = j["items"]
@@ -988,6 +1057,8 @@ class IATapeDownloader(BaseTapeDownloader):
             n_tapes_added = self.store_metadata(iddir, tapes, period_func=period_func)
             n_tapes_total = n_tapes_total + n_tapes_added
             brought_new = self._note_identifiers(seen, raw_page)
+            if on_page:
+                on_page(n_tapes_total)
         return n_tapes_total
 
     @staticmethod
@@ -1044,11 +1115,12 @@ class IATapeDownloader(BaseTapeDownloader):
             tapes.extend(j["items"])
         return _wanted(artists.performer_entry(self.collection_list), tapes)
 
-    def _get_piece(self, min_date, max_date, min_addeddate=None, collection=None, timeout=None):
-        """Get one chunk of a year's tape information.
+    def _get_piece(self, min_date, max_date, min_addeddate=None, collection=None, timeout=None, page_size=PAGE_SIZE):
+        """Get one chunk of a year's tape information, at most `page_size` records.
         Returns a list of dictionaries of tape information
         """
         parms = self.parms.copy()
+        parms["count"] = str(page_size)
         n_tries = 0
         need_retry = False
         collection = self.collection_list if collection is None else collection
@@ -1917,6 +1989,7 @@ class GDArchive(BaseArchive):
         collection_list=["GratefulDead"],
         date_range=None,
         progress=None,
+        started=None,
     ):
         """Create a new GDArchive.
 
@@ -1927,21 +2000,24 @@ class GDArchive(BaseArchive):
           reload_ids: If True, force re-download of tape data
           with_latest: If True, query archive for recently added tapes, and append them.
           collection_list: A list of collections from archive.org
-          progress: optional `progress(done, total, count)`, called after each collection is loaded
+          progress: optional `progress(done, total, count)`, called after each collection is loaded, and after each
+            downloaded page of one
+          started: optional `started(index, total, count, collection)`, called before collection `index` (1-based) is read
         """
         super().__init__(url, dbpath, reload_ids, with_latest, collection_list, date_range)
         self.archive_type = "Internet Archive"
         self.set_data = GDSetBreaks(self.collection_list)
         self.date_range = date_range
-        self.load_archive(reload_ids, with_latest, progress)
+        self.load_archive(reload_ids, with_latest, progress, started)
 
-    def load_archive(self, reload_ids=False, with_latest=False, progress=None):
-        self.tapes = self.load_tapes(reload_ids, with_latest, progress)
-        sort_within = True
-        if "georgeblood" in self.collection_list:
-            sort_within = False
-        self.tape_dates = self.get_tape_dates(sort_within=sort_within)
-        self.dates = sorted(self.tape_dates.keys())
+    def load_archive(self, reload_ids=False, with_latest=False, progress=None, started=None):
+        with short_holds():
+            self.tapes = self.load_tapes(reload_ids, with_latest, progress, started)
+            sort_within = True
+            if "georgeblood" in self.collection_list:
+                sort_within = False
+            self.tape_dates = self.get_tape_dates(sort_within=sort_within)
+            self.dates = sorted(self.tape_dates.keys())
 
     def date_order(self, tapes, sort_within=True):
         """The tapes grouped by date, best first, with each tape's date venue line set. Assigns nothing on self."""
@@ -1958,6 +2034,11 @@ class GDArchive(BaseArchive):
             line = place_of(v)
             for t in v:
                 t.place = line
+            if not line:
+                for artist_tapes in _by_artist(v).values():
+                    title_line = title_place_of(artist_tapes)
+                    for t in artist_tapes:
+                        t.place = title_line
         return tape_dates
 
     def get_tape_dates(self, sort_within=True):  # GDArchive
@@ -1977,7 +2058,7 @@ class GDArchive(BaseArchive):
         return tapes
 
     def stale_id_dirs(self):
-        """The id folders that hold tapes but were not downloaded with the venue and coverage fields."""
+        """The id folders that hold tapes but were not downloaded with the venue, coverage and title fields."""
         return [p for p in self.idpath if os.path.isdir(p) and not ids_current(p) and _period_files(p)]
 
     def download_ids(self, id_dir, into):
@@ -1996,8 +2077,9 @@ class GDArchive(BaseArchive):
         records = []
         for p in self.idpath:
             records.extend(self.load_current_tapes(False, meta_path=p)[0])
-        tapes = [GDTape(self.dbpath, r, self.set_data, self.collection_list) for r in records]
-        tape_dates = self.date_order(tapes, "georgeblood" not in self.collection_list)
+        with short_holds():
+            tapes = [GDTape(self.dbpath, r, self.set_data, self.collection_list) for r in records]
+            tape_dates = self.date_order(tapes, "georgeblood" not in self.collection_list)
         dates = sorted(tape_dates)
         self.tapes = tapes
         self.tape_dates = tape_dates
@@ -2016,8 +2098,9 @@ class GDArchive(BaseArchive):
             tapes = self.tape_dates[date]
         return tapes[0]
 
-    def load_current_tapes(self, reload_ids=False, meta_path=None):  # IA
-        """Load current tapes or download them from archive.org if they are not already loaded"""
+    def load_current_tapes(self, reload_ids=False, meta_path=None, page_size=None, on_page=None):  # IA
+        """Load current tapes or download them from archive.org if they are not already loaded.
+        `page_size` and `on_page` (see `IATapeDownloader.get_all_tapes`) go to a download only when given."""
         logger.debug("Loading current tapes")
         meta_path = self.idpath if meta_path is None else meta_path
         tapes = []
@@ -2030,6 +2113,11 @@ class GDArchive(BaseArchive):
         elif isinstance(self.date_range, int):
             self.date_range = [self.date_range]
         years_to_load = range(min(self.date_range), max(self.date_range) + 1) if len(self.date_range) <= 2 else self.date_range
+        paging = {}
+        if page_size is not None:
+            paging["page_size"] = page_size
+        if on_page is not None:
+            paging["on_page"] = on_page
 
         meta_files = os.listdir(meta_path) if os.path.exists(meta_path) else []
         meta_files = [x for x in meta_files if x.endswith(".json")]
@@ -2041,7 +2129,9 @@ class GDArchive(BaseArchive):
             if reload_ids:
                 os.system(f"rm -rf {meta_path}")
             logger.info("Loading Tapes from the Archive...this will take a few minutes")
-            n_tapes = self.downloader.get_all_tapes(meta_path, date_range=self.date_range)  # this will write chunks to folder
+            n_tapes = self.downloader.get_all_tapes(
+                meta_path, date_range=self.date_range, **paging
+            )  # this will write chunks to folder
             if n_tapes > 0:
                 logger.info(f"Loaded {n_tapes} tapes from archive {meta_path}")
                 if fresh:
@@ -2050,7 +2140,7 @@ class GDArchive(BaseArchive):
         elif (len(meta_files) < len(years_to_load)) and os.path.basename(meta_path).replace("_ids", "") in yearly_collections:
             for year in years_to_load:
                 if len([x for x in meta_files if f"{year}" in x]) == 0:
-                    n_tapes = self.downloader.get_all_tapes(meta_path, date_range=[year])
+                    n_tapes = self.downloader.get_all_tapes(meta_path, date_range=[year], **paging)
 
         if reload_ids or not os.path.exists(collection_path) and meta_path.endswith("etree_ids"):
             logger.info("Loading collection names from archive.org")
@@ -2082,16 +2172,27 @@ class GDArchive(BaseArchive):
         max_addeddate = max(addeddates) if len(tapes) > 0 else None
         return (tapes, max_addeddate)
 
-    def load_tapes(self, reload_ids=False, with_latest=False, progress=None):  # IA
+    def load_tapes(self, reload_ids=False, with_latest=False, progress=None, started=None):  # IA
         """Load the tapes, then add anything which has been added since the tapes were saved.
-        `progress(done, total, count)` is told how many collections are done, of how many, and how many tapes so far."""
+        `progress(done, total, count)` is told how many collections are done, of how many, and how many tapes so far;
+        it is also called as each page of a download is stored, with `done` the collections before the one loading.
+        `started(index, total, count, collection)` is called before collection `index` (1-based) is read or downloaded."""
         logger.debug("begin loading tapes")
         all_tapes_count = 0
         all_loaded_tapes = []
+        total = len(self.idpath)
         for done, meta_path in enumerate(self.idpath, 1):
             n_tapes = 0
             recover_id_dir(meta_path)
-            loaded_tapes, max_addeddate = self.load_current_tapes(reload_ids, meta_path=meta_path)
+            if started:
+                started(done, total, len(all_loaded_tapes), os.path.basename(meta_path).replace("_ids", ""))
+            paging = {}
+            if progress:  # the screen that waits for the download counts pages, so it asks for small ones
+                paging = {
+                    "page_size": WAITING_PAGE_SIZE,
+                    "on_page": lambda kept, done=done, so_far=len(all_loaded_tapes): progress(done - 1, total, so_far + kept),
+                }
+            loaded_tapes, max_addeddate = self.load_current_tapes(reload_ids, meta_path=meta_path, **paging)
             if len(loaded_tapes) == 0:  # e.g. in case of an invalid collection
                 if progress:
                     progress(done, len(self.idpath), len(all_loaded_tapes))
@@ -2173,6 +2274,38 @@ def place_of(tapes_best_first):
     return showdata.place([(t.scraped_venue, t.scraped_city) for t in tapes_best_first])
 
 
+def title_names(artist):
+    """The names an artist goes by in item titles (see showdata.title_names)."""
+    entry = artists.entry(artist)
+    if entry is None:
+        return showdata.title_names(artist)
+    return showdata.title_names(artist, entry.name, entry.performers)
+
+
+def _by_artist(tapes):
+    """The tapes of one date by artist, each group keeping the order given."""
+    groups = {}
+    for t in tapes:
+        groups.setdefault(t.artist, []).append(t)
+    return groups
+
+
+def title_place_of(tapes_best_first):
+    """The venue line of one artist's tapes on a date from their item titles, else "".
+
+    Set data wins in `GDTape.venue`, so nothing is worked out when a tape has it. The first tape whose title gives a
+    line wins.
+    """
+    if any(t.set_data.n_sets for t in tapes_best_first):
+        return ""
+    names = title_names(tapes_best_first[0].artist)
+    for t in tapes_best_first:
+        line = showdata.title_place(t.scraped_title, names, t.date, t.identifier)
+        if line:
+            return line
+    return ""
+
+
 class GDTape(BaseTape):
     """A Grateful Dead Identifier Item -- does not contain tracks"""
 
@@ -2213,6 +2346,7 @@ class GDTape(BaseTape):
         self.source_text = _scraped_text(raw_json.get("source"))
         self.scraped_venue = _scraped_text(raw_json.get("venue"))
         self.scraped_city = _scraped_text(raw_json.get("coverage"))
+        self.scraped_title = _scraped_text(raw_json.get("title"))
         self.kind = showdata.classify(self.identifier, self.source_text, self.stream_only())
         self.place = ""  # the date's venue line, set by GDArchive.date_order
         self._facts = None
@@ -2326,6 +2460,11 @@ class GDTape(BaseTape):
             self.remove_from_archive(page_meta)
             return
         self.created_date = datetime.datetime.fromtimestamp(page_meta.get("created", 0)).date()
+        # Lossy originals only count on an item with no lossless original, so FLAC and Shorten tapes keep the tracks
+        # they get from their derived files, whether or not PLAY_LOSSLESS is on.
+        admit_original = not any(
+            f.get("source") == "original" and f.get("format") in LOSSLESS_ORIGINAL_FORMATS for f in page_meta["files"]
+        )
         for ifile in page_meta["files"]:
             try:
                 if ifile["source"] == "original":
@@ -2340,7 +2479,7 @@ class GDTape(BaseTape):
                         logger.exception(e)
                         pass
                 if ifile["format"] in (self._lossy_formats if self.stream_only() else self._playable_formats):
-                    self.append_track(ifile, orig_titles, orig_tracknums)
+                    self.append_track(ifile, orig_titles, orig_tracknums, admit_original)
             except KeyError as e:
                 logger.warning("Error in parsing metadata")
                 raise (e)
@@ -2372,8 +2511,10 @@ class GDTape(BaseTape):
         json.dump(page_meta, open(self.meta_path, "w"), indent=2)
         self.meta_loaded = True
 
-    def append_track(self, tdict, orig_titles={}, orig_tracks={}):
-        if not "original" in tdict.keys():  # This is not a valid track
+    def append_track(self, tdict, orig_titles={}, orig_tracks={}, admit_original=False):
+        # An original has no "original" key. Only a lossy one on a tape with no lossless original is a track
+        # (64Kbps and 320Kbps MP3 are not playable formats and never reach here).
+        if "original" not in tdict and not (admit_original and tdict.get("format") in ORIGINAL_TRACK_FORMATS):
             return
         name = tdict.get("name", "unknown")
         if name.startswith("_78"):  # in the georgeblood collections, these are auxilliary tracks, to be ignored.

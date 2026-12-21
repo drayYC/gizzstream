@@ -313,6 +313,7 @@ BOXES = {
     "full": ((0, 0, 160, 128), {90: (0, 0, 127, 159), 270: (0, 0, 127, 159)}),
     "spin": ((84, 0, 76, 66), {90: (0, 0, 65, 75), 270: (62, 84, 127, 159)}),
     "collecting": ((3, 103, 22, 22), {90: (103, 135, 124, 156), 270: (3, 3, 24, 24)}),
+    "collecting_last_slot": ((117, 103, 22, 22), {90: (103, 21, 124, 42), 270: (3, 117, 24, 138)}),
 }
 
 
@@ -1590,7 +1591,7 @@ CABLE_OUT = RuntimeError("the cable is out")
 FIRST_REQUESTS = {
     "Spin": lambda: anim.Spin(GD),
     "Boot": lambda: anim.Boot(),
-    "Collecting": lambda: anim.Collecting(tuple(samples.ALL), 2, len(samples.ALL)),
+    "Collecting": lambda: anim.Collecting(tuple(samples.MANY), 12, len(samples.MANY)),
     "ShutDown": lambda: anim.ShutDown(),
     "boxes": lambda: boxed(),
 }
@@ -2091,16 +2092,27 @@ def collect(g, clock, bands, done, count, box):
 
 
 def box_of(n, done):
-    return (3 + done * min(19, 150 // n), 103, 22, 22)
+    """The turning record's box: its slot in the row, which from 9 bands is a window of 7 that follows `done`."""
+    if n < 9:
+        return (3 + done * min(19, 150 // n), 103, 22, 22)
+    first = max(0, min(done - 3, n - 7))
+    return (3 + (done - first) * 19, 103, 22, 22)
 
 
 def test_collecting_box(make_panel, fake_clock):
-    # In the middle, with more bands than fit at 19 px, so that the records overlap and the box has neighbors
+    # In the middle of a window of 7, where the records have neighbors on both sides
     bands = samples.ALL + ["Band Nine", "Band Ten", "Band Eleven", "Band Twelve"]
     n = len(bands)
-    assert min(19, 150 // n) < 18
+    assert n >= 9
     collect(rig(make_panel, fake_clock), fake_clock, bands, n // 2, 12345, box_of(n, n // 2))
     collect(rig(make_panel, fake_clock), fake_clock, bands[:3], 1, None, box_of(3, 1))
+
+
+@pytest.mark.parametrize("done", [0, 2, 3, 12, 22, 23, 25])
+def test_collecting_box__the_window_follows_done(make_panel, fake_clock, done):
+    bands = samples.MANY
+    assert len(bands) == 26
+    collect(rig(make_panel, fake_clock), fake_clock, bands, done, 777, box_of(26, done))
 
 
 def test_collecting_box__done_below_0(make_panel, fake_clock):

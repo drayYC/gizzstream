@@ -502,7 +502,8 @@ def test_tape_row__every_kind_has_a_name(kind):
 # --- the references -----------------------------------------------------------------------
 
 SCREEN_NAMES = (
-    "S01-boot-wifi S01b-boot-wifi-slow S02-loading S03-collecting S04a-dial-first-run S04b-dial "
+    "S01-boot-wifi S01b-boot-wifi-slow S02-loading S03-collecting S03b-collecting-many S03c-collecting-many-start "
+    "S04a-dial-first-run S04b-dial "
     "S04b2-dial-rolling S04c-dial-noshow S04d-dial-noyear S04e-dial-while-playing S04f-dial-today S04g-dial-all-bands S04h-dial-two-bands "
     "S05-travel S06a-playing S06b-playing-sonos S06c-playing-generic S06d-playing-noband S06e-seek "
     "S06f-offline S06g-hold S07a-paused S07b-stopped S07c-ended S08-tape-list S08b-tape-list-stars S08c-tape-list-stars-5sel S08d-tape-list-stars-0sel S09-travel-random "
@@ -541,8 +542,8 @@ def fresh(render, *args, **kwargs):
 
 
 def test_references_complete__the_names_are_the_61_and_6():
-    assert len(SCREEN_NAMES) == 68
-    assert len(set(SCREEN_NAMES)) == 68
+    assert len(SCREEN_NAMES) == 70
+    assert len(set(SCREEN_NAMES)) == 70
     assert len(STRIP_SHAPES) == 6
 
 
@@ -1692,6 +1693,60 @@ def test_edge_inputs__collecting_done_outside_the_bands_is_limited(shoot):
     assert "1/8" in texts_of(low)
 
 
+def collecting_labels(shots):
+    """The texts of the "First time only" line (y 88) as (text, xy, anchor)."""
+    return [(s.text, s.xy, s.anchor) for s in shots if s.xy[1] == 88]
+
+
+@pytest.mark.parametrize("n", [1, 3, 7, 8])
+def test_collecting_row__up_to_8_bands_is_the_row_it_always_was(shoot, n):
+    need_raqm()
+    bands = [ui_samples.MANY[i] for i in range(n)]
+    picture, shots = shoot(lambda: screens.collecting(bands, n - 1, 0.3, 5))
+    assert collecting_labels(shots) == [("First time only", (5, 88), None)]
+    assert f"{n}/{n}" in texts_of(shots)
+    assert screens.collecting_row(n, n - 1) == (0, min(19, 150 // n), n)
+
+
+@pytest.mark.parametrize(
+    "done, left, right", [(0, None, "+19"), (3, None, "+19"), (4, "+1", "+18"), (12, "+9", "+10"), (22, "+19", None), (25, "+19", None)])
+def test_collecting_row__from_9_bands_a_window_of_7_with_the_hidden_shows_counted(shoot, done, left, right):
+    need_raqm()
+    _, shots = shoot(lambda: screens.collecting(ui_samples.MANY, done, 0.3, 5))
+    expected = [("First time only", (80, 88), "ma")]
+    expected += [(left, (5, 88), None)] if left else []
+    expected += [(right, (155, 88), "ra")] if right else []
+    assert sorted(collecting_labels(shots), key=lambda t: t[1]) == sorted(expected, key=lambda t: t[1])
+    assert f"{done + 1}/26" in texts_of(shots)
+
+
+@pytest.mark.parametrize("n", [9, 13, 26])
+def test_collecting_row__the_window_stays_in_the_row_and_holds_done(n):
+    for done in range(n):
+        first, step, seen = screens.collecting_row(n, done)
+        assert (step, seen) == (19, 7)
+        assert 0 <= first <= n - 7 and first <= done < first + 7
+        if 3 <= done <= n - 4:
+            assert done - first == 3
+
+
+@pytest.mark.parametrize("n", [1, 7, 8, 9, 13, 26])
+def test_collecting_row__nothing_overlaps_and_nothing_leaves_the_panel(shoot, n):
+    need_raqm()
+    bands = ui_samples.MANY[:n]
+    for done in range(n):
+        picture, shots = shoot(lambda: screens.collecting(bands, done, 0.3, 123_456))
+        boxes = [s.box for s in shots if s.xy[1] == 88]
+        for box in boxes:
+            assert box[0] >= 0 and box[2] <= 160 and box[1] >= 0 and box[3] <= 128
+        for a, b in zip(sorted(boxes), sorted(boxes)[1:]):
+            assert a[2] < b[0], (n, done, a, b)  # side by side, a gap between
+        assert all(box[3] <= 103 for box in boxes)  # the line ends where the rings begin
+        first, step, seen = screens.collecting_row(n, done)
+        last = 14 + (seen - 1) * step + 11  # the ring of the loading record is the widest
+        assert last < 160 and picture.crop((last + 1, 103, 160, 128)).getbbox() is None
+
+
 @pytest.mark.parametrize("sel", [0, 3, 99, -2])
 def test_edge_inputs__empty_rows_give_the_frame_the_title_and_0_of_0(sel, shoot):
     need_raqm()
@@ -1912,11 +1967,11 @@ def test_tool_renders__the_table_has_a_line_for_each_picture_and_marks_none_here
     need_raqm()
     lines = full_run.done.stdout.splitlines()
     table = [l for l in lines if l.startswith(tuple(SCREEN_NAMES + list(STRIP_SHAPES)))]
-    assert len(table) == 74
+    assert len(table) == 76
     assert all("mean" in l and "different pixels" in l for l in table)
     assert sorted(l.split()[0] for l in table) == sorted(SCREEN_NAMES + list(STRIP_SHAPES))
     assert not any("FAIL" in l for l in lines)
-    assert lines[-1].startswith("74 pictures, 0 fail")
+    assert lines[-1].startswith("76 pictures, 0 fail")
     assert {l.split()[0] for l in table if "worst frame" in l} == set(STRIP_SHAPES)
 
 

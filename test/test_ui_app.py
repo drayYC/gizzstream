@@ -2517,18 +2517,18 @@ def test_notices__any_control_closes_a_timed_notice_and_does_nothing_else(kind, 
     assert rig.ctl.state == "playing"
 
 
-def test_notices__couldnt_play_is_never_timed_select_retries_a_knob_opens_the_dial_others_do_nothing():
+def test_notices__couldnt_play_is_never_timed_select_retries_stop_and_month_leave_a_knob_opens_the_dial_others_do_nothing():
     rig = HoldRig().dial()
     rig.go_to("1971-06-01")
     rig.press("select")
     rig.ctl.take_commands()
     rig.after(20.5)
     assert rig.ctl.state == "cantplay"
-    assert nt_shows(rig, ("COULDN'T PLAY", "JUN 1, 1971", "Press SELECT to try again"))
+    assert nt_shows(rig, ("COULDN'T PLAY", "JUN 1, 1971", "SELECT tries again \u00b7 STOP goes back"))
     rig.after(600)
     assert rig.ctl.state == "cantplay"
     posted = len(rig.renderer.posts)
-    for control in ("play_pause", "stop", "ffwd", "rewind", "month", "day", "year"):
+    for control in ("play_pause", "ffwd", "rewind", "day", "year"):
         rig.press(control)
     assert rig.ctl.state == "cantplay" and len(rig.renderer.posts) == posted and rig.ctl.take_commands() == []
     rig.press("select")
@@ -3457,12 +3457,18 @@ def parity_pair(archive, encoders, start):
 
 
 def parity_turn(real, model, encoders, part, sign):
-    """One detent, as TMB.twist_knob does it: clamp to the knob's bounds, then update()."""
+    """One detent, as TMB.twist_knob does it: clamp to the knob's bounds, then update().
+
+    The model's Year knob steps over show-years and the reader's does not, so the reader's year knob is set to the
+    year the model lands on; the rest of the landing (month, day, show) is still the reader's own rule."""
     y, m, d = encoders
-    knob, low, high = {"y": (y, 0, max(real.archive.year_list()) - real.year_baseline), "m": (m, 1, 12), "d": (d, 1, 31)}[part]
-    knob.steps = min(max(knob.steps + sign, low), high)
-    real.update()
     model.turn(part, sign)
+    if part == "y":
+        y.steps = model.date.year - real.year_baseline
+    else:
+        knob, low, high = {"m": (m, 1, 12), "d": (d, 1, 31)}[part]
+        knob.steps = min(max(knob.steps + sign, low), high)
+    real.update()
 
 
 def run_parity(archive, encoders, start, turns):
@@ -3482,8 +3488,23 @@ def test_date_parity__day_month_and_year_sequences(archive, encoders):
 
 def test_date_parity__empty_year_is_passed_through(archive, encoders):
     real, model = run_parity(archive, encoders, parity_dt.date(1969, 3, 5), [("y", 1)])
-    assert model.date.year == 1970 and not model.tape_available()  # 1970 has no show: the date is left as is
-    run_parity(archive, encoders, parity_dt.date(1969, 3, 5), [("y", 1), ("y", 1)])  # then the show nearest in 1971
+    assert model.date == parity_dt.date(1971, 6, 1) and model.tape_available()  # this test now pins the skip over an empty year
+    real, model = run_parity(archive, encoders, parity_dt.date(1969, 3, 5), [("y", 1), ("y", 1)])
+    assert model.date == parity_dt.date(1971, 6, 1)  # past the last show-year nothing moves
+
+
+def test_r1_a_backward_multi_detent_from_an_empty_year_counts_the_first_show_year_as_one_step():
+    from timemachine.ui import adapters
+
+    dates = ("2009-03-05", "2010-06-10", "2013-04-12", "2022-01-15")
+    snap = adapters.Snapshot(dates, {d: ("Osees",) for d in dates}, {d: 1 for d in dates}, (2009, 2010, 2013, 2022))
+    model = adapters.DateModel(snap)
+    model.set_date(parity_dt.date(2015, 4, 1))  # no show in 2015
+    model.turn("y", -2)  # 2013 is the first step, 2010 the second
+    assert model.date == parity_dt.date(2010, 6, 10)
+    model.set_date(parity_dt.date(2015, 4, 1))
+    model.turn("y", -9)  # fewer than nine are left: the target is the earliest show-year
+    assert model.date == parity_dt.date(2009, 3, 5)
 
 
 def test_date_parity__next_show_and_next_date(archive, encoders):
@@ -3529,7 +3550,7 @@ def progress_archive(monkeypatch, n):
     archive = object.__new__(Archivary.GDArchive)
     archive.idpath = [f"collection_{i}_ids" for i in range(n)]
     archive.tapes, archive.dbpath, archive.set_data, archive.collection_list = [], "", None, []
-    archive.load_current_tapes = lambda reload_ids=False, meta_path=None: (
+    archive.load_current_tapes = lambda reload_ids=False, meta_path=None, **kw: (
         ([{"identifier": meta_path}] * 2, "2020-01-01T00:00:00Z") if meta_path != "collection_1_ids" else ([], None))
     return archive
 

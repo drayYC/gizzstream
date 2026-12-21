@@ -166,10 +166,14 @@ def titles_of(player):
 
 def map_track(old, new, track):
     """The index in the `new` title list of the track at `track` of the `old` one: by title when the lists differ
-    (a room drops tracks it cannot play), else the same index; always inside the list."""
+    (a room drops tracks it cannot play), else the same index; always inside the list. A title that repeats keeps
+    its place among its repeats: the second "Jam" maps to the second "Jam", when the new list has one."""
     last = max(len(new) - 1, 0)
     if old != new and 0 <= track < len(old) and old[track] in new:
-        return new.index(old[track])
+        nth = old[:track].count(old[track])
+        found = [i for i, title in enumerate(new) if title == old[track]]
+        if nth < len(found):
+            return found[nth]
     return min(max(track, 0), last)
 
 
@@ -517,7 +521,14 @@ class App:
                 return
             self._post(("ip", ip))
             self._net.set()
-            archive = self._load_archive(lambda done, total, count: self._post(("collecting", done, count)))
+            order = []  # the names of the bands, in the order the loader reaches them
+
+            def progress(done, total, count, loading=None):
+                if loading and loading not in order:
+                    order.append(loading)
+                self._post(("collecting", done, count, tuple(order)))
+
+            archive = self._load_archive(progress)
             self._archive = archive
             with self.archive_lock:
                 snap = adapters.Snapshot.of(archive)
@@ -1199,7 +1210,8 @@ def default_archive(progress):
             logger.warning("collection names not read (%s); the date range starts in 1880", type(e).__name__)
     return Archivary.Archivary(
         config.DB_PATH, reload_ids=config.RELOAD_COLLECTIONS, with_latest=False,
-        collection_list=config.optd["COLLECTIONS"], date_range=(start, datetime.datetime.now().year), progress=progress)
+        collection_list=config.optd["COLLECTIONS"], date_range=(start, datetime.datetime.now().year), progress=progress,
+        started=lambda index, total, count, name: progress(index - 1, total, count, loading=name))
 
 
 def default_updater(state, lock):

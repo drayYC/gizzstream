@@ -96,6 +96,10 @@ GD_YEARS = {1965: 5, 1966: 20, 1967: 60, 1968: 140, 1969: 145, 1970: 142, 1971: 
             1986: 48, 1987: 85, 1988: 75, 1989: 73, 1990: 80, 1991: 78, 1992: 57, 1993: 84, 1994: 84, 1995: 47}
 MAY77 = {1, 3, 4, 5, 7, 8, 9, 11, 12, 13, 15, 17, 18, 19, 21, 22, 25, 26, 28}
 ALL = list(BANDS)
+MANY = ALL + [  # 26 bands, as many as the artists list holds; the ones the theme does not know get a derived color
+    "AllmanBrothersBand", "JerryGarciaBand", "Osees", "RailroadEarth", "GreenskyBluegrass", "TedeschiTrucksBand",
+    "Ratdog", "Drive-ByTruckers", "Ween", "LittleFeat", "DerekTrucksBand", "GovtMule", "PerpetualGroove",
+    "KarlDensonsTinyUniverse", "Lettuce", "MyMorningJacket", "GalacticFunk", "PigeonsPlayingPingPong"]
 GD_ACC = band("GratefulDead")[1]
 Row = screens.RowView
 MAIN_ROWS = [Row(*r) for r in [
@@ -144,6 +148,8 @@ SCREENS = {
     "S01b-boot-wifi-slow": lambda: screens.boot(1.4, status="Still looking for Wi-Fi", sub="Check that the router is on"),
     "S02-loading": lambda: screens.boot(2.1, status="Loading shows", sub="Almost there"),
     "S03-collecting": lambda: screens.collecting(ALL, 6, 0.8, 23412),
+    "S03b-collecting-many": lambda: screens.collecting(MANY, 12, 0.8, 48210),
+    "S03c-collecting-many-start": lambda: screens.collecting(MANY, 0, 0.8, 1203),
     "S04a-dial-first-run": lambda: screens.dial(GD, MAY77, GD_YEARS, hint=True),
     "S04b-dial": lambda: screens.dial(GD, MAY77, GD_YEARS, hot=1),
     "S04b2-dial-rolling": lambda: screens.dial(
@@ -194,7 +200,7 @@ SCREENS = {
     "S16d-speaker-set": lambda: screens.notice(
         "Speaker changed", "Living Room + Kitchen", "The music plays there now.", color=GD_ACC),
     "S17-sonos-missing": lambda: screens.notice("Sonos", "Can't find Living Room", "Playing on this box instead."),
-    "S18-fetch-failed": lambda: screens.notice("Couldn't play", "This show didn't load", "Press SELECT to try again."),
+    "S18-fetch-failed": lambda: screens.notice("Couldn't play", "This show didn't load", "SELECT tries again \u00b7 STOP goes back"),
     "S19-no-wifi": lambda: screens.notice(
         "No Wi-Fi", "Lost the connection", "Trying again. Music resumes on its own."),
     "S13a-confirm-shutdown": lambda: screens.confirm("Shut down", "Shut down?", "The music will stop.", "Shut down", 0, GD_ACC),

@@ -1,0 +1,90 @@
+freeze-measure: artists-fixes, before any fix (base 07a810b, branch build/artists-fixes)
+
+Machine: Apple M1 Max (arm64, 10 cores, 32 GB), macOS Darwin 25.5.0.
+Python: 3.13.18 (~/.venvs/gizzstream); default switch interval 5 ms.
+Harness: test/test_artists_fixes.py::test_r11_the_render_thread_is_not_stalled_by_a_load
+  - The real renderer on its own thread, on the real clock, drawing to the fake panel. Boot is posted, then the real
+    GDArchive.load_archive runs on a "ui-loader" thread with progress posting Collecting, as app.py does.
+  - Two bands. Band 1 (Dead-shaped) comes in 5 pages of 3,600 records, each after a 0.2 s wait (sleep, no GIL), stored by the
+    real IATapeDownloader.store_metadata. Then the real load: json.load of the period files, 18,000 GDTape objects,
+    date_order (rank_gd_tapes, place_of). The loader's `progress` posts Collecting.
+  - Gap = time between two pushes to the panel, counting from the loader's start to 0.4 s after it returns.
+  - Bound is 0.5 s, best of 3 (the smallest of 3 largest gaps). 3 runs take 12-24 s (limit 30 s).
+
+BEFORE numbers (best of 3 largest gaps, one line per pytest invocation, seconds):
+  0.841 (runs 1.421 / 0.841 / 1.478)      first invocation
+  0.396 (runs 1.249 / 0.510 / 0.396)
+  0.292 (runs 0.611 / 0.292 / 0.585)
+  0.437 (runs 0.563 / 0.437 / 0.610)
+  0.452 (runs 0.708 / 0.529 / 0.452)
+  0.607 (runs 0.733 / 0.607 / 0.695)      probe, default switch interval
+  0.677 (runs 0.804 / 0.872 / 0.677)      probe, default switch interval
+Spread of the best of 3: 0.29 to 0.84 s. Single runs: 0.29 to 1.48 s. Quiet gaps between two Boot pushes with no load
+at all are 0.2 to 0.25 s, so the floor of this measure is about 0.2 s.
+RESULT: at the base the harness does not fail every time. About half of the invocations (3 of 7) pass the 0.5 s bound
+by luck of timing. R11 on its own is therefore a weak detector of the freeze before the fix; it is a noisy bound.
+
+CAUSE (measured; the gap lines up with the loader's pure-Python stretches, and shrinks with a shorter switch interval):
+  1. timemachine/Archivary.py:2118, GDArchive.load_tapes: `self.tapes = [GDTape(...) for tape in all_loaded_tapes]`.
+     18,000 GDTape.__init__ calls (GDTape at :2176) took 0.44 to 0.47 s in one unbroken Python loop; no pushes reach the
+     panel during it, with or without Collecting posted (probe: Boot only, gap 0.55 s from 2.51 s to 3.06 s; 0.53 s
+     and 0.47 s with Collecting posted, cold and pre-warmed record art). So the Collecting screen's own first-frame
+     work (records.art) is not the cause.
+  2. timemachine/Archivary.py:1946-1961, GDArchive.date_order (called from get_tape_dates :1943/:1963): rank_gd_tapes
+     and place_of for 10,080 dates took 0.25 s, directly after (1). It adds to the same stretch.
+  3. timemachine/Archivary.py:254, store_metadata: `json.dump(period_tapes, f, indent=2)` is the pure-Python
+     encoder, 0.10 s for a 6,000-record file, and :241 `json.load` rewinds the whole file per page (see below).
+     These show as the 0.2 to 0.3 s gaps inside the downloads (page stores 0.1 to 1.4 s with the renderer running).
+  Mechanism: a CPU-bound thread that never waits holds the GIL except at the 5 ms switch. A frame of the render thread
+  leaves the GIL at every numpy and PIL call, and then waits for the next 5 ms hand-over to get it back, so a frame
+  takes many times its own time. Probe with sys.setswitchinterval(0.0005): best of 3 fell to 0.34 and 0.35 s (against
+  0.61 and 0.68 s on the same day at 5 ms). Not a single C call (the json.load calls took 0.01 to 0.03 s each).
+  Nothing was found in the render thread itself: the record art of the Collecting screen, cold or warm, changes
+  the gap by no more than noise.
+  A fix that yields in the loop (parse, build and rank in pieces with a sleep(0) or a short wait between them) or
+  shortens the loader's holds is therefore aimed at (1), (2) and (3).
+
+store_metadata per-page rewrite cost (no renderer, best of 3, same 18,000 records, dates ascending, decade files):
+  page size 10,000:  2 pages, store total 0.54 s, longest page 0.31 s
+  page size  3,600:  5 pages, store total 0.93 s, longest page 0.28 s (first 0.08, last 0.28)
+  page size  1,000: 18 pages, store total 2.64 s, longest page 0.36 s (first 0.02, last 0.10)
+  Every page reads the whole decade file back and writes it out again (:241, :254), so the cost grows with the file:
+  the 1,000-record pages cost 2.1 s more than the 10,000 ones on the Mac (about 5 times the total). On the Pi that is
+  likely 5 to 10 times more. The longest single page does not grow, so it is a total-time cost, not a longer stall.
+
+
+T2 after-fix numbers (same machine, Python 3.13, 5 ms default switch interval restored after each load):
+  FIX (timemachine/Archivary.py):
+    a. `short_holds()` (SWITCH_INTERVAL 0.0005 s): `sys.setswitchinterval` lowered for the length of GDArchive.load_archive
+       (downloads, store_metadata, the GDTape build, date_order) and of reload_from_disk, then put back. A thread that
+       never waits then hands the interpreter over every 0.5 ms, not 5 ms, so a render frame that needs it back at every
+       numpy and PIL call is no longer stretched many times over.
+    b. store_metadata: `new_ids` is a set, not a list. The list made the per-page merge a list scan per record
+       (page stores 0.3 to 0.7 s of the 0.3 to 1.4 s above); the output file is the same.
+  Tried first and dropped: naps (Event.wait 1 ms every 3 ms of work, and 1 ms every 1 ms) inside the build, date_order and
+    the JSON encoder. Best of 3 reached 0.26 to 0.38 s, but a nap costs a full 5 ms to win the interpreter back from a busy
+    render thread, so each run took 16 to 50 s (limit: 3 runs under 30 s).
+  AFTER (best of 3 largest gaps, one line per pytest invocation, seconds; each full invocation of R11 passed):
+    0.209 (runs 0.257 / 0.209 / 0.269)
+    0.263 (runs 0.303 / 0.286 / 0.263)
+    0.227 (runs 0.286 / 0.227 / 0.277)
+    0.229 (runs 0.270 / 0.293 / 0.229)
+    0.240 (runs 0.277 / 0.336 / 0.240)
+    0.219 (runs 0.318 / 0.219 / 0.307)
+  Spread of the best of 3: 0.21 to 0.26 s (before: 0.29 to 0.84). Single runs: 0.21 to 0.34 s (before 0.29 to 1.48).
+  Each run loads in 3.2 to 3.9 s (before 4 to 8 s); 3 runs take about 18 s (limit 30 s). Left over: gaps near the
+  0.2 to 0.25 s floor of this measure, plus the render thread's own first-frame work for a band's record art (T3's).
+  store_metadata per-page cost after the fix (no renderer, best of 3): 10,000 per page 2 pages total 0.56 s longest 0.32 s;
+    3,600 per page 5 pages 0.83 s / 0.28 s; 1,000 per page 18 pages total 1.97 s / 0.45 s. The 1,000-record pages for the
+    waiting load cost about 1.4 s more in total than 10,000 ones on the Mac (each page still rereads and rewrites the decade
+    file); the longest single page does not grow much.
+
+
+T3 after numbers (same machine and harness; Collecting now has no crossfade, a carried walk and clock, a 7-record window):
+  AFTER (best of 3 largest gaps, one line per pytest invocation, seconds; each invocation passed the 0.5 s bound):
+    0.265 (runs 0.272 / 0.265 / 0.383)
+    0.320 (runs 0.351 / 0.320 / 0.450)
+    0.215 (runs 0.215 / 0.227 / 0.237)
+  Spread of the best of 3: 0.22 to 0.32 s (T2 after the fix: 0.21 to 0.26). Single runs 0.22 to 0.45 s. The harness
+  posts 2 bands, so the 9+ window is not drawn in it; the extra cost of T3 here is the first frame of Collecting
+  drawn as a whole panel with no blend. Each invocation of 3 runs took 18 to 20 s (limit 30 s).

@@ -1,0 +1,177 @@
+{
+"alternate_locations": {
+"servers": [
+{
+"server": "dn710402.ca.archive.org",
+"dir": "/0/items/wsp2026-10-08"
+}
+],
+"workable": [
+{
+"server": "dn710402.ca.archive.org",
+"dir": "/0/items/wsp2026-10-08"
+}
+]
+},
+"created": 1797787676,
+"d1": "ia600508.us.archive.org",
+"d2": "ia800508.us.archive.org",
+"dir": "/26/items/wsp2026-10-08",
+"files": [
+{
+"name": "20261008074633_813038-IMG_10681.jpeg",
+"source": "original",
+"mtime": "1791608953",
+"size": "68066",
+"md5": "3c2ad9b9680d89710206f33bc26a06e0",
+"crc32": "bbb267ab",
+"sha1": "1929815f5b77c6e549709cfdfaf8de3924466264",
+"format": "JPEG",
+"title": "David Schools"
+},
+{
+"name": "20261008074633_813038-IMG_10681_thumb.jpg",
+"source": "derivative",
+"format": "JPEG Thumb",
+"original": "20261008074633_813038-IMG_10681.jpeg",
+"mtime": "1791610019",
+"size": "11900",
+"md5": "47650598d78a2e42e633c49e91c46651",
+"crc32": "33b8809e",
+"sha1": "8cf991d49b11c8e229e14b12e9a47f86656e530a"
+},
+{
+"name": "__ia_thumb.jpg",
+"source": "original",
+"mtime": "1791609854",
+"size": "17348",
+"md5": "8c109ee314e8e9c141730966f08f8cb5",
+"crc32": "d524caa8",
+"sha1": "20eb2149f132ffcee59d9aa09e107b5c8febfdd2",
+"format": "Item Tile"
+},
+{
+"name": "wsp2026-10-08.intwrview.afpk",
+"source": "derivative",
+"format": "Columbia Peaks",
+"original": "wsp2026-10-08.intwrview.mp3",
+"mtime": "1791610292",
+"size": "645616",
+"md5": "5cfa02abb9945bce8cd3c0bed9cad73b",
+"crc32": "7b6b6a9c",
+"sha1": "6c3965a928a4e17122c3c274ea459401c2343b44"
+},
+{
+"name": "wsp2026-10-08.intwrview.mp3",
+"source": "original",
+"mtime": "1791608743",
+"size": "57352232",
+"md5": "fb5d22dec536796face08ff6b98b34d1",
+"crc32": "71564554",
+"sha1": "536ad1f787175244cd477da31479a621db2a1e7a",
+"format": "VBR MP3",
+"length": "3584.51",
+"track": "01",
+"title": "David Schools Interview",
+"creator": "Widespread Panic",
+"album": "2026-10-08 - WYXR 91.7 Radio Memphis, TN"
+},
+{
+"name": "wsp2026-10-08.intwrview.png",
+"source": "derivative",
+"format": "PNG",
+"original": "wsp2026-10-08.intwrview.mp3",
+"mtime": "1791609339",
+"size": "38941",
+"md5": "3eb1a827c548e41372b213cc2f32b622",
+"crc32": "e93e257c",
+"sha1": "557eb7a5e38851fa0818390cac08e7d430e88d74"
+},
+{
+"name": "wsp2026-10-08.intwrview_spectrogram.png",
+"source": "derivative",
+"format": "Spectrogram",
+"original": "wsp2026-10-08.intwrview.mp3",
+"mtime": "1791609599",
+"size": "274409",
+"md5": "bdb94309524181f1d41f876a2c97719f",
+"crc32": "430b9d74",
+"sha1": "f5f952135063d4b4ad5dc9ecb9a761169d8a2657"
+},
+{
+"name": "wsp2026-10-08_archive.torrent",
+"source": "metadata",
+"btih": "a6dd04ed2e7feca0d5110b9861738a0ab235ace7",
+"mtime": "1791612583",
+"size": "5006",
+"md5": "43186cd6f65bc1ab17124e3ddff1826c",
+"crc32": "5935e258",
+"sha1": "b3bebb2df50e43751eed3d890372045dffb28a77",
+"format": "Archive BitTorrent"
+},
+{
+"name": "wsp2026-10-08_files.xml",
+"source": "original",
+"format": "Metadata",
+"md5": "89771783fd277503dac07878a392d429",
+"summation": "md5"
+},
+{
+"name": "wsp2026-10-08_meta.sqlite",
+"source": "original",
+"mtime": "1791609853",
+"size": "20480",
+"md5": "99d5229f4d21ea6e0b8fe2dc39565a09",
+"crc32": "012fb008",
+"sha1": "f632e2999ea83822ea74027031229fff209070bf",
+"format": "Metadata"
+},
+{
+"name": "wsp2026-10-08_meta.xml",
+"source": "original",
+"mtime": "1791612540",
+"size": "1257",
+"md5": "3e84676103656def39c9e2ce5a288ee7",
+"crc32": "8341ccb5",
+"sha1": "a26a00acbbd7785217a0fb42098c112fd11ed199",
+"format": "Metadata"
+}
+],
+"files_count": 11,
+"item_last_updated": 1791612583,
+"item_size": 58435255,
+"metadata": {
+"identifier": "wsp2026-10-08",
+"mediatype": "etree",
+"collection": [
+"WidespreadPanic",
+"etree",
+"etree",
+"etree"
+],
+"coverage": "Memphis Tennessee",
+"creator": "Widespread Panic",
+"date": "2026-10-08",
+"description": "David Schools Interview<div>10-08-2026<br /><div>91.7 WYXR Radio</div></div><div>Memphis,  Tennessee</div><div><br /></div><div>Radio Broadcast MP3</div><div><br /></div>",
+"language": "eng",
+"lineage": "MP3",
+"scanner": "Internet Archive HTML5 Uploader 1.7.0",
+"source": "Radio Broadcast",
+"subject": "Live concert",
+"taper": "Top Hat Crew ( Big Jerry )",
+"title": "Widespread Panic Live at WYXR 91.7 Radio Memphis,  TN on 2026-10-08",
+"transferer": "Top Hat Crew ( Big Jerry )",
+"type": "sound",
+"venue": "WYXR 91.7 Radio Memphis,  TN",
+"year": "2026",
+"uploader": "jerford66@gmail.com",
+"publicdate": "2026-10-10 05:06:29",
+"addeddate": "2026-10-10 05:06:29"
+},
+"server": "ia800508.us.archive.org",
+"uniq": 1284016652,
+"workable_servers": [
+"ia800508.us.archive.org",
+"ia600508.us.archive.org"
+]
+}
