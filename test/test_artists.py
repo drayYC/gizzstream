@@ -1179,11 +1179,11 @@ def test_r10_check_says_kept_or_why_for_every_item_and_totals_the_kept(tool, too
         'query: creator:("Jerry Garcia" OR "Jerry Garcia Band") AND mediatype:(etree OR audio)'
     )
     assert lines[1:] == [
-        "1976-06-06\tjgb1976-06-06\tEarly, a list\tkept",
+        "1976-06-06\tjgb1976-06-06\tEarly, a list\tkept\tEarly, a list",
         "1980-05-05\tjgb1980-skipme\tSkipped one\tskipped: in skip",
         "1981-01-01\tjgb1981-01-01\tNo added\tskipped: no added date",
         "1982-01-01\tgarcia1982-01-01\tWrong id\tskipped: no \"jgb\" in the identifier",
-        "1990-02-02\tjgb1990-02-02.late\tLate\tkept",
+        "1990-02-02\tjgb1990-02-02.late\tLate\tkept\tLate",
         "2019-01-01\tjgb2019-01-01\tToo late\tskipped: year 2019 outside 1975-1995",
         "-\tjgb-broken\tBroken date\tskipped: no usable date",
         "-\tjgb-undated\tNo date\tskipped: no usable date",
@@ -1198,7 +1198,9 @@ def test_r10_check_asks_for_the_fields_without_a_date_window_and_with_a_timeout(
     assert out.splitlines() == ["query: collection:Ween", "found 0, kept 0, first year -, last year -"]
     (url, params, timeout), = get.calls
     assert params["q"] == "collection:Ween" and "date:[" not in params["q"]
-    assert set(params["fields"].split(",")) == {"identifier", "title", "date", "addeddate", "collection"}
+    assert set(params["fields"].split(",")) == {
+        "identifier", "title", "date", "addeddate", "collection", "venue", "coverage"
+    }
     assert int(params["count"]) >= 100 and "cursor" not in params
     assert timeout == 60
 
@@ -1225,10 +1227,11 @@ def test_r10_a_title_is_cleaned_of_control_characters_and_cut_at_eighty(tool, to
     for line in out.splitlines():
         assert all(c.isprintable() or c == "\t" for c in line)
     first = out.splitlines()[1].split("\t")
-    assert len(first) == 4
+    assert len(first) == 5
     assert first[2].startswith("Live at the [31mred room ") and len(first[2]) == 80
+    assert first[4].startswith("the [31mred room xxx") and len(first[4]) > 200  # the venue line is not cut
     second = out.splitlines()[2].split("\t")
-    assert len(second) == 4 and second[1] == "jgb1981-01-01]0;pwn" and second[2] == "T1"
+    assert len(second) == 5 and second[1] == "jgb1981-01-01]0;pwn" and second[2] == "T1"
 
 
 def test_r10_a_collection_item_without_a_date_is_listed_with_a_reason(tool, tool_list, capsys):
@@ -1236,7 +1239,7 @@ def test_r10_a_collection_item_without_a_date_is_listed_with_a_reason(tool, tool
     code, out, _ = run_tool(tool, capsys, ["check", "Ween"], FakeGet(FakeResponse(body={"items": items})), tool_list)
     assert code == 0
     assert out.splitlines()[1:] == [
-        "2001-02-03\tw1\tDated\tkept",
+        "2001-02-03\tw1\tDated\tkept\tDated",
         "-\tw2\tUndated\tskipped: no usable date",
         "found 2, kept 1, first year 2001, last year 2001",
     ]

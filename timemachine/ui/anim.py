@@ -63,6 +63,8 @@ HOME = "home"  # key in `shared`: (scene key, _Live) of the ambient scene that O
 OLD = "old"  # key in `shared`: the _Live that a melt fades out of, until the melt is over
 RUN_ON = "run_on"  # key in `shared`: the angle a Landing or Closing ended on, for the spin that takes over from it
 SCENES = (TUNNEL, HOME, OLD)  # the keys of `shared` that hold a live scene: kept only by a request that names them in `keeps`
+COLLECTING = "collecting"  # key in `shared`, not a scene: the walk of the Collecting screen that is on show
+COLLECT_STEP = 0.15  # seconds between two records of the walk
 DIAL_AT = "dial_at"  # key in `shared`: when `post()` was called for the last Dial that started
 LANDING_FRAMES = 16  # frames of the landing
 TRAVEL_WAIT = 24  # frames Travel must have run (1.2 s) before a Landing may take over
@@ -814,34 +816,62 @@ class ShutDown:
 
 
 class _CollectingRun:
+    """The renderer owns the steps: a post names the band the loader has reached, and the record on show walks to it
+    one band every COLLECT_STEP seconds, never past it. A run that continues the one before takes over its walk
+    and its clock, so the record keeps its angle.
+    """
+
     rate = 20.0
 
-    def __init__(self, request, box):
-        self._request, self._box = request, box
-        self.length = None if box else 1  # with no bands nothing moves: one picture
+    def __init__(self, request, shared, continues):
+        self._request = request
+        n = len(request.collections or ())
+        self.length = None if n else 1  # with no bands nothing moves: one picture
+        self.continues = continues and COLLECTING in shared
+        if not self.continues:
+            shared[COLLECTING] = {"shown": self._target(), "moved": -COLLECT_STEP, "drawn": None}
+        self._walk = shared[COLLECTING]
+
+    def _target(self):
+        n = len(self._request.collections or ())
+        return max(0, min(self._request.done, n - 1)) if n else 0
 
     def frame(self, i):
-        r = self._request
-        image = screens.collecting(r.collections, r.done, (i % TURN) * STEP, r.count)
-        return Frame(image, (self._box,) if self._box else ROWS)
+        r, walk = self._request, self._walk
+        n = len(r.collections or ())
+        if not n:
+            return Frame(screens.collecting((), 0, 0.0, r.count, r.order), ROWS)
+        target, now = self._target(), i / self.rate
+        shown = min(walk["shown"], target)  # never ahead of the loader
+        if shown < target and now - walk["moved"] >= COLLECT_STEP - 1e-9:
+            shown, walk["moved"] = shown + 1, now
+        walk["shown"] = shown
+        image = screens.collecting(r.collections, shown, (i % TURN) * STEP, r.count, r.order)
+        first, step, _ = screens.collecting_row(n, shown)
+        what = (shown, first, r.count, r.collections, r.order)
+        # Only the turning record moves between two frames of the same picture; anything else changes the whole panel.
+        push = ((3 + (shown - first) * step, 103, 22, 22),) if what == walk["drawn"] else WHOLE
+        walk["drawn"] = what
+        return Frame(image, push)
 
 
 @dataclass(frozen=True)
 class Collecting:
-    """A5: the first-run screen, with the mini record of the band now loading turning. Only its box is pushed."""
+    """A5: the first-run screen, with the mini record of the band now loading turning.
+
+    Own way in: no crossfade. A post meanwhile goes on from the record on show.
+    """
 
     collections: tuple
     done: int
     count: object = None
+    order: tuple = ()  # the bands in the order the loader reaches them; names band i when it has an i-th entry
     name = "Collecting"
     after = None
+    crossfades = False
 
     def start(self, shared):
-        n = len(self.collections or ())
-        if not n:
-            return _CollectingRun(self, None)
-        done = max(0, min(self.done, n - 1))  # as `screens.collecting` holds it
-        return _CollectingRun(self, (3 + done * min(19, 150 // n), 103, 22, 22))
+        return _CollectingRun(self, shared, isinstance(shared.get(SHOWN), Collecting))
 
 
 class _MenuRun:

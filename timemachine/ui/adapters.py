@@ -125,19 +125,34 @@ class DateModel:
         return bool(self.shows_available())
 
     def turn(self, part, steps):
-        """`part` is "y", "m" or "d". Clamped to 1..12, 1..31 and the archive's years, then the date is settled."""
+        """`part` is "y", "m" or "d". Month and day clamp to 1..12 and 1..31; the year steps over show-years. Then the
+        date is settled."""
         if part == "m":
             self.m = min(max(self.m + steps, 1), 12)
         elif part == "d":
             self.d = min(max(self.d + steps, 1), 31)
         elif part == "y":
-            self.y = min(max(self.y + steps, 0), self.last_year - self.first_year)
+            year = self._show_year(steps)
+            if year is None:
+                return  # no show-year left that way: the date and the show stay
+            self.y = year - self.first_year
         else:
             raise ValueError(part)
         previous = self.date
         self.shownum = 0
         self._update()
         self._skip_empty_dates(previous)
+
+    def _show_year(self, steps):
+        """The show-year `steps` detents away, or the last one that way when fewer are left; None when none is.
+        An empty current year counts as between show-years, so the next one in the direction turned is one step."""
+        years = sorted(self.snap.years)
+        here = self.date.year
+        if steps > 0:
+            first = bisect.bisect_right(years, here)
+            return years[min(first + steps - 1, len(years) - 1)] if first < len(years) else None
+        last = bisect.bisect_left(years, here) - 1
+        return years[max(last + steps + 1, 0)] if last >= 0 else None
 
     def set_date(self, date, shownum=0):
         self.m, self.d, self.y = date.month, date.day, date.year - self.first_year

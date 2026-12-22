@@ -1,0 +1,292 @@
+{
+"alternate_locations": {
+"servers": [
+{
+"server": "dn711009.ca.archive.org",
+"dir": "/0/items/daytrotter-thee-oh-sees"
+}
+],
+"workable": [
+{
+"server": "dn711009.ca.archive.org",
+"dir": "/0/items/daytrotter-thee-oh-sees"
+}
+]
+},
+"created": 1797787679,
+"d1": "dn801301.us.archive.org",
+"dir": "/0/items/daytrotter-thee-oh-sees",
+"files": [
+{
+"name": "4836742.mp3",
+"source": "original",
+"mtime": "1776671392",
+"size": "859621",
+"md5": "a62d0c7e2e7967d81bb770d4705c4edb",
+"crc32": "44055e0b",
+"sha1": "9f5c3219deba1cbcdfe23f25b59bbe8359985209",
+"format": "VBR MP3",
+"length": "20.74",
+"title": "Welcome to Daytrotter",
+"creator": "Thee Oh Sees",
+"album": "Daytrotter Studio 12/8/2009",
+"track": "1",
+"artist": "Thee Oh Sees",
+"genre": "None"
+},
+{
+"name": "4836742.png",
+"source": "derivative",
+"format": "PNG",
+"original": "4836742.mp3",
+"mtime": "1776671490",
+"size": "19582",
+"md5": "7d71df512930362f7e45effc5b6d331c",
+"crc32": "2cc245c9",
+"sha1": "5dac2aa3b5570fdb84d11bd8cd57af2a1bb62975"
+},
+{
+"name": "4836742_spectrogram.png",
+"source": "derivative",
+"format": "Spectrogram",
+"original": "4836742.mp3",
+"mtime": "1776671860",
+"size": "331463",
+"md5": "023062e28897b08f902d7412c904e326",
+"crc32": "8b65b492",
+"sha1": "9b950a93974284d3a4a2be319c48e91a2b81c4b8"
+},
+{
+"name": "4836743.mp3",
+"source": "original",
+"mtime": "1776671357",
+"size": "16411911",
+"md5": "c8c75a8f3baf609fb6d8680784a4199c",
+"crc32": "a4185368",
+"sha1": "e4f55d9ae2bbe40e69a7fb655d53f981c840466a",
+"format": "VBR MP3",
+"length": "409.55",
+"title": "Destroyed Fortress Reappears / Gold",
+"creator": "Thee Oh Sees",
+"album": "Daytrotter Studio 12/8/2009",
+"track": "2",
+"artist": "Thee Oh Sees",
+"genre": "None"
+},
+{
+"name": "4836743.png",
+"source": "derivative",
+"format": "PNG",
+"original": "4836743.mp3",
+"mtime": "1776671524",
+"size": "36099",
+"md5": "72ee0f1a91acbd974c374ccb8840f2f3",
+"crc32": "5be9a4a4",
+"sha1": "a4992e31b5806486e8496481eaae54d2b157ee5a"
+},
+{
+"name": "4836743_spectrogram.png",
+"source": "derivative",
+"format": "Spectrogram",
+"original": "4836743.mp3",
+"mtime": "1776671921",
+"size": "294360",
+"md5": "8e0cc0ec2f1f5a9e665ab0f95cf05058",
+"crc32": "4f05c4e2",
+"sha1": "b464743d4afa9ad67db210035b95239a59262416"
+},
+{
+"name": "4836744.mp3",
+"source": "original",
+"mtime": "1776671065",
+"size": "4953510",
+"md5": "bb60a361f0344818ee7d0f2ea8165385",
+"crc32": "7bea779b",
+"sha1": "d5dcfea2ec81f79afaad624388ea573b5d83fef3",
+"format": "VBR MP3",
+"length": "123.09",
+"title": "Mega Feast",
+"creator": "Thee Oh Sees",
+"album": "Daytrotter Studio 12/8/2009",
+"track": "3",
+"artist": "Thee Oh Sees",
+"genre": "None"
+},
+{
+"name": "4836744.png",
+"source": "derivative",
+"format": "PNG",
+"original": "4836744.mp3",
+"mtime": "1776671777",
+"size": "37198",
+"md5": "07497c0f326ec49c9fe7c70f237a4128",
+"crc32": "1f6a5174",
+"sha1": "98dc4b58455e5ac6b6ded05ef0f3203f45216288"
+},
+{
+"name": "4836744_spectrogram.png",
+"source": "derivative",
+"format": "Spectrogram",
+"original": "4836744.mp3",
+"mtime": "1776671960",
+"size": "305584",
+"md5": "ef72bc1201ab3f93aaf7e9107207344b",
+"crc32": "bff158ae",
+"sha1": "a3db46fed67ee7dca0f8b5269d42a022d8900bf3"
+},
+{
+"name": "4836745.mp3",
+"source": "original",
+"mtime": "1776424294",
+"size": "10214575",
+"md5": "9ca2e67f13cf670bdcb5aba042c21805",
+"crc32": "c6ecf8bd",
+"sha1": "f4d081f4fe44b22760fb9bd2685505c81c438553",
+"format": "VBR MP3",
+"length": "254.62",
+"title": "Ruby Go Home",
+"creator": "Thee Oh Sees",
+"album": "Daytrotter Studio 12/8/2009",
+"track": "4",
+"artist": "Thee Oh Sees",
+"genre": "None"
+},
+{
+"name": "4836745.png",
+"source": "derivative",
+"format": "PNG",
+"original": "4836745.mp3",
+"mtime": "1776671821",
+"size": "41502",
+"md5": "4e603a406bf3f0d5c47f560153bc1acf",
+"crc32": "fff0d9ed",
+"sha1": "9b355c3558fd0cd96b46407c1e5fa65f16fb3311"
+},
+{
+"name": "4836745_spectrogram.png",
+"source": "derivative",
+"format": "Spectrogram",
+"original": "4836745.mp3",
+"mtime": "1776671997",
+"size": "317026",
+"md5": "abb3e993962a46f5fd7a8d829189231b",
+"crc32": "bc0a438d",
+"sha1": "ee1cbb91028c4aa9ea28a36c02a66bcf39108b69"
+},
+{
+"name": "__ia_thumb.jpg",
+"source": "original",
+"mtime": "1776424167",
+"size": "19252",
+"md5": "8c73af93f70f4238505986909737ffd8",
+"crc32": "c04e9887",
+"sha1": "e2b6f5895bed76e76934d3499a8d1990625dcd5a",
+"format": "Item Tile"
+},
+{
+"name": "daytrotter-thee-oh-sees.jpg",
+"source": "original",
+"mtime": "1776424105",
+"size": "23577",
+"md5": "430a2af59c340d8439ce037c47e24600",
+"crc32": "51ec9cfb",
+"sha1": "8e1be2801d0352748057954984d3a70331f27c95",
+"format": "JPEG"
+},
+{
+"name": "daytrotter-thee-oh-sees_archive.torrent",
+"source": "metadata",
+"btih": "5a231fa5ee4257e0c772792afdb823b0e510a371",
+"mtime": "1782068033",
+"size": "5435",
+"md5": "217c56ab04ed993697e307dd0c9d4478",
+"crc32": "f2087d18",
+"sha1": "9cacc94909ed5408256e2fb35d816bc3af279645",
+"format": "Archive BitTorrent"
+},
+{
+"name": "daytrotter-thee-oh-sees_files.xml",
+"source": "original",
+"format": "Metadata",
+"md5": "ef55b99b56b1e0c5daf906c2907ad832",
+"summation": "md5"
+},
+{
+"name": "daytrotter-thee-oh-sees_meta.sqlite",
+"source": "original",
+"mtime": "1776671395",
+"size": "28672",
+"md5": "192c741ad1fd0058356c219644815be7",
+"crc32": "9aa5a55b",
+"sha1": "f0fbd6003caebd67d04c0a0c4e8e5ccaabde5ce3",
+"format": "Metadata"
+},
+{
+"name": "daytrotter-thee-oh-sees_meta.xml",
+"source": "original",
+"mtime": "1782068032",
+"size": "956",
+"md5": "08b453d0671dd61114f2bc1e672ce3cc",
+"crc32": "c187bd24",
+"sha1": "6d8194c32dd1963205232efc4276ed24152d868a",
+"format": "Metadata"
+},
+{
+"name": "daytrotter-thee-oh-sees_thumb.jpg",
+"source": "derivative",
+"format": "JPEG Thumb",
+"original": "daytrotter-thee-oh-sees.jpg",
+"mtime": "1776671460",
+"size": "10763",
+"md5": "a36fa7c780a7fad0e1eaa3e390b3bb79",
+"crc32": "a4030723",
+"sha1": "fe77eb12a6604d0962e07520c7b2daca082b4373"
+}
+],
+"files_count": 19,
+"item_last_updated": 1782068034,
+"item_size": 33911086,
+"metadata": {
+"identifier": "daytrotter-thee-oh-sees",
+"mediatype": "audio",
+"collection": [
+"hifidelity_potpourri",
+"hifidelity"
+],
+"creator": "Thee Oh sees",
+"date": "2009-12-08",
+"description": "thee oh sees live on daytrotter",
+"scanner": "Internet Archive HTML5 Uploader 1.7.0",
+"subject": [
+"Thee Oh Sees",
+"Oh sees",
+"OCS",
+"Osees",
+"Daytrotter",
+"Garage Rock"
+],
+"title": "Thee Oh Sees Daytrotter Session",
+"uploader": "notjohndwyer@gmail.com",
+"publicdate": "2026-04-17 11:08:44",
+"addeddate": "2026-04-17 11:08:44",
+"curation": "[curator]validator@archive.org[/curator][date]20260417110941[/date][comment]checked for malware[/comment]",
+"collection_added": "hifidelity"
+},
+"server": "dn801301.us.archive.org",
+"simplelists": {
+"solo_manifest": {
+"solo_manifest_dn801301": {
+"sys_changed_by": {
+"source": "task",
+"task_id": "5659589821"
+},
+"sys_last_changed": "2026-09-25 14:20:23.087471"
+}
+}
+},
+"solo": true,
+"uniq": 575217932,
+"workable_servers": [
+"dn801301.us.archive.org"
+]
+}

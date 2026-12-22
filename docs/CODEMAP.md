@@ -3,7 +3,7 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (758) root
+## . (818) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
@@ -22,7 +22,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `m78rpm.py`: the 78 rpm records version of the app
 - `Archivary.py`: shows, tapes, tracks; archive.org, phish.in, local, Plex; the tape pick and the id refresh
 - `artists.py`: the shipped artist list (`metadata/artists.json`) and the rules that keep or leave out an archive.org item; standard library only; reads nothing at import
-- `showdata.py`: recording kind, ranking, stars, venue line and track-title cleaning; standard library only
+- `showdata.py`: recording kind, ranking, stars, venue line (`title_place` takes it from a title when nothing else gives one) and track-title cleaning; standard library only
 - `GD.py`: mpv player for the box's own output
 - `sonos.py`: Sonos rooms and the Sonos player
 - `controls.py`: knobs, buttons, classic screen, date reader, state
@@ -110,7 +110,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (115)
+## test/ (129)
 
 - `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -122,6 +122,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_updater.py`: the updater on real git in temp folders, its units, the sudo rule and the installer, and the classic app's update screen
 - `test_updater_texts.py`: the screen text of each update state
 - `test_showdata.py`: kind, ranking, stars, venue line and title cleaning
+- `test_artists_fixes.py`: the year knob over show-years, the venue from a title, MP3-only tapes, Couldn't play, the Collecting row, the freeze bound and the reference-picture hashes
 - `test_artists.py`: the artist list, performer search, tag and filter, the tool, the Artist rows, names, start year, the years footer and the docs
 - `test_best_tape.py`: the pick on real records, the venue, the id refresh and its rollback
 - `test_best_tape_app.py`: the app's refresh thread, the Sonos wait, chips, Tapes rows and queue titles
@@ -137,8 +138,8 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_wifi_packaging.py`: `setup.py` packages, the `segno` pin, and the Wi-Fi doc strings
 - `wifi_fakes.py`: `FakeNmcli` and `FakeMachine`; not a test file
 - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
-- `fixtures/`: stored UI frames and the script that makes them; `best_tape/` holds real archive.org records and track titles (`gizz-table.json`, `gd1977-05-08.json`, `titles.json`); `artists_footer/` holds the top of two Dial pictures as they were before the new year bars
-- `reference/ui/` (74): reference pictures of the new screens, `screens/` (68 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
+- `fixtures/`: stored UI frames and the script that makes them; `best_tape/` holds real archive.org records and track titles (`gizz-table.json`, `gd1977-05-08.json`, `titles.json`); `artists_fixes/` holds archive.org records, the title table, the golden track lists and the reference hashes of the artists-fixes tests; `artists_footer/` holds the top of two Dial pictures as they were before the new year bars
+- `reference/ui/` (76): reference pictures of the new screens, `screens/` (70 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
 
 ## tools/ (6)
 
@@ -164,9 +165,9 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `MEMORY.md`: lessons from agent sessions
 - `init-workspace-flow-state.md`: working notes of the workspace setup
 
-## plans/ (480) Mason build records, one folder per feature
+## plans/ (526) Mason build records, one folder per feature
 
-- `test-harness/` (10), `sonos/` (19), `sonos-length/` (12), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20), `ui-render/` (19), `ui-app/` (22), `ui-menus/` (24), `ui-polish/` (13), `wifi-setup/` (20), `best-tape/` (23), `this-day/` (19), `show-end/` (11), `viz-scenes/` (82), `art-packs/` (20), `fix-pack/` (21), `artists/` (27): brief, spec, amendments, reviews, report, `validation/`
+- `test-harness/` (10), `sonos/` (19), `sonos-length/` (12), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20), `ui-render/` (19), `ui-app/` (22), `ui-menus/` (24), `ui-polish/` (13), `wifi-setup/` (20), `best-tape/` (23), `this-day/` (19), `show-end/` (11), `viz-scenes/` (82), `art-packs/` (20), `fix-pack/` (21), `artists/` (27), `artists-fixes/` (46): brief, spec, amendments, reviews, report, `validation/`
 - `init-workspace/` (1): the spec for these context docs
 - `ui-engine/design/` (63): the design package for all six UI builds; `SPEC.md`, reference code and pictures. Do not edit.
 

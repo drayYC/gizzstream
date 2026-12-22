@@ -290,11 +290,11 @@ class Controller:
         self._enter("loading")
         self._post(Boot(status="Loading shows", sub="Almost there"))
 
-    def on_collecting(self, collections, done, count=None):
+    def on_collecting(self, collections, done, count=None, order=()):
         if self.state in ("boot", "loading", "collecting"):
             if self.state != "collecting":
                 self._enter("collecting")
-            self._post(Collecting(tuple(collections), done, count))
+            self._post(Collecting(tuple(collections), done, count, tuple(order)))
 
     def on_loaded(self, model, saved_date=None, volume=None):
         """The archive is ready. The Dial opens on the saved show's date, and nothing plays. `volume` is the saved
@@ -678,6 +678,8 @@ class Controller:
             self._labels = self._labels_for("dial")  # the date may have changed to one with two tapes
         has = iso in m.snap.artists
         collection, venue = self.lookup(iso, m.shownum)
+        if not has and m.snap.bands() == 1:  # an empty date of a one-band Dial keeps that band's bars, name and dots
+            collection = next(iter(m.snap.artists.values()))[0]
         show = ShowView(collection, (m.m, m.d, m.y + m.first_year), venue if settled and has else "",
                         tapes=m.snap.tapes.get(iso, 1), bands=len(m.snap.artists.get(iso, ())))
         now_playing = self._view(self.clock()) if self._playing() else None
@@ -836,7 +838,23 @@ class Controller:
         d = datetime.date.fromisoformat(iso)
         text = f"{screens.MON[d.month - 1]} {d.day}, {d.year}"
         self._enter("cantplay")
-        self._post(Static("CantPlay", lambda: screens.notice("COULDN'T PLAY", text, "Press SELECT to try again")))
+        self._post(Static("CantPlay", lambda: screens.notice("COULDN'T PLAY", text, "SELECT tries again \u00b7 STOP goes back")))
+
+    def _leave_cant_play(self):
+        """Stop and Month: the Dial is left on the date that failed. `_cancel_load` clears `loading`, and with it the
+        date the failed load named, so the model is set first; a show that was playing before it keeps playing."""
+        if self.loading:
+            self.model.set_date(datetime.date.fromisoformat(self.loading.iso), self.loading.shownum)
+        self._cancel_load()
+        self._enter("dial")
+
+    def _cant_play_stop(self, e, now):
+        self._leave_cant_play()
+        self._post_dial(settled=True)
+
+    def _cant_play_month(self, e, now):
+        self._leave_cant_play()
+        self._menu_open(e, now)
 
     def _retry(self, e, now):
         if self.loading:
@@ -1904,7 +1922,7 @@ Controller.PRESS = {
                 "month": "_menu_open"},
     "paused": {"play_pause": "_toggle", "stop": "_stop", "ffwd": "_tap_skip", "rewind": "_tap_skip",
                "month": "_menu_open"},
-    "cantplay": {"select": "_retry"},
+    "cantplay": {"select": "_retry", "stop": "_cant_play_stop", "month": "_cant_play_month"},
     "ambient": {c: "_ambient_press" for c in CONTROLS},
     "notice": {c: "_notice_close" for c in CONTROLS},
     "sleep": {c: "_wake" for c in CONTROLS},

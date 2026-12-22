@@ -1,0 +1,29 @@
+{
+ "about": "The intended change put over v1-base-cases.json (the base's real results) for V1's planted pass: one passing test per requirement R1-R15 in the new file, the two new reference pictures' parity tests, and title_place in the adversarial-text test. Names follow spec section 3; the build's own names may differ.",
+ "passed": {
+  "test_artists_fixes": [
+   "test_r1_year_knob_moves_by_show_years",
+   "test_r2_footer_name_and_dots_stay_the_bands_on_an_empty_date",
+   "test_r3_title_is_scraped_and_kept",
+   "test_r4_title_place_table",
+   "test_r5_venue_precedence",
+   "test_r6_fields_v3_refresh",
+   "test_r7_tool_prints_the_venue_line",
+   "test_r8_mp3_only_tapes_get_tracks",
+   "test_r9_couldnt_play_stop_and_month",
+   "test_r10_map_track_kth_occurrence",
+   "test_r11_turning_record_never_stalls_over_half_a_second",
+   "test_r12_no_ghost_under_collecting",
+   "test_r13_collecting_steps_window_and_box",
+   "test_r14_only_the_allowed_pictures_change",
+   "test_r15_docs_say_fields_v3"
+  ],
+  "test_ui_screens": [
+   "test_screen_parity[S03b-collecting-many]",
+   "test_screen_parity[S03c-collecting-many-start]"
+  ],
+  "test_showdata": [
+   "test_adversarial_text__each_set_finishes_in_a_second[title_place]"
+  ]
+ }
+}

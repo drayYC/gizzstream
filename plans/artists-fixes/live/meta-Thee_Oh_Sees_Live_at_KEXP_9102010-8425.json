@@ -1,0 +1,178 @@
+{
+"alternate_locations": {
+"servers": [
+{
+"server": "dn710704.ca.archive.org",
+"dir": "/0/items/Thee_Oh_Sees_Live_at_KEXP_9102010-8425"
+}
+],
+"workable": [
+{
+"server": "dn710704.ca.archive.org",
+"dir": "/0/items/Thee_Oh_Sees_Live_at_KEXP_9102010-8425"
+}
+]
+},
+"created": 1797787679,
+"d1": "dn601701.us.archive.org",
+"dir": "/0/items/Thee_Oh_Sees_Live_at_KEXP_9102010-8425",
+"files": [
+{
+"name": "Thee_Oh_Sees_-_Crack_In_Your_Eye_Live__KEXP.mp3",
+"source": "original",
+"format": "VBR MP3",
+"length": "293.38",
+"mtime": "1317351210",
+"size": "11738494",
+"md5": "bd6909a997a5f351c2b13c98cde3aa37",
+"crc32": "fade3069",
+"sha1": "75eb02fd3db91c1edcdf21189dee326069207dd4",
+"height": "0",
+"width": "0",
+"title": "Crack In Your Eye (Live @ KEXP)",
+"artist": "Thee Oh Sees",
+"track": "0",
+"album": "Thee Oh Sees Live at KEXP 9/10/2010",
+"genre": "Rock",
+"external-identifier": "urn:acoustid:93aab633-3ada-4894-ad17-94259a9b28ca",
+"external-identifier-match-date": "acoustid:2019-03-21T23:22:00Z"
+},
+{
+"name": "Thee_Oh_Sees_-_Crack_In_Your_Eye_Live__KEXP.ogg",
+"source": "derivative",
+"format": "Ogg Vorbis",
+"original": "Thee_Oh_Sees_-_Crack_In_Your_Eye_Live__KEXP.mp3",
+"mtime": "1317359229",
+"size": "2902909",
+"md5": "cab631d38a3a0cda67b9263fe2f9e22a",
+"crc32": "fc0681f4",
+"sha1": "5c50fe62cdec5a99aab1be2c72d53d916150e224",
+"length": "289.2",
+"height": "0",
+"width": "0"
+},
+{
+"name": "Thee_Oh_Sees_-_Crack_In_Your_Eye_Live__KEXP.png",
+"source": "derivative",
+"format": "PNG",
+"original": "Thee_Oh_Sees_-_Crack_In_Your_Eye_Live__KEXP.mp3",
+"mtime": "1415834754",
+"size": "10693",
+"md5": "1f1ccfa865601a491f59afe823c1a737",
+"crc32": "581ae726",
+"sha1": "31d81ff4711b664523ceb0c3da2566b32b8a61bd"
+},
+{
+"name": "Thee_Oh_Sees_Live_at_KEXP_9102010-8425.jpg",
+"source": "original",
+"format": "JPEG",
+"mtime": "1329456788",
+"size": "105658",
+"md5": "6b88cfc15961b245ba7e3a84aef9839b",
+"crc32": "ab03dd66",
+"sha1": "ced0d71a9371e12ac7682b9dabfc18196823cf5d",
+"rotation": "0"
+},
+{
+"name": "Thee_Oh_Sees_Live_at_KEXP_9102010-8425.jpg_meta.txt",
+"source": "original",
+"format": "Metadata",
+"mtime": "1329456788",
+"size": "342",
+"md5": "9ce15401b9253d4d53259df2c42fe062",
+"crc32": "5d87ba23",
+"sha1": "ce65581fe7777132efd919d23a57b9dcc109a8c9"
+},
+{
+"name": "Thee_Oh_Sees_Live_at_KEXP_9102010-8425_archive.torrent",
+"source": "metadata",
+"btih": "e1ff723611d54921ad5edb3523dad10b2493ca84",
+"mtime": "1463646069",
+"size": "3077",
+"md5": "bff72a4e90c675f6e9d0f2bba44f549b",
+"crc32": "a19ee242",
+"sha1": "9051c5a4c6023331504748a40bedafebe7c35d57",
+"format": "Archive BitTorrent"
+},
+{
+"name": "Thee_Oh_Sees_Live_at_KEXP_9102010-8425_files.xml",
+"source": "original",
+"format": "Metadata",
+"md5": "39d0f2ae09df5f9dbb1fecf8fddf30a3",
+"summation": "md5"
+},
+{
+"name": "Thee_Oh_Sees_Live_at_KEXP_9102010-8425_meta.xml",
+"source": "original",
+"format": "Metadata",
+"mtime": "1463646068",
+"size": "1097",
+"md5": "35cb05c39abdd04de658638624df81ca",
+"crc32": "4d292a0c",
+"sha1": "2d93e76f466ce90b4b58b8bf2091858a2f46a60d"
+},
+{
+"name": "Thee_Oh_Sees_Live_at_KEXP_9102010-8425_thumb.jpg",
+"source": "derivative",
+"format": "JPEG Thumb",
+"original": "Thee_Oh_Sees_Live_at_KEXP_9102010-8425.jpg",
+"mtime": "1415834694",
+"size": "4041",
+"md5": "9611afb602cd0d511270a070ddf002c6",
+"crc32": "809ae5a1",
+"sha1": "432bb983a746038d3f62b7a5310e52e737c7b129"
+},
+{
+"name": "__ia_thumb.jpg",
+"source": "original",
+"mtime": "1544561134",
+"size": "15047",
+"md5": "1ffa950711ba52087549551e4c8606f5",
+"crc32": "5a0db18c",
+"sha1": "29823bde8a150c54c1cabc9f1ad8eae8c94c2efe",
+"format": "Item Tile",
+"rotation": "0"
+}
+],
+"files_count": 10,
+"item_last_updated": 1721847301,
+"item_size": 14781358,
+"metadata": {
+"description": "<p><span style=\"font-family:Arial;font-size:x-small;\">Bay Area    rockers Thee Oh Sees perform live from the Doug Fir Lounge as part of    KEXP's 2010 MFNW broadcast.</span></p>",
+"creator": [
+"Thee Oh Sees",
+"Thee Oh Sees"
+],
+"title": "Thee Oh Sees Live at KEXP 9/10/2010",
+"source": "http://freemusicarchive.org/music/Thee_Oh_Sees/Thee_Oh_Sees_Live_at_KEXP_9102010/",
+"artistUrl": "http://freemusicarchive.org/music/Thee_Oh_Sees/",
+"date": "2010-09-10",
+"artist_website": "http://www.myspace.com/ohsees",
+"licenseurl": "http://freemusicarchive.org/FMA_License",
+"mediatype": "audio",
+"collection": "freemusicarchive",
+"identifier": "Thee_Oh_Sees_Live_at_KEXP_9102010-8425",
+"uploader": "jake@archive.org",
+"addeddate": "2011-09-30 05:02:38",
+"publicdate": "2011-09-30 05:07:28",
+"boxid": "OL100020508",
+"backup_location": "ia903703_17"
+},
+"server": "dn601701.us.archive.org",
+"simplelists": {
+"solo_manifest": {
+"solo_manifest_dn601701": {
+"sys_changed_by": {
+"source": "task",
+"task_id": "5620881350"
+},
+"sys_last_changed": "2026-09-09 23:51:04.527499"
+}
+}
+},
+"solo": true,
+"uniq": 1405143827,
+"workable_servers": [
+"dn601701.us.archive.org"
+]
+}

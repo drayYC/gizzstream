@@ -44,7 +44,7 @@ def real_date(file, collection, date, set_data):
 
 def test_scrape_fields__venue_and_coverage_in_and_lineage_out():
     fields = A.IATapeDownloader().parms["fields"].split(",")
-    assert "venue" in fields and "coverage" in fields
+    assert "venue" in fields and "coverage" in fields and "title" in fields
     assert "lineage" not in fields
 
 
@@ -56,6 +56,13 @@ def test_tape__keeps_the_scraped_fields(set_data):
     assert t.num_favorites == 293
     assert t.kind == showdata.MATRIX
     assert (t.avg_rating, t.num_reviews) == (4.91, 35)
+
+
+def test_tape__keeps_the_scraped_title_cut_at_200_characters(set_data):
+    rec = dict(load("gd1977-05-08.json")[0], title="Grateful Dead Live at Barton Hall on 1977-05-08")
+    assert make_tape(rec, set_data).scraped_title == "Grateful Dead Live at Barton Hall on 1977-05-08"
+    assert len(make_tape(dict(rec, title="x" * 500), set_data).scraped_title) == 200
+    assert make_tape({k: v for k, v in rec.items() if k != "title"}, set_data).scraped_title == ""
 
 
 def test_tape__an_old_file_record_loads_unrated_and_classified_by_identifier(set_data):
