@@ -1,22 +1,30 @@
 """
-Favorites: the store on the card, the tapes built from a saved page, and what of a tape is copied.
+Favorites: the store on the card, the tapes built from a saved page, and the thread that copies them.
 
 Importing this module starts no thread and makes no folder.
 """
+import contextlib
 import copy
+import errno
 import functools
 import hashlib
+import http.client
 import json
 import logging
 import math
 import os
 import re
 import shutil
+import socket
+import ssl
 import stat
+import sys
 import threading
 import time
 import urllib.parse
 from typing import NamedTuple, Optional
+
+import requests
 
 from timemachine import Archivary
 
@@ -49,13 +57,16 @@ def read_page(kind, path):
             page = json.load(stream)
     except (OSError, ValueError):
         return None
+    return page if _good_page(kind, page) else None
+
+
+def _good_page(kind, page):
     if not isinstance(page, dict):
-        return None
+        return False
     if kind == "gd":
-        return page if isinstance(page.get("files"), list) else None
+        return isinstance(page.get("files"), list)
     data = page.get("data")
-    good = "total_pages" in page and isinstance(data, dict) and isinstance(data.get("tracks"), list)
-    return page if good else None
+    return "total_pages" in page and isinstance(data, dict) and isinstance(data.get("tracks"), list)
 
 
 def build_tape(kind, record, band, venue, dbpath, page_path=None):
@@ -95,7 +106,11 @@ def _seconds(value):
 
 
 def _source_name(url):
-    name = urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1])
+    try:
+        path = urllib.parse.urlsplit(url).path
+    except ValueError:  # one bad address must not cost the show its plan; the copier refuses the file
+        path = url
+    name = urllib.parse.unquote(path.rsplit("/", 1)[-1])
     return name if os.path.splitext(name)[1] else name + ".mp3"
 
 
@@ -813,3 +828,393 @@ class Store:
         with self._lock:
             self._partial.pop(entry.folder, None)
             self._skipped[entry.folder] = streams
+
+# --- the copier ------------------------------------------------------------------------
+
+CHUNK = 64 * 1024
+CARD_RESERVE = 2_000_000_000  # bytes of the card that copying leaves free
+FIRST_WAIT, LONGEST_WAIT = 5, 600  # seconds between tries, doubling
+CONNECT_TIMEOUT, READ_TIMEOUT = 10, 30  # seconds; the second is per read, not for a whole file
+MAX_REDIRECTS = 5
+MAX_PAGE = 32 * 1024 * 1024  # bytes of an item page, which is held in memory
+WRONG_LENGTHS = 3  # of one file, before it is left alone
+REPORT_EVERY = 1.0  # seconds between messages that only move a percentage
+NICE = 10
+REDIRECTS = (301, 302, 303, 307, 308)
+TRY_LATER = (408, 425, 429)  # and any 5xx
+
+
+class _Stopped(Exception):
+    pass
+
+
+class _Lost(Exception):
+    """No answer for now: the same request is worth making again."""
+
+
+class _Refused(Exception):
+    """An answer, or an address, that will be no better until the next start."""
+
+
+class _WrongLength(Exception):
+    pass
+
+
+class _Full(Exception):
+    pass
+
+
+def _lower_priority():
+    """Of the calling thread only. Linux keeps a nice value per thread; elsewhere it is the whole program's."""
+    if sys.platform.startswith("linux"):
+        try:
+            os.nice(NICE)
+        except OSError as error:
+            _log("lowering the priority", error)
+
+
+def _content_length(response):
+    """The length the server declared, in bytes, or None. A chunked body has none."""
+    value = response.getheader("Content-Length", "")
+    return int(value) if not response.chunked and value.isascii() and value.isdigit() else None
+
+
+class Copier:
+    """Copies the favorites of `store` to the card, one file at a time, on one thread.
+
+    `post` takes `("favorites", rows)` and is called from that thread. Only addresses with `scheme`, and
+    with `host` when one is given, are requested. `archive` and `phish` are the origins of the two sites.
+    `clock` is in seconds, `free()` is the card's free bytes, and `wait(seconds)` returns after that time
+    (None: no limit) or as soon as `wake` or `stop` is called.
+    """
+
+    def __init__(self, store, post, *, scheme="https", host=None, archive="https://archive.org",
+                 phish="https://phish.in", clock=time.monotonic, wait=None, free=None):
+        self.store = store
+        self._post = post
+        self._scheme, self._host = scheme, host
+        self._archive, self._phish = archive, phish
+        self._clock = clock
+        self._wake = threading.Event()
+        self._wait = self._wake.wait if wait is None else wait
+        self._free = (lambda: shutil.disk_usage(store.root).free) if free is None else free
+        self._stop = threading.Event()
+        self._thread = None
+        self._lock = threading.Lock()  # covers _socket, which `stop` shuts from another thread
+        self._socket = None
+        self._tls = None
+        self._delay = FIRST_WAIT
+        self._wrong = {}  # (folder, card): wrong lengths seen
+        self._rows, self._states, self._reported = (), [], -math.inf
+
+    # --- the thread ---
+
+    def start(self):
+        if self._thread is None and not self._stop.is_set():
+            self._thread = threading.Thread(target=self._main, name="fav-copier", daemon=True)
+            self._thread.start()
+
+    def _main(self):
+        _lower_priority()
+        self.run()
+
+    def wake(self):
+        """Look at the store again now: call it after a save, a remove and `Store.held`."""
+        self._wake.set()
+
+    def stop(self, timeout=2.0):
+        """End the thread, waiting at most `timeout` seconds. A connection still being made is not cut short."""
+        self._stop.set()
+        with self._lock:
+            if self._socket is not None:
+                # Closing does not wake a thread blocked in a read; shutting down does. The plain socket's
+                # method, as an SSL socket's own also drops the state that the reading thread is using.
+                with contextlib.suppress(OSError):
+                    socket.socket.shutdown(self._socket, socket.SHUT_RDWR)
+        self._wake.set()
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(timeout)
+
+    def run(self):
+        """The thread's loop; returns after `stop`."""
+        while not self._stop.is_set():
+            self._wake.clear()
+            entry = None
+            try:
+                self._report()
+                entry = self.store.next_show()
+                if entry is None:
+                    self._pause(None)
+                elif entry.files is None or (entry.stream_only and entry.offline is None):
+                    self._plan(entry)
+                else:
+                    self._copy(entry, next(f for f in entry.files if not f.done and not f.refused))
+            except _Stopped:
+                break
+            except _Lost as error:
+                _log("no answer, trying again", error.__cause__ or error)
+                self._back_off()
+            except _Full:
+                if self.store.current(entry) is not None:
+                    self.store.set_full(entry)
+            except Exception as error:
+                if self._stop.is_set():
+                    break
+                try:
+                    current = entry is not None and self.store.current(entry) is not None
+                    if isinstance(error, OSError) and error.errno == errno.ENOSPC and current:
+                        self.store.set_full(entry)
+                        continue
+                    _log("copying a show", error)
+                    if current:
+                        self.store.skip(entry)
+                except Exception as second:
+                    _log("passing a show over", second)
+                self._pause(FIRST_WAIT)  # whatever failed must not spin
+
+    def _pause(self, seconds):
+        if not self._stop.is_set():
+            self._wait(seconds)
+
+    def _back_off(self):
+        self._pause(self._delay)
+        self._delay = min(self._delay * 2, LONGEST_WAIT)
+
+    def _check_stop(self):
+        if self._stop.is_set():
+            raise _Stopped()
+
+    def _report(self):
+        rows = self.store.rows()
+        if rows == self._rows:
+            return
+        now = self._clock()
+        states = [(r.band, r.iso, r.state) for r in rows]
+        if states == self._states and now - self._reported < REPORT_EVERY:
+            return
+        self._rows, self._states, self._reported = rows, states, now
+        self._post(("favorites", rows))
+
+    # --- what to copy ---
+
+    def _tape(self, entry, record, offline=False):
+        """A tape of the copier's own with its page at hand, so that reading its tracks uses no network."""
+        saved_page = None if offline else self.store.page_path(entry)
+        tape = build_tape(
+            entry.kind, copy.deepcopy(record), entry.band, entry.venue, self.store.dbpath, saved_page
+        )
+        if tape.page is None:
+            tape.page = self._fetch_page(entry.kind, tape)
+        return tape
+
+    def _keep_saved_page(self, entry):
+        """The saved tape, its page now in the show's folder."""
+        tape = self._tape(entry, entry.record)
+        if read_page(entry.kind, self.store.page_path(entry)) is None:
+            self.store.put_page(entry, tape.page)  # before the tracks are read, which changes the page
+        return tape
+
+    def _plan(self, entry):
+        if not entry.stream_only:
+            try:
+                tape = self._keep_saved_page(entry)
+            except _Refused as error:
+                _log("a page was refused", error)
+                if self.store.current(entry) is not None:  # or saving it again would find it passed over
+                    self.store.skip(entry)
+                return
+            self.store.set_plan(entry, copy_plan(tape))
+            return
+        with contextlib.suppress(_Refused):  # the offline tape can be copied without it
+            self._keep_saved_page(entry)
+        for index, record in enumerate(entry.candidates):
+            try:
+                tape = self._tape(entry, record, offline=True)
+                page = copy.deepcopy(tape.page)
+                plan = copy_plan(tape)
+            except (_Lost, _Stopped):
+                raise
+            except Exception as error:
+                _log("passing over an offline tape", error)
+                continue
+            if plan:
+                # The page goes first: a chosen tape must never sit beside another tape's page.
+                self.store.put_page(entry, page, offline=True)
+                if self.store.set_offline(entry, index) is not None:
+                    self.store.set_plan(entry, plan)
+                return
+        if self.store.current(entry) is not None:
+            self.store.skip(entry, streams=True)
+
+    # --- one file ---
+
+    def _copy(self, entry, f):
+        self._room(entry.files)
+        url = f.url
+        if entry.kind == "gd":
+            identifier = entry.identifier if entry.offline is None else entry.candidates[entry.offline]["identifier"]
+            item, name = urllib.parse.quote(identifier, safe=""), urllib.parse.quote(f.name)
+            url = f"{self._archive}/download/{item}/{name}"
+        key = (entry.folder, f.card)
+        try:
+            size = self._download(entry, f, url)
+        except _Refused as error:
+            _log("a file was refused", error)
+            self.store.refuse_file(entry, f.card)
+            return
+        except _WrongLength as error:
+            self._wrong[key] = self._wrong.get(key, 0) + 1
+            _log("a file came at the wrong length", error)
+            if self._wrong[key] < WRONG_LENGTHS:
+                self._back_off()
+            else:
+                del self._wrong[key]
+                self.store.refuse_file(entry, f.card)
+            return
+        if size is not None and self.store.commit_file(entry, f.card, size):
+            self._delay = FIRST_WAIT
+            self._wrong.pop(key, None)
+
+    def _room(self, files, card=None, size=None):
+        """Raise _Full unless what is still to come of `files` leaves the reserve; `size` is that of `card`."""
+        to_come = sum((size if f.card == card else f.size) or 0 for f in files if not f.done and not f.refused)
+        if self._free() - to_come < CARD_RESERVE:
+            raise _Full()
+
+    def _download(self, entry, f, url):
+        """Write `url` to the part file of `f`, whole and synced; its size, or None once the show is removed."""
+        with self._get(url, {}) as response:
+            declared = _content_length(response)
+            if not declared:
+                raise _WrongLength()
+            self._room(entry.files, f.card, declared)
+            path = self.store.part_path(entry, f.card)
+            if path is None:
+                if self.store.current(entry) is not None:
+                    raise OSError("no folder for the show")
+                return None
+            written = 0
+            with open(path, "wb") as out:
+                while written <= declared:
+                    piece = self._read(response)
+                    if not piece:
+                        break
+                    if self.store.current(entry) is None:
+                        return None
+                    out.write(piece)
+                    written += len(piece)
+                    self.store.progress(entry, written)
+                    # The first piece turns "waiting" into "saving".
+                    if written == len(piece) or self._clock() - self._reported >= REPORT_EVERY:
+                        self._report()
+                if written != declared:
+                    raise _WrongLength()
+                out.flush()
+                os.fsync(out.fileno())
+        return declared
+
+    # --- requests ---
+
+    def _fetch_page(self, kind, tape):
+        if kind == "gd":
+            url, headers = f"{self._archive}/metadata/{urllib.parse.quote(tape.identifier, safe='')}", {}
+        else:
+            url, headers = f"{self._phish}/api/v1/shows/{urllib.parse.quote(tape.date, safe='')}", tape.headers
+        body = bytearray()
+        with self._get(url, headers) as response:
+            declared = _content_length(response)
+            while True:
+                piece = self._read(response)
+                if not piece:
+                    break
+                body += piece
+                if len(body) > MAX_PAGE:
+                    raise _Refused()
+        if declared is not None and len(body) < declared:
+            raise _Lost()
+        try:
+            page = json.loads(body)
+        except ValueError:
+            raise _Refused() from None
+        if not _good_page(kind, page):
+            raise _Refused()
+        self._delay = FIRST_WAIT
+        return page
+
+    @contextlib.contextmanager
+    def _get(self, url, headers):
+        """The 200 response for `url`. Every address is checked before it is opened, redirects included.
+
+        `headers` can hold a key, so they go only to the server of the first address.
+        """
+        first = None
+        for _ in range(MAX_REDIRECTS + 1):
+            parts = self._parts(url)
+            first = first or parts.netloc
+            connection, response = self._connection(parts), None
+            try:
+                response = self._send(connection, parts, headers if parts.netloc == first else {})
+                if response.status == 200:
+                    yield response
+                    return
+                if response.status in TRY_LATER or response.status >= 500:
+                    raise _Lost()
+                location = response.getheader("Location")
+                if response.status not in REDIRECTS or not location:
+                    raise _Refused()
+                url = urllib.parse.urljoin(url, location)
+            finally:
+                with self._lock:
+                    self._socket = None
+                if response is not None:
+                    response.close()
+                connection.close()
+        raise _Refused()
+
+    def _parts(self, url):
+        try:
+            parts = urllib.parse.urlsplit(url)
+            parts.port  # raises on a port that is not a number
+        except ValueError:
+            raise _Refused() from None
+        if parts.scheme != self._scheme or not parts.hostname or self._host not in (None, parts.hostname):
+            raise _Refused()
+        return parts
+
+    def _connection(self, parts):
+        if parts.scheme != "https":
+            return http.client.HTTPConnection(parts.hostname, parts.port or 80, timeout=CONNECT_TIMEOUT)
+        if self._tls is None:
+            self._tls = ssl.create_default_context(cafile=requests.certs.where())
+        return http.client.HTTPSConnection(
+            parts.hostname, parts.port or 443, timeout=CONNECT_TIMEOUT, context=self._tls
+        )
+
+    def _send(self, connection, parts, headers):
+        target = requests.utils.requote_uri((parts.path or "/") + ("?" + parts.query if parts.query else ""))
+        headers = {**headers, "Accept-Encoding": "identity", "User-Agent": requests.utils.default_user_agent()}
+        try:
+            connection.connect()
+            with self._lock:
+                self._check_stop()
+                self._socket = connection.sock
+            connection.sock.settimeout(READ_TIMEOUT)
+            connection.request("GET", target, headers=headers)
+            return connection.getresponse()
+        except http.client.InvalidURL:
+            raise _Refused() from None
+        except (OSError, http.client.HTTPException) as error:
+            # Ahead of ValueError: a certificate error is both, and may pass.
+            self._check_stop()
+            raise _Lost() from error
+        except ValueError:  # a header value that cannot be sent
+            raise _Refused() from None
+
+    def _read(self, response):
+        try:
+            piece = response.read(CHUNK)
+        except (OSError, http.client.HTTPException) as error:
+            self._check_stop()
+            raise _Lost() from error
+        self._check_stop()  # a shut socket reads as the end of the file
+        return piece

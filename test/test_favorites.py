@@ -10,17 +10,21 @@ The harness, for every test here:
 - `make_tape(page, identifier)`: a real, unloaded GDTape. With `page` it is in the item cache; with None
   the tape fetches it from `tape.url_metadata` (set that to the fake's address).
 """
+import errno
 import hashlib
+import http.client
 import http.server
 import ipaddress
 import json
 import logging
 import os
 import shutil
+import socket
 import socketserver
 import subprocess
 import sys
 import threading
+import time
 import types
 import urllib.parse
 from pathlib import Path
@@ -1476,3 +1480,666 @@ def test_r19_saving_and_removing_beside_a_copy_keeps_the_index_whole(open_store,
     thread.join(10)
     assert not thread.is_alive() and not failures
     assert open_store().fully_saved(store.find(BAND, ISO)) and len(index_of(store_root)["entries"]) == 1
+
+
+# --- the copier ---
+
+RESERVE = 2_000_000_000
+SHOW_BYTES = 4 * SIZE  # the four MP3s of a fixture page
+OTHER = "2001-02-04"
+
+
+class Rig:
+    """A store and copiers on the fake archive. `run` copies on the test's own thread until there is
+    nothing left to do; no wait is real, each one is listed in `waits` and moves the fake clock."""
+
+    def __init__(self, store, fake, clock):
+        self.store, self.fake, self.clock = store, fake, clock
+        self.posts = []  # (time, rows)
+        self.waits = []
+        self.free = RESERVE + 10 ** 9
+        self.on_wait = lambda: None
+        self.limit = 30  # waits, after which a copier that would go on for ever is stopped
+        self.running = None
+
+    def copier(self, **changes):
+        args = dict(scheme="http", host="127.0.0.1", archive=self.fake.base, phish=self.fake.base, clock=self.clock,
+                    wait=self._wait, free=lambda: self.free)
+        args.update(changes)
+        self.running = favorites.Copier(self.store, self._post, **args)
+        return self.running
+
+    def run(self, **changes):
+        self.copier(**changes).run()
+
+    def _post(self, message):
+        assert message[0] == "favorites"
+        self.posts.append((self.clock(), message[1]))
+
+    def _wait(self, seconds):
+        if seconds is None:
+            self.running.stop()
+            return
+        self.waits.append(seconds)
+        self.clock.sleep(seconds)
+        self.on_wait()
+        if len(self.waits) >= self.limit:
+            self.running.stop()
+
+    def save(self, identifier="gd.one", date=ISO, page="flac", serve=True, **how):
+        cache = Path(self.store.dbpath)
+        entry = self.store.save(cached_tape(cache, identifier, date, **how, page=page), "Test Hall")
+        if serve:
+            self.fake.serve_item(identifier, page_of("flac"))
+        return entry
+
+    def asked(self, prefix="/download/"):
+        return [path[len(prefix):] for _, path, _ in self.fake.requests if path.startswith(prefix)]
+
+
+@pytest.fixture
+def rig(open_store, fake_archive, clock):
+    return Rig(open_store(), fake_archive, clock)
+
+
+def mp3s(identifier="gd.one"):
+    return [f"{identifier}/flac-t0{n}.mp3" for n in (1, 2, 3, 4)]
+
+
+def reply(rig, n, identifier="gd.one", body=b"x" * SIZE, **how):
+    """Change what the n-th MP3 of a show answers."""
+    rig.fake.file(identifier, f"flac-t0{n}.mp3", body, **how)
+
+
+def https_to_fake(monkeypatch, fake):
+    """Connect every https address to the fake, so the copier runs with the scheme it has on the box."""
+    port = int(fake.base.rsplit(":", 1)[1])
+    monkeypatch.setattr(favorites.Copier, "_connection",
+                        lambda self, parts: http.client.HTTPConnection("127.0.0.1", port, timeout=2))
+
+
+def save_phish(rig, addresses=None):
+    """The phish favorite, its page in the item cache; by default its four files are on the fake."""
+    page = page_of("phish")
+    if addresses is None:
+        addresses = [f"{rig.fake.base}/audio/{n}.mp3" for n in range(4)]
+        for n in range(4):
+            rig.fake.replies[f"/audio/{n}.mp3"] = dict(body=b"x" * SIZE)
+    for track, address in zip(page["data"]["tracks"], addresses):
+        track["mp3"] = address
+    tape = favorites.build_tape("phishin", PHISH_RECORD, "Phish", "", rig.store.dbpath)
+    write_page(tape.meta_path, page)
+    return rig.store.save(tape, "Hampton, VA"), page
+
+
+def test_r21_shows_are_copied_one_file_at_a_time_in_the_order_saved(rig, store_root):
+    rig.save("gd.two", OTHER)
+    rig.save("gd.one")
+    rig.run()
+    assert rig.asked() == mp3s("gd.two") + mp3s("gd.one") and rig.waits == []
+    assert states(rig.store) == [("saved", 0), ("saved", 0)]
+    assert names(folder_of(store_root)) == ["001.mp3", "002.mp3", "003.mp3", "004.mp3", "page.json"]
+    assert (folder_of(store_root) / "001.mp3").read_bytes() == b"x" * SIZE
+
+
+def test_r21_a_save_asks_for_nothing_and_the_copier_fetches_a_page_the_cache_lacks(rig, store_root):
+    entry = rig.save(page=None)
+    assert rig.fake.requests == [] and not (folder_of(store_root) / "page.json").exists()
+    rig.run()
+    assert rig.asked("/metadata/") == ["gd.one"] and rig.store.fully_saved(entry)
+    assert json.loads((folder_of(store_root) / "page.json").read_text()) == page_of("flac")
+
+
+def test_r21_no_request_and_no_read_holds_the_stores_lock(rig, monkeypatch):
+    rig.save(page=None)
+    held = []
+    answer, read = rig.fake._answer, favorites.Copier._read
+
+    def spy_answer(handler):
+        held.append(rig.store._lock.locked())
+        answer(handler)
+
+    def spy_read(copier, response):
+        held.append(rig.store._lock.locked())
+        return read(copier, response)
+
+    rig.fake._answer = spy_answer
+    monkeypatch.setattr(favorites.Copier, "_read", spy_read)
+    rig.run()
+    assert len(held) > 10 and not any(held)
+
+
+def test_r21_the_thread_is_a_daemon_named_fav_copier_woken_by_wake_and_ended_by_stop(rig):
+    saved = threading.Event()
+
+    def post(message):
+        if message[1][0].state == "saved":
+            saved.set()
+
+    copier = favorites.Copier(rig.store, post, scheme="http", host="127.0.0.1", archive=rig.fake.base,
+                              free=lambda: rig.free)
+    copier.start()
+    thread = copier._thread
+    assert (thread.name, thread.daemon) == ("fav-copier", True)
+    rig.save()
+    copier.wake()
+    assert saved.wait(1)
+    copier.stop()
+    assert not thread.is_alive() and "fav-copier" not in [t.name for t in threading.enumerate()]
+
+
+def test_r21_stop_ends_a_copy_that_is_waiting_in_a_read(rig, store_root):
+    rig.save()
+    reply(rig, 1, body=b"x" * 200_000, hold=threading.Event())  # half is sent, then nothing
+    saving = threading.Event()
+
+    def post(message):
+        if message[1][0].state == "saving":  # the first piece is in, so the next read waits for the server
+            saving.set()
+
+    copier = favorites.Copier(rig.store, post, scheme="http", host="127.0.0.1", archive=rig.fake.base,
+                              free=lambda: rig.free)
+    copier.start()
+    assert saving.wait(1)
+    began = time.monotonic()
+    copier.stop()
+    assert time.monotonic() - began < 1 and not copier._thread.is_alive()
+    assert "001.mp3" not in names(folder_of(store_root))
+
+
+def test_r21_stop_ends_a_wait_between_tries(rig):
+    rig.save()
+    reply(rig, 1, status=503)
+    asked = threading.Event()
+    answer = rig.fake._answer
+
+    def spy(handler):
+        answer(handler)
+        asked.set()
+
+    rig.fake._answer = spy
+    copier = favorites.Copier(rig.store, lambda message: None, scheme="http", host="127.0.0.1",
+                              archive=rig.fake.base, free=lambda: rig.free)
+    copier.start()
+    assert asked.wait(1)
+    copier.stop()
+    assert not copier._thread.is_alive()
+
+
+def test_r21_a_stopped_copier_does_not_start(rig):
+    copier = rig.copier()
+    copier.stop()
+    copier.start()
+    assert copier._thread is None
+
+
+@pytest.mark.parametrize("platform, calls", [("linux", [10]), ("darwin", [])])
+def test_r21_the_thread_lowers_its_own_priority_where_that_is_per_thread(rig, monkeypatch, platform, calls):
+    niced = []
+    monkeypatch.setattr(favorites.sys, "platform", platform)
+    monkeypatch.setattr(favorites.os, "nice", niced.append)
+    favorites._lower_priority()
+    assert niced == calls
+
+
+def test_r22_names_are_percent_encoded_and_no_compression_is_asked_for(rig):
+    page = page_of("flac")
+    mp3 = [f for f in page["files"] if f["format"] == "VBR MP3"]
+    for f, name in zip(mp3, ["a b.mp3", "c#d?.mp3", "100%.mp3", "caf\u00e9.mp3"]):
+        f["name"] = name
+        rig.fake.file("gd.one", name, b"x" * SIZE)
+    write_page(cached_tape(Path(rig.store.dbpath), page=None).meta_path, page)
+    entry = rig.save(page=None, serve=False)
+    rig.run()
+    assert rig.asked() == ["gd.one/a%20b.mp3", "gd.one/c%23d%3F.mp3", "gd.one/100%25.mp3", "gd.one/caf%C3%A9.mp3"]
+    assert rig.store.fully_saved(entry)
+    assert {headers["Accept-Encoding"] for _, _, headers in rig.fake.requests} == {"identity"}
+
+
+def test_r22_an_address_that_is_not_https_is_refused_with_no_request(rig):
+    entry, _ = save_phish(rig, ["file:///etc/passwd", "http://phish.in/a.mp3", "ftp://phish.in/b", "https://[bad"])
+    rig.run(scheme="https", host=None)
+    assert rig.fake.requests == [] and rig.waits == []  # the harness also refuses any look-up
+    assert [f.refused for f in rig.store.current(entry).files] == [True] * 4
+
+
+def test_r22_the_connection_for_https_checks_the_certificate(rig):
+    copier = rig.copier(scheme="https", host=None)
+    connection = copier._connection(copier._parts("https://archive.org/x"))
+    assert isinstance(connection, http.client.HTTPSConnection) and (connection.host, connection.port) == (
+        "archive.org", 443)
+    assert connection._context.check_hostname and connection._context.verify_mode == favorites.ssl.CERT_REQUIRED
+    assert connection.timeout == favorites.CONNECT_TIMEOUT
+
+
+@pytest.mark.parametrize("target", [
+    "http://archive.org/download/gd.one/elsewhere", "file:///etc/passwd", "ftp://archive.org/x"])
+def test_r22_a_redirect_away_from_https_is_refused(rig, monkeypatch, target):
+    https_to_fake(monkeypatch, rig.fake)
+    entry = rig.save()
+    rig.fake.file("gd.one", "elsewhere", b"x" * SIZE)
+    reply(rig, 1, location=target)
+    rig.run(scheme="https", host=None, archive="https://archive.org")
+    assert rig.asked() == mp3s()  # the target was never asked for
+    assert [f.refused for f in rig.store.current(entry).files] == [True, False, False, False]
+
+
+def test_r22_a_redirect_to_another_host_than_the_allowed_one_is_refused(rig):
+    entry = rig.save()
+    rig.fake.file("gd.one", "elsewhere", b"x" * SIZE)
+    reply(rig, 1, location=rig.fake.url("gd.one", "elsewhere").replace("127.0.0.1", "localhost"))
+    rig.run()
+    assert rig.asked() == mp3s() and rig.store.current(entry).files[0].refused
+
+
+@pytest.mark.parametrize("hops, copied_file", [(5, True), (6, False)])
+def test_r22_at_most_five_redirects_are_followed(rig, hops, copied_file):
+    entry = rig.save()
+    reply(rig, 1, location="hop1")
+    for n in range(1, hops):
+        rig.fake.file("gd.one", f"hop{n}", location=f"/download/gd.one/hop{n + 1}")
+    rig.fake.file("gd.one", f"hop{hops}", b"x" * SIZE)
+    rig.run()
+    first = rig.store.current(entry).files[0]
+    assert (first.done, first.refused) == (copied_file, not copied_file)
+    assert len([p for p in rig.asked() if "/hop" in p]) == min(hops, 5)
+
+
+@pytest.mark.parametrize("how", [dict(cut=True), dict(length=False), dict(body=b"")])
+def test_r22_a_file_of_the_wrong_length_is_tried_three_times_then_left(rig, store_root, how):
+    entry = rig.save()
+    reply(rig, 2, **how)
+    rig.run()
+    assert rig.asked().count("gd.one/flac-t02.mp3") == 3 and rig.waits == [5, 10]
+    assert [f.done for f in rig.store.current(entry).files] == [True, False, True, True]
+    assert rig.store.current(entry).files[1].refused and "002.mp3" not in names(folder_of(store_root))
+    assert states(rig.store) == [("saving", 75)]
+
+
+def test_r22_a_file_cut_once_is_copied_whole_on_the_next_try(rig, store_root):
+    entry = rig.save()
+    reply(rig, 1, cut=True)
+    rig.on_wait = lambda: reply(rig, 1)
+    rig.run()
+    assert rig.store.fully_saved(entry) and (folder_of(store_root) / "001.mp3").stat().st_size == SIZE
+
+
+def test_r22_the_servers_length_is_the_size_that_counts(rig):
+    entry = rig.save()
+    reply(rig, 1, short=True)  # half of the page's size, and the server says so
+    rig.run()
+    assert rig.store.current(entry).files[0].size == SIZE // 2 and rig.store.fully_saved(entry)
+
+
+def test_r22_a_file_is_synced_before_it_is_renamed_into_place(rig, monkeypatch):
+    rig.save()
+    events = []
+    real_sync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(favorites.os, "fsync", lambda fd: (events.append("sync"), real_sync(fd))[1])
+
+    def replace(source, target):
+        events.append(os.path.basename(target))
+        real_replace(source, target)
+
+    monkeypatch.setattr(favorites.os, "replace", replace)
+    rig.run()
+    assert events[events.index("001.mp3") - 1] == "sync"
+
+
+def test_r23_the_waits_double_to_ten_minutes_and_the_same_file_is_asked_again(rig):
+    rig.save()
+    reply(rig, 1, status=503)
+    rig.limit = 10
+    rig.run()
+    assert rig.waits == [5, 10, 20, 40, 80, 160, 320, 600, 600, 600]
+    assert set(rig.asked()) == {"gd.one/flac-t01.mp3"}
+    assert states(rig.store) == [("waiting", 0)]
+
+
+@pytest.mark.parametrize("status", [408, 425, 429, 500, 502])
+def test_r23_a_server_that_is_busy_is_waited_for_and_a_success_starts_the_waits_again(rig, status):
+    entry = rig.save()
+    reply(rig, 1, status=status)
+    reply(rig, 3, status=status)
+
+    def mend():
+        if len(rig.waits) == 2:
+            reply(rig, 1)
+        if len(rig.waits) == 3:
+            reply(rig, 3)
+
+    rig.on_wait = mend
+    rig.run()
+    assert rig.waits == [5, 10, 5] and rig.store.fully_saved(entry)
+
+
+def test_r23_a_lost_network_is_waited_out(rig, caplog):
+    rig.save()
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        address = f"http://127.0.0.1:{closed.getsockname()[1]}"
+    rig.limit = 3
+    rig.run(archive=address)
+    assert rig.waits == [5, 10, 20] and "ConnectionRefusedError" in caplog.text
+    assert "127.0.0.1" not in caplog.text and "http:" not in caplog.text
+
+
+def test_r23_a_read_that_times_out_is_tried_again(rig, monkeypatch):
+    monkeypatch.setattr(favorites, "READ_TIMEOUT", 0.05)
+    entry = rig.save()
+    reply(rig, 1, hold=threading.Event())
+    rig.on_wait = lambda: reply(rig, 1)
+    rig.run()
+    assert rig.waits == [5] and rig.store.fully_saved(entry)
+
+
+@pytest.mark.parametrize("status", [403, 404, 410])
+def test_r23_a_file_the_server_will_not_give_is_left_and_the_rest_copied(rig, status):
+    entry = rig.save()
+    rig.save("gd.two", OTHER)
+    reply(rig, 2, status=status)
+    rig.run()
+    assert rig.asked() == mp3s() + mp3s("gd.two") and rig.waits == []
+    assert states(rig.store) == [("saved", 0), ("saving", 75)] and not rig.store.fully_saved(entry)
+
+
+def test_r23_a_refused_page_leaves_the_show_until_the_next_start(rig, open_store):
+    rig.save(page=None, serve=False)  # the fake answers 404
+    rig.save("gd.two", OTHER)
+    rig.run()
+    assert rig.asked("/metadata/") == ["gd.one"] and rig.waits == []
+    assert states(rig.store) == [("saved", 0), ("waiting", 0)]
+    rig.fake.serve_item("gd.one", page_of("flac"))
+    rig.store = open_store()
+    rig.run()
+    assert states(rig.store) == [("saved", 0), ("saved", 0)]
+
+
+@pytest.mark.parametrize("body", [b"{}", b"<html>", b'{"files": 1}'])
+def test_r23_an_answer_that_is_no_page_is_refused(rig, body):
+    rig.save(page=None, serve=False)
+    rig.fake.replies["/metadata/gd.one"] = dict(body=body)
+    rig.run()
+    assert len(rig.fake.requests) == 1 and states(rig.store) == [("waiting", 0)]
+
+
+def test_r23_a_page_cut_short_or_too_large(rig, monkeypatch):
+    rig.save(page=None)
+    rig.fake.replies["/metadata/gd.one"]["cut"] = True
+    rig.on_wait = lambda: rig.fake.serve_item("gd.one", page_of("flac"))
+    rig.run()
+    assert rig.waits == [5] and states(rig.store) == [("saved", 0)]
+    monkeypatch.setattr(favorites, "MAX_PAGE", 100)
+    rig.save("gd.two", OTHER, page=None)
+    rig.run()
+    assert rig.waits == [5] and states(rig.store)[0] == ("waiting", 0)
+
+
+def test_r23_an_unexpected_error_is_logged_by_type_and_the_thread_goes_on(rig, monkeypatch, caplog):
+    rig.save()
+    rig.save("gd.two", OTHER)
+    real = favorites.copy_plan
+
+    def broken(tape):
+        if tape.identifier == "gd.one":
+            raise RuntimeError("https://secret.example/path")
+        return real(tape)
+
+    monkeypatch.setattr(favorites, "copy_plan", broken)
+    rig.run()
+    assert states(rig.store) == [("saved", 0), ("waiting", 0)] and rig.waits == [5]
+    assert "RuntimeError" in caplog.text and "secret" not in caplog.text
+
+
+def test_r23_a_store_that_keeps_failing_does_not_spin_or_end_the_thread(rig, monkeypatch):
+    def broken():
+        raise KeyError("x")
+
+    monkeypatch.setattr(rig.store, "next_show", broken)
+    rig.limit = 3
+    rig.run()
+    assert rig.waits == [5, 5, 5]
+
+
+def test_r23_the_phish_key_goes_to_the_page_only_and_is_never_written_or_logged(rig, home, store_root, caplog):
+    (home / ".phishinkey").write_text("s3cret-key-value\n")
+    caplog.set_level(logging.DEBUG)
+    entry, page = save_phish(rig)
+    shutil.rmtree(Path(rig.store.dbpath))  # so that the copier has to fetch the page
+    shutil.rmtree(folder_of(store_root, "phishin_42", "1997-11-22"))
+    elsewhere = FakeArchive()  # another port, so another server
+    try:
+        elsewhere.replies["/page"] = dict(body=json.dumps(page).encode())
+        rig.fake.replies["/api/v1/shows/1997-11-22"] = dict(location=f"{elsewhere.base}/page")
+        rig.run()
+    finally:
+        elsewhere.close()
+    sent = [(path, headers.get("Authorization")) for _, path, headers in rig.fake.requests]
+    assert sent[0] == ("/api/v1/shows/1997-11-22", "Bearer s3cret-key-value")
+    assert [key for _, key in sent[1:]] == [None] * 4
+    assert "Authorization" not in elsewhere.requests[0][2] and rig.store.fully_saved(entry)
+    assert "s3cret" not in caplog.text
+    assert not any(b"s3cret" in p.read_bytes() for p in store_root.rglob("*") if p.is_file())
+
+
+def test_r24_after_a_kill_whole_files_are_kept_and_the_missing_one_starts_again(rig, open_store, store_root,
+                                                                                monkeypatch):
+    class Kill(BaseException):
+        pass
+
+    rig.save()
+    progress = rig.store.progress
+
+    def die(entry, copied_bytes):
+        if len(rig.asked()) == 3:
+            raise Kill()
+        progress(entry, copied_bytes)
+
+    monkeypatch.setattr(rig.store, "progress", die)
+    with pytest.raises(Kill):
+        rig.run()
+    assert "003.mp3.part" in names(folder_of(store_root))
+    rig.store = open_store()
+    rig.run()
+    assert [rig.asked().count(name) for name in mp3s()] == [1, 1, 2, 1]
+    assert names(folder_of(store_root)) == ["001.mp3", "002.mp3", "003.mp3", "004.mp3", "page.json"]
+
+
+def test_r25_a_show_that_leaves_exactly_the_reserve_is_copied(rig):
+    entry = rig.save()
+    rig.free = RESERVE + SHOW_BYTES
+    rig.run()
+    assert rig.store.fully_saved(entry)
+
+
+def test_r25_one_byte_less_and_nothing_of_the_show_is_asked_for(rig):
+    rig.save()
+    rig.free = RESERVE + SHOW_BYTES - 1
+    rig.run()
+    assert rig.asked() == [] and states(rig.store) == [("full", 0)] and rig.waits == []
+
+
+def test_r25_the_card_is_checked_again_before_each_file(rig, store_root):
+    rig.save()
+    rig.free = RESERVE + SHOW_BYTES
+    commit = rig.store.commit_file
+
+    def other_program_writes(entry, card, size):
+        rig.free = RESERVE
+        return commit(entry, card, size)
+
+    rig.store.commit_file = other_program_writes
+    rig.run()
+    assert rig.asked() == mp3s()[:1] and states(rig.store) == [("full", 0)]
+    assert "001.mp3" in names(folder_of(store_root))
+
+
+def test_r25_a_smaller_show_that_still_fits_is_copied(rig):
+    small = page_of("flac")
+    small["files"] = [f for f in small["files"] if f["name"].startswith(("flac-t01", "flac-t02"))]
+    rig.save()
+    write_page(cached_tape(Path(rig.store.dbpath), "gd.two", OTHER, page=None).meta_path, small)
+    rig.save("gd.two", OTHER, page=None, serve=False)
+    rig.fake.serve_item("gd.two", small)
+    rig.free = RESERVE + 2 * SIZE
+    rig.run()
+    assert states(rig.store) == [("saved", 0), ("full", 0)] and rig.asked() == mp3s("gd.two")[:2]
+
+
+def test_r25_a_card_with_no_space_left_mid_file_keeps_the_whole_files(rig, store_root, monkeypatch):
+    entry = rig.save()
+    rig.save("gd.two", OTHER)
+    progress = rig.store.progress
+
+    def no_space(of, copied_bytes):
+        if of.identifier == "gd.one" and len(rig.asked()) == 2:
+            raise OSError(errno.ENOSPC, "no space")
+        progress(of, copied_bytes)
+
+    monkeypatch.setattr(rig.store, "progress", no_space)
+    rig.run()
+    assert states(rig.store) == [("saved", 0), ("full", 0)] and rig.waits == []
+    assert [f.done for f in rig.store.current(entry).files] == [True, False, False, False]
+    assert "001.mp3" in names(folder_of(store_root))
+
+
+def test_r25_a_full_show_is_tried_again_once_a_removed_shows_files_go(rig):
+    other = rig.save("gd.two", OTHER)
+    rig.run()
+    entry = rig.save()
+    rig.free = RESERVE
+    rig.run()
+    assert states(rig.store)[0] == ("full", 0)
+    rig.store.remove(other.band, other.iso)
+    rig.store.held([])
+    rig.free = RESERVE + SHOW_BYTES
+    rig.run()
+    assert rig.store.fully_saved(entry)
+
+
+def test_r25_a_size_the_page_does_not_give_is_checked_when_the_server_does(rig, store_root):
+    save_phish(rig)
+    rig.free = RESERVE + SIZE - 1
+    rig.run()
+    assert len(rig.fake.requests) == 1 and states(rig.store) == [("full", 0)]
+    assert names(folder_of(store_root, "phishin_42", "1997-11-22")) == ["page.json"]
+
+
+def test_r26_messages_come_at_most_once_a_second_but_at_once_on_a_change_of_state(rig, monkeypatch):
+    page = page_of("flac")
+    for f in page["files"]:
+        f["size"] = str(10 * favorites.CHUNK)  # the percentage is of the page's sizes
+    write_page(cached_tape(Path(rig.store.dbpath), page=None).meta_path, page)
+    rig.save(page=None, serve=False)
+    rig.fake.serve_item("gd.one", page)
+    progress = rig.store.progress
+
+    def quarter_second(entry, copied_bytes):
+        rig.clock.advance(0.25)
+        progress(entry, copied_bytes)
+
+    monkeypatch.setattr(rig.store, "progress", quarter_second)
+    rig.run()
+    seen = [(at, rows[0].state, rows[0].pct) for at, rows in rig.posts]
+    assert [s for _, s, _ in seen][:2] == ["waiting", "saving"] and seen[-1][1:] == ("saved", 0)
+    percents = [pct for _, state, pct in seen if state == "saving"]
+    assert len(percents) > 5 and percents == sorted(percents) and 0 < percents[0] and percents[-1] < 100
+    gaps = [b[0] - a[0] for a, b in zip(seen, seen[1:]) if a[1] == b[1]]
+    assert gaps and min(gaps) >= 1
+
+
+def test_r26_with_the_clock_still_only_changes_of_state_are_posted(rig):
+    rig.save()
+    for n in (1, 2, 3, 4):
+        reply(rig, n, body=b"x" * (3 * favorites.CHUNK))
+    rig.run()
+    assert [rows[0].state for _, rows in rig.posts] == ["waiting", "saving", "saved"]
+
+
+def test_r27_the_offline_tape_is_copied_and_the_stream_only_items_files_are_never_asked_for(rig, store_root):
+    cache = Path(rig.store.dbpath)
+    entry = rig.store.save(cached_tape(cache, "gd.sbd", stream_only=True, page=None), "Test Hall",
+                           (cached_tape(cache, "gd.aud", page=None),))
+    rig.fake.serve_item("gd.sbd", page_of("flac"))
+    rig.fake.serve_item("gd.aud", page_of("flac"))
+    rig.run()
+    assert rig.asked("/metadata/") == ["gd.sbd", "gd.aud"] and rig.asked() == mp3s("gd.aud")
+    assert states(rig.store) == [("saved", 0)] and rig.store.current(entry).offline == 0
+    assert names(folder_of(store_root, "gd.sbd")) == [
+        "001.mp3", "002.mp3", "003.mp3", "004.mp3", "offline.json", "page.json"]
+    assert rig.store.tape_for(rig.store.current(entry), offline=True).saved
+
+
+def stream_only_with_two(rig, first_page="flac"):
+    cache = Path(rig.store.dbpath)
+    others = (cached_tape(cache, "gd.aud", page=None), cached_tape(cache, "gd.mtx", page=None))
+    entry = rig.store.save(cached_tape(cache, "gd.sbd", stream_only=True), "Test Hall", others)
+    if first_page is not None:
+        rig.fake.serve_item("gd.aud", page_of("flac"))
+    rig.fake.serve_item("gd.mtx", page_of("flac"))
+    return entry
+
+
+def flac_only_page():
+    page = page_of("flac")
+    page["files"] = [f for f in page["files"] if f["format"] == "Flac"]
+    return page
+
+
+@pytest.mark.parametrize("fault", ["refused", "nothing to copy", "unreadable"])
+def test_r27_the_next_candidate_is_used_when_one_cannot_be(rig, fault):
+    entry = stream_only_with_two(rig, first_page=None)
+    if fault == "nothing to copy":
+        rig.fake.page("gd.aud", flac_only_page())
+    if fault == "unreadable":
+        rig.fake.page("gd.aud", {"files": [{}]})
+    rig.run()
+    assert rig.asked("/metadata/") == ["gd.aud", "gd.mtx"] and rig.asked() == mp3s("gd.mtx")
+    assert rig.store.current(entry).offline == 1 and states(rig.store) == [("saved", 0)]
+
+
+def test_r27_a_lost_network_does_not_move_on_to_the_next_candidate(rig):
+    entry = stream_only_with_two(rig)
+    rig.fake.replies["/metadata/gd.aud"]["status"] = 503
+    rig.on_wait = lambda: rig.fake.serve_item("gd.aud", page_of("flac"))
+    rig.run()
+    assert rig.asked("/metadata/") == ["gd.aud", "gd.aud"] and rig.store.current(entry).offline == 0
+
+
+def test_r27_with_no_candidate_that_can_be_copied_the_show_streams_only(rig):
+    stream_only_with_two(rig, first_page=None)
+    rig.fake.page("gd.mtx", flac_only_page())
+    rig.run()
+    assert states(rig.store) == [("streams", 0)] and rig.asked() == [] and rig.waits == []
+
+
+def test_r27_with_no_candidate_at_all_nothing_is_asked_for(rig):
+    rig.save(stream_only=True)
+    rig.run()
+    assert rig.fake.requests == [] and states(rig.store) == [("streams", 0)]
+
+
+def test_r27_a_show_with_no_web_copy_streams_only(rig):
+    write_page(cached_tape(Path(rig.store.dbpath), page=None).meta_path, flac_only_page())
+    rig.save(page=None, serve=False)
+    rig.run()
+    assert rig.fake.requests == [] and states(rig.store) == [("streams", 0)]
+
+
+def test_r21_the_copy_of_a_removed_show_stops_and_the_next_show_is_copied(rig, store_root):
+    rig.save()
+    rig.save("gd.two", OTHER)
+    reply(rig, 1, body=b"x" * (3 * favorites.CHUNK))
+    progress = rig.store.progress
+    pieces = []
+
+    def removed_meanwhile(entry, copied_bytes):
+        progress(entry, copied_bytes)
+        if entry.identifier == "gd.one":
+            pieces.append(copied_bytes)
+            rig.store.remove(BAND, ISO)
+
+    rig.store.progress = removed_meanwhile
+    rig.run()
+    assert len(pieces) == 1 and rig.asked() == mp3s()[:1] + mp3s("gd.two")
+    assert "001.mp3" not in names(folder_of(store_root))
