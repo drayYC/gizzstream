@@ -33,7 +33,7 @@ import string
 import sys
 import tempfile
 import time
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, get_ident
 
 from operator import methodcaller
 from tenacity import retry
@@ -758,6 +758,12 @@ class BaseTape(abc.ABC):
         self._tracks = []
         self._remove_from_archive = False
 
+        # Used by favorites; None unless set.
+        self.raw = None  # the id record the tape was made from (archive.org and phish.in)
+        self.page = None  # an item page to read in place of the cache; a tape with one never writes the cache
+        self.saved = None  # the track files that are on the card
+        self.box = None  # the track files the box serves to a room
+
     def __str__(self):
         return self.__repr__()
 
@@ -1357,6 +1363,7 @@ class PhishinTape(BaseTape):
 
     def __init__(self, dbpath, raw_json, set_data):
         super().__init__(dbpath, raw_json, set_data)
+        self.raw = raw_json
         attribs = ["date", "id", "duration", "incomplete", "sbd", "venue_name", "venue_location"]
         for k, v in raw_json.items():
             if k in attribs:
@@ -1389,11 +1396,11 @@ class PhishinTape(BaseTape):
     def get_metadata(self, only_if_cached=False):
         if self.meta_loaded:
             return
-        if only_if_cached and not os.path.exists(self.meta_path):
+        if only_if_cached and self.page is None and not os.path.exists(self.meta_path):
             return
         self._tracks = []
         try:  # I used to check if file exists, but it may also be corrupt, so this is safer.
-            page_meta = json.load(open(self.meta_path, "r"))
+            page_meta = self.page if self.page is not None else json.load(open(self.meta_path, "r"))
         except Exception:
             parms = self.parms.copy()
             parms["page"] = 1
@@ -1426,8 +1433,9 @@ class PhishinTape(BaseTape):
                 current_set = set_name
             self._tracks.append(PhishinTrack(track_data, self.identifier))
 
-        os.makedirs(os.path.dirname(self.meta_path), exist_ok=True)
-        json.dump(page_meta, open(self.meta_path, "w"), indent=2)
+        if self.page is None:
+            os.makedirs(os.path.dirname(self.meta_path), exist_ok=True)
+            json.dump(page_meta, open(self.meta_path, "w"), indent=2)
         self.meta_loaded = True
         # return page_meta
         for track in self._tracks:
@@ -2311,6 +2319,7 @@ class GDTape(BaseTape):
 
     def __init__(self, dbpath, raw_json, set_data, collection_list):
         super().__init__(dbpath, raw_json, set_data)
+        self.raw = raw_json
         self.meta_loaded = False
         self.venue_name = None
         self.coverage = None
@@ -2409,10 +2418,22 @@ class GDTape(BaseTape):
     def remove_from_archive(self, page_meta):
         self._remove_from_archive = True
 
-    def reorder_tracks(self, orig_tracknums):
+    def reorder_tracks(self, orig_tracknums, numbers_when_listed):
+        """Put the tracks in the order of their originals' numbers.
+
+        `numbers_when_listed` has, per track, the number its original had given by the time the track's first
+        file was listed. If those are out of order the result is taken as it is, even with tracks missing from it.
+        Otherwise it is taken only when it holds every track once.
+        """
         try:
-            pre_sort_order = [x.track if x.track is not None else -1 for x in self._tracks]
-            if pre_sort_order == sorted(pre_sort_order):
+
+            def unsorted(numbers):
+                order = [-1 if n is None else n for n in numbers]
+                return order != sorted(order)
+
+            # Both matter: a copy listed before its original had no number then, and has one now.
+            listed_out_of_order = unsorted(numbers_when_listed)
+            if not listed_out_of_order and not unsorted(x.track for x in self._tracks):
                 return
             tracknums_orig = {int(v): k for k, v in orig_tracknums.items()}
             if len(tracknums_orig) < len(orig_tracknums):
@@ -2425,18 +2446,19 @@ class GDTape(BaseTape):
                     if os.path.splitext(t.files[0].get("name", ""))[0] == os.path.splitext(filename)[0]:
                         new_tracklist.append(t)
                         continue
-            self._tracks = new_tracklist
+            if listed_out_of_order or sorted(map(id, new_tracklist)) == sorted(map(id, self._tracks)):
+                self._tracks = new_tracklist
         except:
             pass
 
     def get_metadata(self, only_if_cached=False):
         if self.meta_loaded:
             return
-        if only_if_cached and not os.path.exists(self.meta_path):  # we don't have it cached, so return.
+        if only_if_cached and self.page is None and not os.path.exists(self.meta_path):  # not cached, so return.
             return
         self._tracks = []
         try:  # I used to check if file exists, but it may also be corrupt, so this is safer.
-            page_meta = json.load(open(self.meta_path, "r"))
+            page_meta = self.page if self.page is not None else json.load(open(self.meta_path, "r"))
         except Exception:
             r = requests.get(self.url_metadata)
             logger.debug("url is {}".format(r.url))
@@ -2465,28 +2487,44 @@ class GDTape(BaseTape):
         admit_original = not any(
             f.get("source") == "original" and f.get("format") in LOSSLESS_ORIGINAL_FORMATS for f in page_meta["files"]
         )
+        # Every original is read before any track is made: a copy may be listed ahead of its original.
         for ifile in page_meta["files"]:
             try:
                 if ifile["source"] == "original":
                     try:
-                        orig_titles[ifile["name"]] = (
-                            ifile["title"] if ("title" in ifile.keys() and ifile["title"] != "unknown") else ifile["name"]
-                        )
+                        title = ifile.get("title")
+                        orig_titles[ifile["name"]] = ifile["name"] if title in (None, "unknown") else title
                         if ifile.get("track", None):
                             orig_tracknums[ifile["name"]] = ifile["track"]
                         # orig_titles[ifile['name']] = re.sub(r'(.flac)|(.mp3)|(.ogg)$','', orig_titles[ifile['name']])
                     except Exception as e:
                         logger.exception(e)
                         pass
+            except KeyError as e:
+                logger.warning("Error in parsing metadata")
+                raise (e)
+        listed_numbers = {}  # the numbers of the originals listed so far
+        numbers_when_listed = []  # per track, what reorder_tracks needs
+        for ifile in page_meta["files"]:
+            try:
+                if ifile["source"] == "original" and ifile.get("name") in orig_tracknums:
+                    listed_numbers[ifile["name"]] = orig_tracknums[ifile["name"]]
                 if ifile["format"] in (self._lossy_formats if self.stream_only() else self._playable_formats):
+                    count = len(self._tracks)
                     self.append_track(ifile, orig_titles, orig_tracknums, admit_original)
+                    if len(self._tracks) > count:
+                        try:
+                            number = int(listed_numbers.get(self._tracks[-1].original))
+                        except (TypeError, ValueError):
+                            number = None
+                        numbers_when_listed.append(number)
             except KeyError as e:
                 logger.warning("Error in parsing metadata")
                 raise (e)
                 pass
             except Exception as e:  # TODO handle this!!!
                 raise (e)
-        self.reorder_tracks(orig_tracknums)
+        self.reorder_tracks(orig_tracknums, numbers_when_listed)
 
         try:
             self.venue_name = page_meta["metadata"]["venue"]
@@ -2495,7 +2533,10 @@ class GDTape(BaseTape):
             # logger.warn(f"Failed to read venue, city, state from metadata. {self.meta_path}")
             pass
 
-        self.write_metadata(page_meta)
+        if self.page is None:
+            self.write_metadata(page_meta)
+        else:
+            self.meta_loaded = True
 
         for track in self._tracks:
             if not isinstance(track.title, (str, bytes)):
@@ -2508,7 +2549,15 @@ class GDTape(BaseTape):
 
     def write_metadata(self, page_meta):
         os.makedirs(os.path.dirname(self.meta_path), exist_ok=True)
-        json.dump(page_meta, open(self.meta_path, "w"), indent=2)
+        # Renamed into place, so a cut write leaves the old page. One part file per thread, as two can load a tape.
+        part = f"{self.meta_path}.{os.getpid()}.{get_ident()}.part"
+        try:
+            with open(part, "w") as stream:
+                json.dump(page_meta, stream, indent=2)
+            os.replace(part, self.meta_path)
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
         self.meta_loaded = True
 
     def append_track(self, tdict, orig_titles={}, orig_tracks={}, admit_original=False):
@@ -2525,7 +2574,7 @@ class GDTape(BaseTape):
             # orig = re.sub(r'(.flac)|(.mp3)|(.ogg)$','', orig)
         else:
             orig = tdict["original"]
-        if tdict.get("title", "unknown") == "unknown":
+        if tdict.get("title") in (None, "unknown"):  # None: cached pages can hold a null title
             tdict["title"] = orig_titles.get(orig, None)
         tdict["track"] = orig_tracks.get(orig, None)
         for i, t in enumerate(self._tracks):  # loop over the _tracks we already have

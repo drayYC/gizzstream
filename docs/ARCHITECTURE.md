@@ -28,6 +28,7 @@ With `UI` `gizz`, step 3 imports `ui/app.py` instead, and `app.main(parms)` runs
 
 1. Read `ui.json`, hand the band overrides to `theme`, hand the artist list's names and years to `theme.set_listed`, build the board with `mdy_bounds=None` and `with_screen=False`, build `Display` (brightness from the settings), `Renderer` and `Builder`. Start the renderer, then the app threads. The boot screen shows.
 2. `ui-loader` waits for an address (`Setup.boot`, see "Wi-Fi setup"; plain polling when no setup is wired), loads `Archivary` with a progress callback (it reports the start of each band, each page of 1,000 records of the download the first-run screen waits for, and Phish as band 1), builds the Dial snapshot, calls `setup_knobs`, then builds `GpioInput` (so the controls are dead until then), posts the address and sets `_net`, starts `Archivary_Updater` if enabled, starts `ui-refresh`, and ends. `ui-player` with a saved Sonos room waits on `_net` before it looks for the room.
+   With favorites (`main` gives the app a `favorites.Favorites`), `ui-loader` first runs `favorites.start()` and posts the saved rows before the load is reported done, then starts the copier, before the updater.
 3. `ui-app` opens the Dial at the saved show (nothing plays by itself). `updater.record_health()` runs once, after the first Dial or Spin frame is drawn, and the rollback notice is read.
 4. The main thread joins `ui-app`. An error in it logs one line and calls `os._exit(1)`, as `run_event_loop` does.
 
@@ -39,7 +40,8 @@ Classic: changing artist or speaker saves the options and replaces the process w
 - `controls` imports `Archivary` and `config`. `sonos` imports `Archivary` and `GD`. `livemusic` imports them all.
 - `showdata` imports `math`, `re`, `unicodedata` and `collections` only. It knows no tape, option or file: callers pass plain values. `Archivary` and `sonos` import it, and so does `ui/text.py` (the one `ui` file that may). An AST test checks all of this.
 - `artists` imports the standard library only and nothing from the package, so the Mac tool can load it. `Archivary` and `ui/app.py` import it; no other `ui` file does. Nothing is read at import.
-- `ui` modules import nothing from the rest of the package, except `ui/app.py` and `ui/adapters.py` (`app.py` also imports `artists`): they import `config`, `sonos`, `updater` and, inside functions, `controls`, `GD` and `Archivary`. A test (`import_bound`) checks module-level imports in every `ui` file. Nothing in `ui` imports `livemusic`. `viz` imports `scenes` inside functions to avoid a circle. `scenes` imports `artpack` inside methods, and `artpack` imports only the standard library, numpy, Pillow, `theme` and `viz`, so importing any of them reads no file and decodes no image.
+- `favorites` imports the standard library, `requests`, `Archivary` and `showdata`. In `ui`, only `app.py` imports it; `states` and `menus` get its rows as data. Importing it starts no thread and makes no folder.
+- `ui` modules import nothing from the rest of the package, except `ui/app.py` and `ui/adapters.py` (`app.py` also imports `artists`, `showdata` and `favorites`): they import `config`, `sonos`, `updater` and, inside functions, `controls`, `GD` and `Archivary`. A test (`import_bound`) checks module-level imports in every `ui` file. Nothing in `ui` imports `livemusic`. `viz` imports `scenes` inside functions to avoid a circle. `scenes` imports `artpack` inside methods, and `artpack` imports only the standard library, numpy, Pillow, `theme` and `viz`, so importing any of them reads no file and decodes no image.
 - `timemachine/wifi/` imports the standard library, `segno` (only in `qr.py`) and its own modules, never `timemachine.ui`. Only `ui/app.py` imports it; `states`, `menus` and `screens` get setup facts, even the QR, as data.
 - `menus` imports the standard library and `timemachine.ui` only, and never `states` at module level. `optionsfile` imports the standard library only; `config` re-exports it, and `tools/ui_switch.py` loads it by file path.
 - Inside `ui`, `anim` imports `screens`, `viz`, `records`, `text`, `theme` and `display` (for `pack565`). `render` imports `anim`, `screens`, `viz` and `display`. `display` imports only the standard library at the top. `states` imports `menus`, `scenes`, `screens`, `theme`, `viz` and `anim` only, so it is pure (`scenes` and `viz` for the next ambient scene and the home list). `prebuild` imports `display`, `screens` and `viz`, and `anim` and `overlay` inside functions. `settings` imports `scenes`, `theme` and `overlay`; `overlay` imports `artpack` and `viz`, and `anim` imports `overlay`.
@@ -68,6 +70,9 @@ Classic: changing artist or speaker saves the options and replaces the process w
 | `wifi-setup` | `UI` `gizz` only: the Wi-Fi setup machine when the menu starts it (at boot it runs on `ui-loader`). Posts `("wifi", ...)` messages; never draws |
 | `wifi-web` | the setup page's server on 10.42.0.1:80 (`PageServer`, daemon request threads); runs only while the hotspot is up |
 | `ui-input-tick` | the input model's timer, started by `GpioInput` |
+| `fav-copier` | `UI` `gizz` only: copies favorites to the card, one file at a time, at lower priority on Linux |
+| `fav-probe` | one `HEAD` request to archive.org or phish.in, started for a load or switch that needs the answer |
+| `fav-server`, `fav-server-request` | the box's file server for a Sonos room: the first accepts, one of the second per request; started the first time a room needs the files |
 
 - `adapters.STATE_LOCK` (a `threading.Lock`) covers the read-modify-write of `etree_state.json`: `save_state` (`ui-player`) and `save_volume` (`ui-menu`) both take it, so neither overwrites the other's keys. `_do_save` reads the jack volume before the lock, so a save racing a volume close can write the older `VOLUME` once; the next save corrects it.
 - All the `ui-` threads (`ui-menu` included) are daemons. With `UI` `gizz` the main thread joins `ui-app`, and `Archivary_Updater` is started as a daemon with no screen.
@@ -108,6 +113,7 @@ Classic: changing artist or speaker saves the options and replaces the process w
 | `~/.knob_sense`, `~/.screen_desc` | knob direction; screen quirks (`bgr`, `psychedelic_row`) |
 | `~/.phishinkey` | phish.in API key |
 | `~/archive` | shows stored on the box |
+| `~/.gizzstream/favorites/` | `index.json` and `shows/<date>-<hash>/` (`page.json`, `offline.json`, the files numbered `001.mp3` or `.ogg`, `*.part`); see "Favorites" |
 | `~/.gizzstream/wifi-backup.json` | up to 5 Wi-Fi networks with their passwords, newest first, file mode 0600 (the folder is 0700 only when the backup creates it); written by temp file, `fsync`, `os.replace`; read only to put a lost profile back. Never log it or paste it |
 | `~/.gizzstream/update.json` | progress of the last update: `state`, `from`, `to`, `time`, `message` |
 | `~/.gizzstream/healthy` | the commit the running program started on, or `unknown` |
@@ -146,6 +152,8 @@ Code: `timemachine/updater.py`, console command `gizzstream-update`. Not `Archiv
 - `GDSetBreaks.get_artist_set_dict` matches a row when the file's artist equals the id or equals it with its spaces removed (`Jerry Garcia Band`).
 - Each source subclasses `BaseTapeDownloader`, `BaseArchive`, `BaseTape` and `BaseTrack`. A new source needs all four roles and a branch in `Archivary.__init__`.
 - Track lists load on first use of `tape.tracks()`, which may use the network.
+- A tape's `page` (a saved item page) is used in place of the cached or downloaded one; `saved` (address to file on the card) and `box` (address to the box's server) say where a player takes its files.
+- A title that is `None` counts as missing when a page is read, so pages cached earlier need no download (GZ-D-046). The page cache is written through a part file and `os.replace`.
 - Set breaks are silent tracks inserted from `set_breaks.csv`, so track numbers include them.
 
 ## Players
@@ -219,7 +227,7 @@ Built and tested. With `UI` `gizz` (the default) the box runs it through `ui/app
 
 ## Menus (`UI` `gizz`)
 
-- **Flow.** Month on Dial, Playing, Paused, Ambient or the tape list opens the main menu (from Ambient as a cut). Month goes back one level and closes from the top; Stop closes from any level; 30 s with no input closes the lists, the THIS DAY list, VOLUME and the confirm (not Info, Update, or a switch or power screen). Closing redraws the origin as it is now. Each level is its own `Controller` state with its own screen token, and none handles a hold. Every knob moves one row per detent (on VOLUME, the level).
+- **Flow.** Month on Dial, Playing, Paused or Ambient opens the main menu (from Ambient as a cut); on the tape list it closes the list. Month goes back one level and closes from the top; Stop closes from any level; 30 s with no input closes the lists, the THIS DAY list, VOLUME and the confirm (not Info, Update, or a switch or power screen). Closing redraws the origin as it is now. Each level is its own `Controller` state with its own screen token, and none handles a hold. Every knob moves one row per detent (on VOLUME, the level).
 - **Music keeps playing.** Opening, moving in and closing a menu send no player command (a VOLUME turn sets the jack's level). Play/Pause, FFwd and Rew act as on Playing and leave the menu open; on Info they only close it.
 - **Nothing blocks `ui-app`.** A menu handler only posts and emits commands. Discovery, Info reads, the update, the Visuals and Tour saves and the volume set run on `ui-menu`; the speaker switch, the artist change and the power commands run on `ui-player`, queued after `("save",)`, so state is saved first. Results come back to the controller as inbox messages (`rooms`, `info`, `update`, `switched`, `power`, `output`, `facts`).
 - **This day, Tour mode, Volume.** THIS DAY lists `Snapshot.shows_on(month, day)`; venues arrive as `facts` messages (`ui-player` reads them, `Controller.on_facts` redraws). `on_facts` also ends the startup wait (below) and redraws a settled Dial of that date with its venue. With `tour` on, `on_ended` (reached on the jack through `on_player_idle`) plays `Snapshot.next_show(artist, iso)`: through Travel from Playing, Paused or Ambient, else as a quiet load (`Loading.quiet`) that keeps the screen and is given up (`cancel_play`, then `stop` if the play is in flight) before Stop, a switch, Restart, Shut down, Wi-Fi setup or Update. Volume turns emit `("volume", n)`, and the close emits `("volume_save", n)`; only the jack has it.
@@ -228,6 +236,20 @@ Built and tested. With `UI` `gizz` (the default) the box runs it through `ui/app
 - **Restart / Shut down.** Confirm saves state and stops the player. Restart runs `["sudo", "-n", "reboot"]` after the Restart screen is on the panel (at most 5 s); Shut down shows `ShutDown` and runs `["sudo", "-n", "poweroff"]` after a 2.6 s timer. On a refusal the player counts as stopped at track 1 and the origin is drawn Paused.
 - **Wi-Fi.** The WI-FI row (after INFO) asks a confirm, then saves state, stops the player and emits `("wifi", "menu")`; Stop on the setup screen emits `("wifi", "stop")`. The `setup` state has no other control and no idle or sleep timer.
 - **Classic menu no longer pauses.** `run_month_menu` sends no `pause` or `play` on open or close. Its Speaker and Artist branches wrap `player.stop()` so a failing stop (a room that is off) cannot keep them from saving and restarting; Shutdown and Restart do the same just before `os.system`.
+
+## Favorites (`timemachine/favorites.py`, `UI` `gizz` only)
+
+One module holds the store, the tape builder, the copier, the check and the file server (D-647). The app gets the object through a keyword that defaults to `None`, which turns favorites off: no thread, no folder. What the owner sees is in `docs/UI.md`, "Favorites".
+
+- **Identity.** A favorite is one (band, date). A pick from the list passes the band with `play`, as a show number means nothing for a band that is not chosen (D-648).
+- **Store.** Nothing is read before `start` and no folder is made before a save. Index and pages are written by temp file, `fsync`, rename. A broken index is renamed aside; a bad entry is kept as read. Files are deleted only as `*.part` at start and as the folder of a removed entry that no player holds. `delete_show_folder` is the only code that deletes a folder: keep it so.
+- **Held.** The app names every show a player may still read (`held`): the loaded tape's and those of loads under way.
+- **Tapes.** A favorite plays from a tape object of its own, built from the saved record and page with no network call, because the archive's objects are swapped by the refresh (D-649). The tape list's row of another tape is an ordinary tape.
+- **Copier.** HTTPS only, at most 5 redirects, no `archive_lock`. A lost connection, 408, 425, 429 or 5xx waits 5 s, doubling to 600 s. Another refusal leaves that file until the next start. It keeps 2,000,000,000 bytes free, and never copies a `stream_only` tape.
+- **Check.** `answers` sends one `HEAD` with its own 5 s limit (D-650); any status below 500 counts. It runs for a room, or for a stream-only show with an offline tape, and only when the copy is whole. Never make it under `archive_lock`.
+- **File server.** It binds to the address towards the room, never `0.0.0.0`, on a port the system gives; paths start with a random token per show and start (D-651). `GET` and `HEAD`, single ranges, at most 16 readers. A change of address starts it again.
+- **Locks.** `Store`, `Copier` and `FileServer` (and its listener) each have their own. No network call is made under the store's.
+- **Sonos.** `sonos.py` queues `tape.box` with no header check; with no file there it raises `NothingToPlay`.
 
 ## Wi-Fi setup (`timemachine/wifi/`, `UI` `gizz` only)
 

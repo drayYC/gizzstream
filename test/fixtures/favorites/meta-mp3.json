@@ -1,0 +1,77 @@
+{
+ "created": 0,
+ "metadata": {
+  "venue": "Test Hall",
+  "coverage": "Ithaca, NY"
+ },
+ "files": [
+  {
+   "name": "mp3-t01.mp3",
+   "source": "original",
+   "format": "VBR MP3",
+   "size": "3000",
+   "title": "Bertha",
+   "length": "3.0",
+   "track": "01"
+  },
+  {
+   "name": "mp3-t01.ogg",
+   "source": "derivative",
+   "format": "Ogg Vorbis",
+   "original": "mp3-t01.mp3",
+   "size": "2000",
+   "length": "3.0"
+  },
+  {
+   "name": "mp3-t02.mp3",
+   "source": "original",
+   "format": "VBR MP3",
+   "size": "3000",
+   "title": "Loser",
+   "length": "3.0",
+   "track": "02"
+  },
+  {
+   "name": "mp3-t02.ogg",
+   "source": "derivative",
+   "format": "Ogg Vorbis",
+   "original": "mp3-t02.mp3",
+   "size": "2000",
+   "length": "3.0"
+  },
+  {
+   "name": "mp3-t03.mp3",
+   "source": "original",
+   "format": "VBR MP3",
+   "size": "3000",
+   "title": "Jack Straw",
+   "length": "3.0",
+   "track": "03"
+  },
+  {
+   "name": "mp3-t03.ogg",
+   "source": "derivative",
+   "format": "Ogg Vorbis",
+   "original": "mp3-t03.mp3",
+   "size": "2000",
+   "length": "3.0"
+  },
+  {
+   "name": "mp3-t04.mp3",
+   "source": "original",
+   "format": "VBR MP3",
+   "size": "3000",
+   "title": "Deal",
+   "length": "3.0",
+   "track": "04"
+  },
+  {
+   "name": "mp3-t04.ogg",
+   "source": "derivative",
+   "format": "Ogg Vorbis",
+   "original": "mp3-t04.mp3",
+   "size": "2000",
+   "length": "3.0"
+  }
+ ]
+}

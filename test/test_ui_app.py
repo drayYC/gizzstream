@@ -3543,9 +3543,10 @@ def test_date_parity__leap_day_follows_the_reader(archive, encoders):
 
 # The progress hook at GDArchive.load_tapes (the archive side of the loader's progress)
 
-def progress_archive(monkeypatch, n):
+def progress_archive(monkeypatch, tmp_path, n):
     from timemachine import Archivary
 
+    monkeypatch.chdir(tmp_path)  # load_tapes clears leftovers beside each id folder, and these names are relative
     monkeypatch.setattr(Archivary, "GDTape", lambda dbpath, raw, set_data, collections: raw)
     archive = object.__new__(Archivary.GDArchive)
     archive.idpath = [f"collection_{i}_ids" for i in range(n)]
@@ -3555,15 +3556,15 @@ def progress_archive(monkeypatch, n):
     return archive
 
 
-def test_date_parity__progress_is_called_after_each_collection(monkeypatch):
-    archive = progress_archive(monkeypatch, 3)
+def test_date_parity__progress_is_called_after_each_collection(monkeypatch, tmp_path):
+    archive = progress_archive(monkeypatch, tmp_path, 3)
     calls = []
     archive.load_tapes(progress=lambda done, total, count: calls.append((done, total, count)))
     assert calls == [(1, 3, 2), (2, 3, 2), (3, 3, 4)]  # the empty middle collection still counts as done
 
 
-def test_date_parity__classic_passes_no_progress(monkeypatch):
-    archive = progress_archive(monkeypatch, 2)
+def test_date_parity__classic_passes_no_progress(monkeypatch, tmp_path):
+    archive = progress_archive(monkeypatch, tmp_path, 2)
     assert len(archive.load_tapes()) == 2  # the second collection is empty, so only the first one's two tapes
 
 

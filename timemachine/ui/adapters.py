@@ -36,19 +36,24 @@ class Snapshot:
     artists: dict = field(default_factory=dict)  # date -> its artists, de-duplicated, in tape order
     tapes: dict = field(default_factory=dict)  # date -> number of tapes
     years: tuple = ()  # years that have a show
-    band_tapes: dict = field(default_factory=dict)  # date -> {artist: tapes of that artist}; last, so older callers fit
+    band_tapes: dict = field(default_factory=dict)  # date -> {artist: tapes of that artist}
+    # (date, artist) whose first tape, the one Select starts, has no record to save it from (Plex and local
+    # tapes). Last, so older callers fit.
+    unsavable: frozenset = frozenset()
 
     @classmethod
     def of(cls, archive):
         dates = tuple(archive.dates)
         artists = {d: tuple(dict.fromkeys(t.artist for t in archive.tape_dates[d])) for d in dates}
         tapes = {d: len(archive.tape_dates[d]) for d in dates}
-        band_tapes = {}
+        band_tapes, unsavable = {}, set()
         for d in dates:
             per_band = band_tapes[d] = {}
             for t in archive.tape_dates[d]:
+                if t.artist not in per_band and getattr(t, "raw", t) is None:
+                    unsavable.add((d, t.artist))
                 per_band[t.artist] = per_band.get(t.artist, 0) + 1
-        return cls(dates, artists, tapes, tuple(archive.year_list()), band_tapes)
+        return cls(dates, artists, tapes, tuple(archive.year_list()), band_tapes, frozenset(unsavable))
 
     def show_days(self, year, month):
         """Days of this month that have a show, for the Dial's dots."""

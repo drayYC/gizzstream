@@ -118,6 +118,15 @@ def extract_urls(tape, formats=None, files_of=None):
     return urls
 
 
+def _card_path(track, saved):
+    """The file on the card for `track`, or None when `saved` holds none that is still there."""
+    for f in track.files:
+        path = saved.get(f.get("url"))
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
 class GDPlayer(MPV):
     """A media player to play a GDTape"""
 
@@ -166,7 +175,12 @@ class GDPlayer(MPV):
         self.playlist_clear()
 
     def extract_urls(self, tape):  # NOTE this should also give a list of backup URL's.
-        return extract_urls(tape)
+        urls = extract_urls(tape)
+        saved = getattr(tape, "saved", None)
+        if not saved:
+            return urls
+        # The copy is not always the format streamed, so every file of a track is looked up.
+        return [_card_path(track, saved) or url for track, url in zip(tape.tracks(), urls)]
 
     def create_playlist(self):
         self.playlist_clear()

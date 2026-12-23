@@ -37,6 +37,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - **Today in history**: pressing the Year knob moves to today's month and day, then to the next year with a show.
 - **78 rpm mode**: upstream's second app, which plays old 78 rpm records by decade. Not maintained here.
 - **This day**: the shows any band gave on today's month and day, in any year.
+- **Favorite**: a show you saved (hold the Year knob). The box keeps a copy on its card, so it can play when archive.org cannot be reached.
 - **Tour mode**: when on, the next show of the same band plays after a show ends. When off, the box stops at the end.
 - **Jack**: the box's own sound output, as opposed to a Sonos room.
 
@@ -44,8 +45,9 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 
 - Choosing a date, playing, skipping, seeking, and a random show (hold Play/Pause).
 - Dates with no show are skipped while turning.
-- The menu (press the Month knob). Classic: Artist, Speaker, Update code, Shutdown, Restart, Info. New screen: Artist, Speaker, Random show, This day, Tour mode, Tapes, Visuals, Volume, Info, Wi-Fi, Update, Restart, Shut down.
+- The menu (press the Month knob). Classic: Artist, Speaker, Update code, Shutdown, Restart, Info. New screen: Artist, Speaker, Random show, Favorites, This day, Tour mode, Tapes, Visuals, Volume, Info, Wi-Fi, Update, Restart, Shut down.
 - This day (new screen): lists the shows from today's date across the years and plays the one you pick. Tour mode keeps the music going from show to show. Volume sets the box's own output from a menu; for a Sonos room it is still set in the Sonos app.
+- Favorites (new screen): hold Year to save or remove a show; Menu > Favorites lists them. Each is copied to the card, except a recording that may only be streamed, for which another of the same date is copied if there is one. Plex shows and shows stored on the box cannot be saved. The owner has not yet checked this on a real box.
 - "Update code" (in the menu, or hold Stop). The box follows the `stable` branch, which the owner moves forward by hand. If the new version does not start and stay up, the box goes back by itself and shows "Rolled back" once.
 - Sonos playback. It replaces that room's queue. Volume is set in the Sonos app. Plex shows and shows stored only on the box do not play there.
 - The new screen. It is the default: a box runs it when the option `UI` is `gizz` or missing. The box boots, browses, plays, pauses, skips, sleeps, shows the moving art and has the menu above. Speaker switches live, with no restart. One command switches to classic and back (`tools/ui_switch.py`). The owner has not yet checked the menus on a real box.
@@ -58,7 +60,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 ## Not live
 
 - Calibration and the options-page services are not adapted. Wi-Fi setup exists only on the new screen (a box with no network makes its own Wi-Fi, and you pick your network from a phone); the classic screen has none. The owner has not yet checked it on a real box.
-- The Power button showing the Restart / Shut down confirm, and favourites.
+- The Power button showing the Restart / Shut down confirm.
 
 ## New screen: design intent
 

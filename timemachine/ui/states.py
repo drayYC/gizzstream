@@ -77,7 +77,13 @@ COUNTED = ("play", "stop", "pause", "resume", "jump_to", "seek", "switch")  # co
 # Ambient tour with Travel instead. Boot, Loading, Collecting, Travel, Can't play, Update, Power, Switching and
 # Wi-Fi setup are left out on purpose: a load is already running there, or the box is stopping or not ready.
 TOUR_QUIET = ("dial", "tapes", "bandpick", "notice", "sleep", "menu", "artist", "speaker", "confirm", "info",
-              "thisday", "volume")
+              "thisday", "volume", "favorites")
+LIST_EVERY = 1.0  # seconds between two redraws of the Favorites list for new rows
+SAVED_SECONDS = 2.0  # "Favorite added" stays this long
+# the hint the app sends with a saved favorite -> the line that says how its copy will go
+SAVED_HINTS = {"copy": "Copying it to this box.", "audience": "Copying an audience tape for offline.",
+               "another": "Copying another tape for offline.", "streams": "This one streams only."}
+PLAYING_SCREENS = ("playing", "paused", "ambient")  # the screens about the loaded show
 
 
 @dataclass(frozen=True)
@@ -93,8 +99,13 @@ class Tape:
     flac: bool = False
     room: str = ""
     tapes: int = 1
-    index: int = 0  # the tape's row among the date's tapes; `shownum` is the artist's number
+    # The tape's row among the date's tapes, -1 when it is not one of them; `shownum` is the artist's number.
+    index: int = 0
     mtx: bool = False
+    # A favorite of a band that was not chosen when it was loaded: `shownum` and `index` then name nothing on the
+    # Dial. Set for the length of the load, so a later change of bands does not move it.
+    foreign: bool = False
+    savable: bool = True  # False: the tape has no record to make a copy from
 
 
 @dataclass
@@ -107,8 +118,9 @@ class _Burst:
 
 
 # `tape` is the row picked from the tape list, or None when the artist number (`shownum`) is the whole key.
-# `quiet` is a TOUR MODE load that keeps the screen it started on (no Travel).
-Loading = namedtuple("Loading", "iso shownum started tape quiet", defaults=(None, False))
+# `quiet` is a TOUR MODE load that keeps the screen it started on (no Travel). `band` is set for a pick from the
+# Favorites list: the band then names the show, since `shownum` means nothing for a band that is not chosen.
+Loading = namedtuple("Loading", "iso shownum started tape quiet band", defaults=(None, False, ""))
 AmbientWant = namedtuple("AmbientWant", "step name caption warm")  # the ambient scene being made, not yet shown
 Notice = namedtuple("Notice", "kind left until")  # the screen it came from, and when it ends (None: never)
 TapeList = namedtuple("TapeList", "iso ids sel left playing rows", defaults=(None,))
@@ -203,6 +215,14 @@ class Controller:
         self._search, self._searching, self._switch = 0, False, None  # the newest search, whether it runs, the output asked for
         self._info, self._update_final = {}, False  # the Info values read so far; whether Update has its last text
         self._setup = None  # the Wi-Fi setup in progress, or None
+        self.favorites = None  # the saved shows as the app last posted them; None: a box without favorites
+        self._listed = ()  # the Favorites list as drawn: a turn and a press act on what is on the screen
+        self._list_drawn = self._list_due = None  # when new rows last redrew the list, and when held ones may
+        # the screen or level a question returns to; the (band, iso) REMOVE is about
+        self._confirm_back, self._removing = "menu", None
+        self._save_from = {}  # (band, iso) -> the screen a save was asked on, until the app answers
+        self._dot = None  # the row of the drawn Favorites list that is the loaded show
+        self._dial_fav = False  # whether the Dial last posted has the heart
         self._post(Boot())
 
     # ------------------------------------------------------------------ what the app reads
@@ -365,6 +385,10 @@ class Controller:
         want = self.loading
         if want is None or tape.date.isoformat() != want.iso:
             return False
+        if want.band:
+            return tape.collection == want.band
+        if tape.foreign:  # two shows of one date can share a number: only a load that names its band takes this one
+            return False
         return tape.index == want.tape if want.tape is not None else tape.shownum == want.shownum
 
     def on_playing(self, tape, track=0):
@@ -380,10 +404,10 @@ class Controller:
         self._reset_stall(now)
         self._next_save = now + SAVE_EVERY
         if quiet and not self._dial_home():
-            self.model.set_date(tape.date, tape.shownum)  # the Dial the owner left stays where it is
+            self._dial_to_show()  # the Dial the owner left stays where it is
         if self._arriving():
             self._retry_at, self._notice = None, None
-            self.model.set_date(tape.date, tape.shownum)  # a tape picked from the list may be another artist's
+            self._dial_to_show()  # a tape picked from the list may be another artist's
             self._enter("playing")
             view = self._view(now)
             self._post(Landing(view, self._pre("landing", view)))  # the track is known now: its text frames build
@@ -393,6 +417,8 @@ class Controller:
             self._last_post = now
         elif self.state == "dial":
             self._post_dial(settled=self._settled, hot=self._hot)
+        elif self.state == "favorites":
+            self._refresh_list(now)  # the show the box is on is another one now
         elif quiet and self.state in ("playing", "paused", "ambient"):  # the menu closed before the load arrived
             self._close_ambient(now)
             self._enter("playing")
@@ -451,6 +477,8 @@ class Controller:
             logger.info("tour: next show %s %s", iso, self.tape.collection)
             if self.state in TOUR_QUIET:
                 self._tour_quiet(iso, shownum, now)
+                if self.state == "favorites":
+                    self._refresh_list(now)  # no show to save while the next one loads
             else:
                 self._tour_next(iso, shownum, now)
         elif self.tape and self.state in ("playing", "paused", "ambient"):
@@ -458,8 +486,8 @@ class Controller:
             self.play_state = "ended"
             self._enter("paused")
             self._post_play(self.clock(), bump=True)
-        elif self.tape and self.state in menus.LEVELS:
-            self.play_state = "ended"  # the origin is drawn from this when the menu closes
+        elif self.tape and (self.state in menus.LEVELS or (self.state == "notice" and self._notice.kind == "fav")):
+            self.play_state = "ended"  # the origin is drawn from this when the menu or the notice closes
 
     def _tour_pick(self):
         """`(iso, shownum)` of the show TOUR MODE plays now that the show ended, or None. Only a show that ended by
@@ -470,6 +498,8 @@ class Controller:
         if self.state not in TOUR_QUIET + ("playing", "paused", "ambient"):
             return None
         if self.state == "notice" and self._notice.kind == "setup":
+            return None
+        if self.tape.foreign:  # its band's dates are not on the Dial: there is no next one to go to
             return None
         return self.model.snap.next_show(self.tape.collection, self.tape.date.isoformat())
 
@@ -512,8 +542,8 @@ class Controller:
         self._emit("cancel_play", counted=False)
         if reached and stop:
             self._emit("stop")
+        self._labels = self._labels_for(self.state)  # with no load running the show can be saved again
         if self.state == "dial":
-            self._labels = self._labels_for("dial")
             self._post_dial(hot=self._hot, settled=self._settled)
 
     def on_external_pause(self, paused):
@@ -589,6 +619,8 @@ class Controller:
         self._step_dial(now)
         self._step_play(now)
         self._step_screens(now)
+        if self.state == "favorites" and self._list_due is not None and now >= self._list_due:
+            self._refresh_list(now)
         if self.loading and self.loading.quiet and now - self.loading.started >= NO_AUDIO:
             self._give_up_tour()
         elif self.loading and self.state in ("travel", "dial") and now - self.loading.started >= NO_AUDIO:
@@ -618,7 +650,8 @@ class Controller:
         self._entered = self.clock()
 
     def _labels_for(self, state):
-        """The hold policy: labels only on the Dial and the two Playing screens."""
+        """The hold policy: labels only on the Dial and the two Playing screens. A control with a label acts on
+        release, so YEAR has one only where its hold does something."""
         if state not in ("dial", "playing", "paused"):
             return {}
         labels = {"play_pause": "HOLD: RANDOM SHOW", "day": "HOLD: SCREEN OFF"}
@@ -626,10 +659,15 @@ class Controller:
             labels["ffwd"], labels["rewind"] = "HOLD: SKIP AHEAD", "HOLD: SKIP BACK"
         if len(self._tapes_here(state)) >= 2:
             labels["select"] = "HOLD: PICK A TAPE"
+        show = self._show_of(state)
+        if show is not None:
+            labels["year"] = "HOLD: REMOVE SHOW" if self._is_favorite(*show) else "HOLD: SAVE SHOW"
         return labels
 
     def _tapes_here(self, state):
         """The tape identifiers of the date this screen is about: the playing show's, or the Dial's."""
+        if state in PLAYING_SCREENS and self.tape and self.tape.foreign:
+            return ()  # the date's tapes are those of the chosen bands, not of the show that plays
         return self._tapes_at(self._focus_iso(state))
 
     def _tapes_at(self, iso):
@@ -683,7 +721,9 @@ class Controller:
         show = ShowView(collection, (m.m, m.d, m.y + m.first_year), venue if settled and has else "",
                         tapes=m.snap.tapes.get(iso, 1), bands=len(m.snap.artists.get(iso, ())))
         now_playing = self._view(self.clock()) if self._playing() else None
-        self._hot, self._direction, self._settled = hot, direction, settled
+        fav = bool(settled and has) and self._is_favorite(m.snap.artists[iso][m.shownum], iso)
+        show = replace(show, fav=fav)
+        self._hot, self._direction, self._settled, self._dial_fav = hot, direction, settled, fav
         self._post(
             Dial(show, m.snap.show_days(m.y + m.first_year, m.m), self._year_counts, hot=hot, direction=direction,
                  settled=settled, now_playing=now_playing, top_left=self._top_left, hint=self.hint,
@@ -730,7 +770,8 @@ class Controller:
         if len(m.snap.artists[m.fmtdate()]) >= 2:
             self._open_bandpick()
             return
-        if self.tape and (m.date, m.shownum) == (self.tape.date, self.tape.shownum) and self._playing():
+        if (self.tape and not self.tape.foreign and (m.date, m.shownum) == (self.tape.date, self.tape.shownum)
+                and self._playing()):
             self._back_to_playing(now)
             return
         self._start_travel(m.fmtdate(), m.shownum, now)
@@ -764,32 +805,51 @@ class Controller:
 
     def _back_to_playing(self, now):
         """Show the playing show again, with the Dial set to it."""
-        self.model.set_date(self.tape.date, self.tape.shownum)
+        self._dial_to_show()
         self._enter("playing" if self.play_state == "play" else "paused")
         self._post_play(now, bump=True)
 
+    def _dial_to_show(self):
+        """Set the Dial to the loaded show. A show of a band that is not chosen has no place there: the Dial stays."""
+        if not self.tape.foreign:
+            self.model.set_date(self.tape.date, self.tape.shownum)
+
+    def _foreign(self, iso, band):
+        """True when `band` is named and is not among the chosen bands that played `iso`."""
+        return bool(band) and band not in self.model.snap.artists.get(iso, ())
+
     # ---- Travel
 
-    def _start_travel(self, iso, shownum, now, years=None, tape=None):
+    def _start_travel(self, iso, shownum, now, years=None, tape=None, band=""):
         """Start loading a show; `years` (RANDOM SHOW) runs through them first and then settles as Travel.
-        `tape` is the row of the tape list, which then names the tape; `shownum` names the artist otherwise."""
+        `tape` is the row of the tape list, which then names the tape; `shownum` names the artist otherwise, and
+        `band` does for a pick from the Favorites list."""
         m = self.model
-        collection, venue = self.lookup(iso, shownum)
-        collection = self._row_collection(iso, tape, collection)
         date = datetime.date.fromisoformat(iso)
-        show = ShowView(collection, (date.month, date.day, date.year), venue, tapes=m.snap.tapes.get(iso, 1))
+        foreign = self._foreign(iso, band)
+        if foreign:  # the archive's lookup knows only the chosen bands: the favorite has its own venue
+            collection, tapes = band, 1
+            venue = next((f.venue for f in self.favorites or () if (f.band, f.iso) == (band, iso)), "")
+        else:
+            collection, venue = self.lookup(iso, shownum)
+            collection, tapes = self._row_collection(iso, tape, collection), m.snap.tapes.get(iso, 1)
+        show = ShowView(collection, (date.month, date.day, date.year), venue, tapes=tapes)
+        # Two loads of one date and number are two shows when one is a band that is not chosen
+        load = (iso, shownum, tape, band if foreign else "")
         from_year = self.tape.date.year if self.tape else m.first_year
         trip = Travel(show, from_year) if years is None else RandomTrip(show, years)
         old = self.loading
-        if old is not None and old.quiet and (old.iso, old.shownum, old.tape) == (iso, shownum, tape):
+        same = old is not None and load == (old.iso, old.shownum, old.tape,
+                                            old.band if self._foreign(old.iso, old.band) else "")
+        if same and old.quiet:
             # The owner chose the show a tour is already loading: that play is the one Travel waits for. A second
             # `play` would start the show twice.
-            self.loading = old._replace(quiet=False, started=now)
+            self.loading = old._replace(quiet=False, started=now, band=band)
             self._enter("travel")
             self._post(trip)
             return
-        self.loading = Loading(iso, shownum, now, tape)
-        if old is not None and (old.iso, old.shownum, old.tape) != (iso, shownum, tape):
+        self.loading = Loading(iso, shownum, now, tape, False, band)
+        if old is not None and not same:
             self._emit("cancel_play", counted=False)  # the old show must not start behind the new one
         self._enter("travel")
         self._emit_play()
@@ -804,7 +864,10 @@ class Controller:
 
     def _emit_play(self):
         want = self.loading
-        self._emit("play", want.iso, want.shownum, *(() if want.tape is None else (want.tape,)))
+        if want.band:
+            self._emit("play", want.iso, want.shownum, want.tape, want.band)
+        else:
+            self._emit("play", want.iso, want.shownum, *(() if want.tape is None else (want.tape,)))
 
     def _travel_stop(self, e, now):
         self._cancel_load()
@@ -828,7 +891,7 @@ class Controller:
     def _to_dial_turn(self, e, now):
         """A date knob on any other screen opens the Dial (a load in progress goes on) and turns it."""
         if self.state in ("playing", "paused", "ambient") and self.tape:
-            self.model.set_date(self.tape.date, self.tape.shownum)
+            self._dial_to_show()
         self._reset_dial_bits()
         self._enter("dial")
         self._dial_turn(e, now)
@@ -843,7 +906,7 @@ class Controller:
     def _leave_cant_play(self):
         """Stop and Month: the Dial is left on the date that failed. `_cancel_load` clears `loading`, and with it the
         date the failed load named, so the model is set first; a show that was playing before it keeps playing."""
-        if self.loading:
+        if self.loading and not self._foreign(self.loading.iso, self.loading.band):
             self.model.set_date(datetime.date.fromisoformat(self.loading.iso), self.loading.shownum)
         self._cancel_load()
         self._enter("dial")
@@ -858,7 +921,8 @@ class Controller:
 
     def _retry(self, e, now):
         if self.loading:
-            self._start_travel(self.loading.iso, self.loading.shownum, now, tape=self.loading.tape)
+            self._start_travel(self.loading.iso, self.loading.shownum, now, tape=self.loading.tape,
+                               band=self.loading.band)
 
     # ---- Playing
 
@@ -871,7 +935,7 @@ class Controller:
         title = t.titles[self.track] if 0 <= self.track < len(t.titles) else ""
         return ShowView(t.collection, (t.date.month, t.date.day, t.date.year), t.venue, title, self.track + 1,
                         max(1, len(t.titles)), frac if frac is not None else 0.0, t.sbd, t.flac, t.room,
-                        self.offline, t.tapes, mtx=t.mtx)
+                        self.offline, t.tapes, mtx=t.mtx, fav=self._is_favorite(t.collection, t.date.isoformat()))
 
     def _shown_pos(self, now):
         if self.play_state == "play" and not self.offline and self._known:
@@ -1019,8 +1083,11 @@ class Controller:
         iso, ids = self._focus_iso(state), self._tapes_here(state)
         if len(ids) < 2:
             return
-        playing = self.tape.index if self.tape and self.tape.date.isoformat() == iso else None
-        sel = playing if playing is not None and playing < len(ids) else 0
+        t = self.tape
+        # A tape that left the date's list, or one of a band that is not chosen, is none of these rows
+        playing = (t.index if t and not t.foreign and t.date.isoformat() == iso and 0 <= t.index < len(ids)
+                   else None)
+        sel = 0 if playing is None else playing
         rows = self.tape_rows(iso) if self.tape_rows is not None else None
         rows = rows if rows is not None and len(rows) == len(ids) else None
         self._tapes = TapeList(iso, ids, sel, left, playing, rows)
@@ -1087,7 +1154,8 @@ class Controller:
         date = datetime.date.fromisoformat(b.iso)
         if b.sel >= len(b.artists):
             self._bandpick_close(e, now)
-        elif self.tape and (date, b.sel) == (self.tape.date, self.tape.shownum) and self._playing():
+        elif (self.tape and not self.tape.foreign and (date, b.sel) == (self.tape.date, self.tape.shownum)
+              and self._playing()):
             self._back_to_playing(now)
         else:
             self.model.set_date(date, b.sel)
@@ -1102,12 +1170,80 @@ class Controller:
             return
         iso = self.rng.choice(dates)
         collection = self.lookup(iso, 0)[0]
+        years = self._trip_years(collection)
+        self.model.set_date(datetime.date.fromisoformat(iso), 0)
+        self._start_travel(iso, 0, now, years)
+
+    def _trip_years(self, collection):
+        """The years a random trip runs through, from the years the band played."""
         first, last = theme.year_range(collection, self.bands) or (self.model.first_year, self.today().year)
         if last is None:  # a listed band still playing: its years end where the recordings do
             last = max(first, self.model.last_year)
-        years = tuple(self.rng.randint(first, last) for _ in range(TRIP_YEARS))
-        self.model.set_date(datetime.date.fromisoformat(iso), 0)
-        self._start_travel(iso, 0, now, years)
+        return tuple(self.rng.randint(first, last) for _ in range(TRIP_YEARS))
+
+    # ---- Favorites: the hold on YEAR, the save and its notice, and a pick from the list
+
+    def _is_favorite(self, band, iso):
+        return any((f.band, f.iso) == (band, iso) for f in self.favorites or ())
+
+    def _loaded_show(self):
+        """(band, iso) of the loaded show, playing or not, or None."""
+        return (self.tape.collection, self.tape.date.isoformat()) if self.tape else None
+
+    def _show_of(self, screen):
+        """(band, iso) of the show `screen` is about: the loaded one on a playing screen, else the Dial's. None
+        with no favorites, no show there, while another one loads, or when it cannot be saved."""
+        if self.favorites is None:
+            return None
+        if screen in PLAYING_SCREENS and self.tape:
+            if self.loading or not self.tape.savable:
+                return None
+            return self._loaded_show()
+        if self.model is None or not self.model.tape_available():
+            return None
+        iso = self.model.fmtdate()
+        band = self.model.snap.artists[iso][self.model.shownum]
+        return None if (iso, band) in self.model.snap.unsavable else (band, iso)
+
+    def _emit_save(self, band, iso, screen):
+        """Ask the app to save a show, from `screen`. `loaded` tells it to take the tape that is loaded: always
+        for that show on its own screen, on the Dial only while it plays or is paused."""
+        loaded = self._loaded_show() == (band, iso) and (screen in PLAYING_SCREENS or self._playing())
+        artists = self.model.snap.artists.get(iso, ())
+        shownum = self.tape.shownum if loaded else (artists.index(band) if band in artists else 0)
+        self._save_from[(band, iso)] = self.state
+        self._emit("fav_save", band, iso, shownum, loaded, counted=False)
+
+    def _hold_year(self, e, now):
+        """Save the show of this screen, or ask before removing it. Both are read now, not when the label was made."""
+        show = self._show_of(self.state)
+        if show is None:
+            return
+        if self._is_favorite(*show):
+            self.menus.open(self.state)  # Stop and the time-out of the question come back here
+            self._removing = show
+            self._confirm_open("remove", back=self.state)
+        else:
+            self._emit_save(*show, self.state)
+
+    def on_fav_saved(self, band, iso, hint):
+        """The app saved the show, or could not (`hint` "failed"). The notice shows only if the screen the save
+        was asked on is still up; it sends nothing to the player."""
+        if self._save_from.pop((band, iso), None) != self.state:
+            return
+        if hint == "failed":
+            message, line = "Couldn't add it", None
+        else:
+            message, line = "Favorite added", SAVED_HINTS.get(hint)
+        self.show_notice("Favorites", message, line, SAVED_SECONDS, color=theme.band(band, self.bands)[1], kind="fav")
+
+    def _play_favorite(self, band, iso, now, years=None):
+        """Travel to a favorite. The Dial goes to its date when its band is chosen."""
+        artists = self.model.snap.artists.get(iso, ())
+        shownum = artists.index(band) if band in artists else 0
+        if band in artists:
+            self.model.set_date(datetime.date.fromisoformat(iso), shownum)
+        self._start_travel(iso, shownum, now, years, band=band)
 
     def _hold_day(self, e, now):
         self._sleep()
@@ -1465,13 +1601,15 @@ class Controller:
     def _menu_facts(self):
         """The rows of S10, from the facts as they are now."""
         iso = self._menu_iso()
-        count = len(self._tapes_at(iso)) if iso in self.model.snap.tapes else 0
+        foreign = bool(self.menus.origin in PLAYING_SCREENS and self.tape and self.tape.foreign)
+        count = len(self._tapes_at(iso)) if iso in self.model.snap.tapes and not foreign else 0
         band = menus.band_label(self.installed, self.chosen, self.bands)
         today = self.today()
         month_day = (today.month, today.day)
         return menus.main_rows(band, self.speaker, count, iso, self.visuals, today=month_day,
                                today_count=self._today_count(*month_day), tour=self.tour,
-                               jack=self.speaker == "This box", level=self.volume)
+                               jack=self.speaker == "This box", level=self.volume,
+                               favorites=None if self.favorites is None else len(self.favorites), foreign=foreign)
 
     def _today_count(self, month, day):
         """How many shows (date x band) THIS DAY lists. Remembered per snapshot and day: S10 is drawn on every knob
@@ -1492,6 +1630,8 @@ class Controller:
             return menus.artist_rows(self.installed, self.bands)
         if level == "speaker":
             return menus.speaker_rows(self.rooms, self._searching)
+        if level == "favorites":
+            return tuple(item.row for item in self._listed)
         return menus.confirm_rows(menus.CONFIRMS[self._confirm][3])
 
     def _level_accent(self):
@@ -1510,18 +1650,96 @@ class Controller:
             shown, acc = self.volume, self._level_accent()
             self._post(Static("Volume", lambda: screens.volume(shown, acc)), knob=knob)
             return
+        if level == "favorites" and not knob:
+            self._relist()  # entered or come back to: the rows are those of now
+            self._list_due = None
         rows, sel, acc = self._level_rows(level), self.menus.at(level), self._level_accent()
         if level == "menu":
             request = Static("Menu", lambda: screens.main_menu(rows, sel, acc))
         elif level == "thisday":
             request = Static("Menu", lambda: screens.main_menu(rows, sel, acc, "This day"))
+        elif level == "favorites":
+            dot = self._dot
+            request = Static("Menu", lambda: screens.main_menu(rows, sel, acc, "Favorites", current=dot))
         elif level == "confirm":
             title, question, note, yes = menus.CONFIRMS[self._confirm]
+            if self._confirm == "remove":  # asked from a hold too, where no menu names the band
+                acc = theme.band(self._removing[0], self.bands)[1]
             request = Static("Confirm", lambda: screens.confirm(title, question, note, yes, sel, acc))
         else:
             current = self._artist_current() if level == "artist" else self._speaker_current(rows)
             request = ListMenu(level.title(), rows, sel, acc, current)
         self._post(request, knob=knob)
+
+    def on_favorites(self, rows):
+        """The saved shows, newest first. The first call, an empty one too, is what gives the box favorites.
+        Outside the list a picture is posted only when the heart of the show on the screen changes."""
+        self.favorites = tuple(rows)
+        self._labels = self._labels_for(self.state)
+        now = self.clock()
+        if self.state == "favorites":
+            self._refresh_list(now)
+        elif self.state == "dial" and self._settled and not self._top_left:
+            iso = self.model.fmtdate()
+            heart = iso in self.model.snap.artists and self._is_favorite(
+                self.model.snap.artists[iso][self.model.shownum], iso)
+            if heart != self._dial_fav:
+                self._post_dial(hot=self._hot, direction=self._direction, settled=True)
+        elif self.state in ("playing", "paused") and self._last_view and self._view(now).fav != self._last_view.fav:
+            self._post_play(now)
+
+    def _box_show(self):
+        """(band, iso) of the show the menu is about: the playing show when it was opened over one, else the
+        Dial's. None with no show there, while another one loads, or when it cannot be saved."""
+        return self._show_of(self.menus.origin)
+
+    def _relist(self):
+        """Rebuilds the Favorites list and keeps the highlight on its row; True when a row or the dot changed."""
+        items = menus.favorites_items(self._box_show(), self.favorites, self.bands)
+        loaded = self._loaded_show()
+        dot = next((i for i, item in enumerate(items) if item.key[0] == "fav" and item.show == loaded), None)
+        if (items, dot) == (self._listed, self._dot):
+            return False
+        self.menus.sel["favorites"] = menus.follow(self._listed, items, self.menus.at("favorites"))
+        self._listed, self._dot = items, dot
+        return True
+
+    def _refresh_list(self, now):
+        """Redraws the list for new facts, at most once in LIST_EVERY; what comes sooner is drawn when it is up."""
+        if self._list_drawn is not None and now < self._list_drawn + LIST_EVERY:
+            self._list_due = self._list_drawn + LIST_EVERY
+            return
+        self._list_due = None
+        if self._relist():
+            self._list_drawn = now
+            self._post_level("favorites", knob=True)  # a knob post is never crossfaded
+
+    def _row_favorites(self, e, now):
+        self._listed = menus.favorites_items(self._box_show(), self.favorites, self.bands)
+        self.menus.sel["favorites"] = menus.first_favorite(self._listed)
+        self._list_drawn = None
+        self._enter("favorites")
+        self._post_level("favorites")
+
+    def _favorites_choose(self, e, now):
+        item = self._listed[self.menus.at("favorites")]
+        if item.row.kind == "back":
+            self._menu_back(e, now)
+        elif item.row.text == "REMOVE THIS SHOW":
+            self._removing = item.show  # the question is about this show, whatever changes under it
+            self._confirm_open("remove", back="favorites")
+        elif item.key[0] == "this":
+            self._emit_save(*item.show, self.menus.origin)
+        elif item.key[0] == "fav":
+            if item.show == self._loaded_show() and self._playing():
+                self._back_to_playing(now)
+            else:
+                self._play_favorite(*item.show, now)
+        elif item.key[0] == "random":
+            pool = [i.show for i in self._listed if i.key[0] == "fav" and i.show != self._loaded_show()]
+            if pool:
+                band, iso = self.rng.choice(pool)
+                self._play_favorite(band, iso, now, self._trip_years(band))
 
     def _speaker_current(self, rows):
         """The text of the row of the output now in use, as that row is written (THIS BOX is upper case)."""
@@ -1537,8 +1755,8 @@ class Controller:
         self._show_state(self.menus.origin, now)
 
     def _menu_back(self, e, now):
-        """Month one level down goes up one level, to S10."""
-        self._return("menu", now)
+        """Month one level down goes up one level: a question to where it was asked, the rest to S10."""
+        self._return(self._confirm_back if self.state == "confirm" else "menu", now)
 
     def _menu_toggle(self, e, now):
         self._toggle(e, now, show=False)
@@ -1715,8 +1933,8 @@ class Controller:
     def _row_back(self, e, now):
         self._menu_close(e, now)
 
-    def _confirm_open(self, what):
-        self._confirm = what
+    def _confirm_open(self, what, back="menu"):
+        self._confirm, self._confirm_back = what, back
         self.menus.sel["confirm"] = 0  # CANCEL is the default
         self._enter("confirm")
         self._post_level("confirm")
@@ -1809,6 +2027,10 @@ class Controller:
             self._menu_back(e, now)
             return
         what = self._confirm
+        if what == "remove":
+            self._emit("fav_remove", *self._removing, counted=False)
+            self._menu_back(e, now)
+            return
         if what not in ("restart", "shutdown", "wifi"):
             return
         self._give_up_tour()
@@ -1870,7 +2092,7 @@ class Controller:
         elif self.state == "bandpick":
             if now - self._touched >= TAPES_IDLE:
                 self._bandpick_close(None, now)
-        elif self.state in ("menu", "artist", "speaker", "confirm", "thisday", "volume"):
+        elif self.state in ("menu", "artist", "speaker", "confirm", "thisday", "volume", "favorites"):
             if now - max(self._touched, self._entered) >= MENU_IDLE:
                 if self.state == "volume":
                     self._volume_ok(None, now)  # the level is saved, and S10 is back
@@ -1937,15 +2159,17 @@ Controller.PRESS = {
     "confirm": {**_MUSIC, **_choosing("_confirm_choose"), "month": "_menu_back", "stop": "_menu_close"},
     "thisday": {**_MUSIC, **_choosing("_thisday_choose"), "month": "_menu_back", "stop": "_menu_close"},
     "volume": {**_MUSIC, **_choosing("_volume_ok"), "month": "_volume_ok", "stop": "_volume_stop"},
+    "favorites": {**_MUSIC, **_choosing("_favorites_choose"), "month": "_menu_back", "stop": "_menu_close"},
     "info": {c: "_info_close" for c in CONTROLS},
     "update": {c: "_update_control" for c in CONTROLS}, "switching": {}, "power": {},
     "setup": {"stop": "_setup_stop"},  # no input exists at boot; from the menu only Stop leaves, and only on the code
 }
 _HOLDS = {"ffwd": "_seek", "rewind": "_seek", "select": "_hold_select", "play_pause": "_hold_play",
-          "day": "_hold_day"}
+          "day": "_hold_day", "year": "_hold_year"}
 Controller.HOLD = {"dial": dict(_HOLDS), "playing": dict(_HOLDS), "paused": dict(_HOLDS)}
 Controller.TURN = {"dial": "_dial_turn", "travel": "_to_dial_turn", "playing": "_to_dial_turn",
                    "paused": "_to_dial_turn", "cantplay": "_to_dial_turn", "ambient": "_to_dial_turn",
                    "notice": "_notice_close", "sleep": "_wake", "tapes": "_tapes_turn", "bandpick": "_bandpick_turn", "menu": "_menu_turn",
                    "artist": "_menu_turn", "speaker": "_menu_turn", "confirm": "_menu_turn", "info": "_info_close",
-                   "update": "_update_control", "thisday": "_menu_turn", "volume": "_volume_turn"}
+                   "update": "_update_control", "thisday": "_menu_turn", "volume": "_volume_turn",
+                   "favorites": "_menu_turn"}

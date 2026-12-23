@@ -3,7 +3,7 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (818) root
+## . (864) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
@@ -15,7 +15,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (112) the device program
+## timemachine/ (113) the device program
 
 - `main.py`: command entry; loads options, picks the app module and, for `livemusic`, the screen (`config.pick_ui`)
 - `livemusic.py`: the main app; buttons, menus, event loop
@@ -23,6 +23,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `Archivary.py`: shows, tapes, tracks; archive.org, phish.in, local, Plex; the tape pick and the id refresh
 - `artists.py`: the shipped artist list (`metadata/artists.json`) and the rules that keep or leave out an archive.org item; standard library only; reads nothing at import
 - `showdata.py`: recording kind, ranking, stars, venue line (`title_place` takes it from a title when nothing else gives one) and track-title cleaning; standard library only
+- `favorites.py`: favorites of the new screen: the store on the card, the tapes built from a saved page, the copier, the check of archive.org and the file server for a room
 - `GD.py`: mpv player for the box's own output
 - `sonos.py`: Sonos rooms and the Sonos player
 - `controls.py`: knobs, buttons, classic screen, date reader, state
@@ -110,7 +111,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (129)
+## test/ (144)
 
 - `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -128,6 +129,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_best_tape_app.py`: the app's refresh thread, the Sonos wait, chips, Tapes rows and queue titles
 - `test_art_packs.py`: the overlay against the design's reference, its clock, where it draws, the `art` key, `tools/art_pack.py` (`add`, `check`, `sheet`, `push` on an injected runner) and the overlay's speed
 - `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix, long titles and empty bars
+- `test_favorites.py`: favorites: store, copier, tapes, server, players, screens, menu, app and docs; every address is on `127.0.0.1`
 - `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share
 - `test_ui_app.py`: the app, the switch, the Sonos skip window, settings, pre-built frames and the import bound
 - `test_ui_menus.py`: the menus (navigation, speaker switch, artist, info, update, power), saving, the default, skips, pre-built transitions and the classic menu
@@ -138,8 +140,8 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_wifi_packaging.py`: `setup.py` packages, the `segno` pin, and the Wi-Fi doc strings
 - `wifi_fakes.py`: `FakeNmcli` and `FakeMachine`; not a test file
 - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
-- `fixtures/`: stored UI frames and the script that makes them; `best_tape/` holds real archive.org records and track titles (`gizz-table.json`, `gd1977-05-08.json`, `titles.json`); `artists_fixes/` holds archive.org records, the title table, the golden track lists and the reference hashes of the artists-fixes tests; `artists_footer/` holds the top of two Dial pictures as they were before the new year bars
-- `reference/ui/` (76): reference pictures of the new screens, `screens/` (70 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
+- `fixtures/`: stored UI frames and the script that makes them; `favorites/` holds item pages of the favorites tests; `best_tape/` holds real archive.org records and track titles (`gizz-table.json`, `gd1977-05-08.json`, `titles.json`); `artists_fixes/` holds archive.org records, the title table, the golden track lists and the reference hashes of the artists-fixes tests; `artists_footer/` holds the top of two Dial pictures as they were before the new year bars
+- `reference/ui/` (84): reference pictures of the new screens, `screens/` (78 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
 
 ## tools/ (6)
 
@@ -165,9 +167,9 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `MEMORY.md`: lessons from agent sessions
 - `init-workspace-flow-state.md`: working notes of the workspace setup
 
-## plans/ (526) Mason build records, one folder per feature
+## plans/ (556) Mason build records, one folder per feature
 
-- `test-harness/` (10), `sonos/` (19), `sonos-length/` (12), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20), `ui-render/` (19), `ui-app/` (22), `ui-menus/` (24), `ui-polish/` (13), `wifi-setup/` (20), `best-tape/` (23), `this-day/` (19), `show-end/` (11), `viz-scenes/` (82), `art-packs/` (20), `fix-pack/` (21), `artists/` (27), `artists-fixes/` (46): brief, spec, amendments, reviews, report, `validation/`
+- `test-harness/` (10), `sonos/` (19), `sonos-length/` (12), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20), `ui-render/` (19), `ui-app/` (22), `ui-menus/` (24), `ui-polish/` (13), `wifi-setup/` (20), `best-tape/` (23), `this-day/` (19), `show-end/` (11), `viz-scenes/` (82), `art-packs/` (20), `fix-pack/` (21), `artists/` (27), `artists-fixes/` (46), `favorites/` (30): brief, spec, amendments, reviews, report, `validation/`
 - `init-workspace/` (1): the spec for these context docs
 - `ui-engine/design/` (63): the design package for all six UI builds; `SPEC.md`, reference code and pictures. Do not edit.
 

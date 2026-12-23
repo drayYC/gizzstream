@@ -38,6 +38,9 @@ W, H = viz.W, viz.H
 SPIN_BOX = (84, 0, 76, 66)  # x, y, w, h that changes on each spin frame
 PANEL_Y = 66  # top of the black text panel
 SPIN = 2 * math.pi * (100 / 3) / 60  # 33 1/3 rpm in radians per second
+HEART = (".##.##.", "#######", "#######", "#######", ".#####.", "..###..", "...#...")  # 7x7 px
+HEART_GAP = 3  # px between the band's name and the heart, and of black past it where the name is backed
+HEART_ROOM = HEART_GAP + len(HEART[0])  # px the name gives up to the heart
 SLOTS = [(3, 52), (60, 31), (96, 61)]  # x, width of the month, day and year reels
 REEL_Y, REEL_H = 17, 36  # reels clip to y 17..52
 
@@ -61,15 +64,19 @@ class ShowView:
     year_text: str | None = None  # a year range such as "1977–79", in place of the year
     mtx: bool = False
     bands: int = 1  # bands with a show on this date; 2 or more is shown on the Dial in place of the tape count
+    fav: bool = False  # the show is a favorite: a heart follows the band's name
 
 
 @dataclass(frozen=True)
 class RowView:
-    """One row of a menu. `value` is the second line of `main_menu`; the last three draw a mini record in `list_menu`."""
+    """One row of a menu. `value` is the second line of `main_menu`; `collection`, `palette` and `scene` draw a mini
+    record in `list_menu`."""
 
     text: str
     value: str | None = ""  # second line; main_menu only
-    kind: str = "item"  # "item", "back", "muted" or "searching"; "back" is drawn as "item"
+    # "item", "back", "muted", "searching" or "favorite"; "back" is drawn as "item", and so is "favorite", but
+    # main_menu shrinks its value by one size when only that makes it fit
+    kind: str = "item"
     collection: str | None = None  # draws this band's mini record; list_menu only
     palette: tuple | None = None  # for that mini record
     scene: str | None = None  # for that mini record
@@ -125,6 +132,19 @@ def _show_art(s):
     return art(s.collection, s.date)
 
 
+def _band_name(d, name, room, acc, fav, backed=False):
+    """The band's name on the top row, cut to `room` px, with the heart of a favorite inside that room."""
+    shown = fit(d, name.upper(), LABEL(), room - (HEART_ROOM if fav else 0))
+    label(d, (5, 1), shown, acc, backed=backed)
+    if not fav:
+        return
+    x = 5 + int(d.textlength(shown, font=LABEL())) + HEART_GAP  # rounded down, so the heart stays inside `room`
+    if backed:  # the name's black box, carried on under the heart
+        bottom = d.textbbox((5, 1), shown, font=LABEL())[3] + 2
+        d.rectangle((x, 0, x + len(HEART[0]) - 1 + HEART_GAP, bottom), fill=BLACK)
+    d.point([(x + i, 5 + j) for j, line in enumerate(HEART) for i, c in enumerate(line) if c == "#"], fill=acc)
+
+
 def hold_bar(im, text, frac):
     """S06g Holding PLAY: the hold bar over a finished screen, on a copy. Reference: S06g-hold."""
     im = im.copy()
@@ -164,13 +184,13 @@ def playing_ui(s, state="play", seek=None):
     """S06 Playing and S07 Paused, Stopped, End of show: everything but the record, as an RGBA layer.
 
     Seen through `playing`: S06a-playing, S06b-playing-sonos, S06c-playing-generic, S06d-playing-noband,
-    S06e-seek, S06f-offline, S07a-paused, S07b-stopped, S07c-ended.
+    S06e-seek, S06f-offline, S07a-paused, S07b-stopped, S07c-ended, S25a-playing-heart.
     """
     name, acc, _ = band(s.collection)
     ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
     m, dd, y = s.date
-    label(d, (5, 1), fit(d, name.upper(), LABEL(), W - 10), acc, backed=True)
+    _band_name(d, name, W - 10, acc, s.fav, backed=True)
     d.text((4, 34), f"{MON[m - 1]} {dd}", font=DISPLAY(23), fill=INK, anchor="ls")
     d.text((4, 64), str(y), font=DISPLAY(40), fill=INK, anchor="ls")
     d.rectangle((0, PANEL_Y, W, H), fill=BLACK)
@@ -359,7 +379,8 @@ def dial(s, show_days, year_counts, hot=None, settled=True, now_playing=None, fo
     and draws its bars neutral, so it stays put while the knobs turn. The footer's bars are dimmed to 45%; the chosen year is
     full amber with a small triangle above it.
     References: S04a-dial-first-run, S04b-dial, S04b2-dial-rolling, S04c-dial-noshow, S04d-dial-noyear,
-    S04e-dial-while-playing, S04f-dial-today, S04g-dial-all-bands, S04h-dial-two-bands, S15-dial-year-range; strip A12-reel-roll.
+    S04e-dial-while-playing, S04f-dial-today, S04g-dial-all-bands, S04h-dial-two-bands, S15-dial-year-range,
+    S25b-dial-heart, S25c-dial-heart-tapes; strip A12-reel-roll.
     """
     name, acc, _ = band(s.collection)
     show_days, year_counts = show_days or (), year_counts or {}
@@ -375,7 +396,8 @@ def dial(s, show_days, year_counts, hot=None, settled=True, now_playing=None, fo
     else:
         # The tape count is on the same row: the title leaves it 6 px of clear space.
         room = W - 10 - (d.textlength(tapes, font=LABEL()) + 6 if tapes else 0)
-        label(d, (5, 1), fit(d, name.upper(), LABEL(), room), acc)
+        # Like the count, the heart is of the date at rest: not of one the knobs are rolling past.
+        _band_name(d, name, room, acc, s.fav and settled and has)
     if tapes:
         label(d, (W - 5, 1), tapes, MUTE, "ra")
     # An empty range text is no range text: the year stays.
@@ -729,12 +751,23 @@ def _count(n):
         return 0
 
 
+def _value_font(d, row, w):
+    """The font of a row's second line in `main_menu`: 11 px, or 10 px for a favorite whose line only then fits `w` px.
+    A line that fits neither stays at 11 px and is cut."""
+    font, small = TEXT(11, "Medium"), TEXT(10, "Medium")
+    value = one_line(row.value)
+    if row.kind == "favorite" and d.textlength(value, font=font) > w >= d.textlength(value, font=small):
+        return small
+    return font
+
+
 def main_menu(rows, sel, acc, title="Menu", current=None):
     """S10 Menu: three 37 px rows, the name in League Gothic and its value under it. Also the tape list.
 
     rows: `RowView`s (text and value; `stars` and `reviews` draw 5 stars and a count before the value).
     current: the index of the row marked with a dot (the tape now playing).
-    References: S10a-menu, S10b-menu-scrolled, S10c-menu-end, S22a-this-day, S22b-this-day-scrolled, S24a-band-pick.
+    References: S10a-menu, S10b-menu-scrolled, S10c-menu-end, S22a-this-day, S22b-this-day-scrolled, S24a-band-pick,
+    S25d-favorites, S25e-favorites-status, S25f-favorites-empty.
     """
     sel = _clamped(sel, rows)
     im, d = _menu_frame(title, sel, len(rows))
@@ -751,7 +784,7 @@ def main_menu(rows, sel, acc, title="Menu", current=None):
                fill=MUTE if muted else (BLACK if on else (acc if i == current else INK)), anchor="ls")
         ink = BLACK if on else MUTE
         if row.stars is None:
-            _put(d, (8, y + 22), row.value, TEXT(11, "Medium"), ink, W - 20)
+            _put(d, (8, y + 22), row.value, _value_font(d, row, W - 20), ink, W - 20)
         else:
             x = _stars(d, 8, y + 29, row.stars, ink)
             text = f"({_count(row.reviews)}) {one_line(row.value)}"
@@ -808,7 +841,7 @@ def list_menu(title, rows, sel, acc, current=None, rot=0.0):
 def confirm(title, question, note, yes, sel, acc):
     """S13 Shut down?, Restart? and Set up Wi-Fi?: a question and two buttons. sel 0 = Cancel (the default), 1 = yes.
 
-    References: S13a-confirm-shutdown, S13b-confirm-restart, S13e-confirm-wifi.
+    References: S13a-confirm-shutdown, S13b-confirm-restart, S13e-confirm-wifi, S25h-favorite-remove.
     """
     # The title ends left of the black box at x 120, which hides the counter.
     im, d = _menu_frame(title, 0, 1, room=109)
@@ -870,7 +903,7 @@ def notice(title, message, hint=None, color=AMBER):
 
     The title is in `color`, the message in League Gothic, the hint 12 px muted.
     References: S16d-speaker-set, S17-sonos-missing, S18-fetch-failed, S19-no-wifi, S21g-setup-failed,
-    S21h-setup-refused, S21k-setup-cable.
+    S21h-setup-refused, S21k-setup-cable, S25g-favorite-added.
     """
     im = Image.new("RGB", (W, H), BLACK)
     d = ImageDraw.Draw(im)

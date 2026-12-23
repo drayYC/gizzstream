@@ -513,7 +513,9 @@ SCREEN_NAMES = (
     "S17-sonos-missing S18-fetch-failed S19-no-wifi S20a-ambient S20b-ambient-title S20c-ambient-gizz "
     "S21a-setup-qr S21b-setup-text S21c-setup-qr-menu S21d-setup-phone S21e-setup-joining S21f-setup-joined "
     "S21g-setup-failed S21h-setup-refused S21i-setup-leaving S21j-setup-trying S21k-setup-cable "
-    "S22a-this-day S22b-this-day-scrolled S23a-volume S23b-volume-zero S24a-band-pick"
+    "S22a-this-day S22b-this-day-scrolled S23a-volume S23b-volume-zero S24a-band-pick "
+    "S25a-playing-heart S25b-dial-heart S25c-dial-heart-tapes S25d-favorites S25e-favorites-status "
+    "S25f-favorites-empty S25g-favorite-added S25h-favorite-remove"
 ).split()
 
 # name: (frames, crop x, y, w, h); a crop of None is the whole 160x128 frame
@@ -542,8 +544,8 @@ def fresh(render, *args, **kwargs):
 
 
 def test_references_complete__the_names_are_the_61_and_6():
-    assert len(SCREEN_NAMES) == 70
-    assert len(set(SCREEN_NAMES)) == 70
+    assert len(SCREEN_NAMES) == 78
+    assert len(set(SCREEN_NAMES)) == 78
     assert len(STRIP_SHAPES) == 6
 
 
@@ -1330,8 +1332,8 @@ def test_text_stays_in_picture__the_confirm_title_ends_left_of_the_black_box(sho
 def test_text_stays_in_picture__a_menu_title_leaves_room_for_the_counter(shoot):
     need_raqm()
     _, shots = shoot(lambda: screens.main_menu(ui_samples.MAIN_ROWS, 3, ACC, title=LONG))
-    title = [s for s in top_row(shots) if s.text != "4/14"][0]
-    counter = [s for s in top_row(shots) if s.text == "4/14"][0]
+    title = [s for s in top_row(shots) if s.text != "4/15"][0]
+    counter = [s for s in top_row(shots) if s.text == "4/15"][0]
     assert title.text.endswith("…")
     assert title.box[2] + 6 <= counter.box[0] + 1
 
@@ -1452,7 +1454,7 @@ def test_tags__the_kind_comes_before_the_format(show, expected):
 def test_tags__the_view_has_the_new_field_last_and_off():
     assert screens.ShowView.__dataclass_fields__["mtx"].default is False
     fields = list(screens.ShowView.__dataclass_fields__)
-    assert fields[-2:] == ["mtx", "bands"]
+    assert fields[-3:] == ["mtx", "bands", "fav"]
     assert screens.ShowView.__dataclass_fields__["bands"].default == 1
 
 
@@ -1967,11 +1969,11 @@ def test_tool_renders__the_table_has_a_line_for_each_picture_and_marks_none_here
     need_raqm()
     lines = full_run.done.stdout.splitlines()
     table = [l for l in lines if l.startswith(tuple(SCREEN_NAMES + list(STRIP_SHAPES)))]
-    assert len(table) == 76
+    assert len(table) == 84
     assert all("mean" in l and "different pixels" in l for l in table)
     assert sorted(l.split()[0] for l in table) == sorted(SCREEN_NAMES + list(STRIP_SHAPES))
     assert not any("FAIL" in l for l in lines)
-    assert lines[-1].startswith("76 pictures, 0 fail")
+    assert lines[-1].startswith("84 pictures, 0 fail")
     assert {l.split()[0] for l in table if "worst frame" in l} == set(STRIP_SHAPES)
 
 
