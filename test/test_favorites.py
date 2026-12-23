@@ -5006,3 +5006,68 @@ def test_r2_a_loaded_tape_with_no_record_cannot_be_saved(listening, cache):
     assert on.play().savable
     tape.raw = None
     assert not on.play().savable
+
+
+# --- the docs ------------------------------------------------------------------------------
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def doc_section(name, heading):
+    """The text under the `## <heading>` of a doc, up to the next heading of that level."""
+    text = (REPO / name).read_text(encoding="utf-8")
+    assert f"\n## {heading}\n" in text, f"{name} has no {heading} section"
+    return text.split(f"\n## {heading}\n", 1)[1].split("\n## ", 1)[0]
+
+
+def shell_line(section, needle):
+    lines = [line for block in section.split("```sh\n")[1:] for line in block.split("```", 1)[0].splitlines()]
+    found = [line for line in lines if needle in line]
+    assert len(found) == 1, (needle, found)
+    return found[0]
+
+
+def test_r40_ui_doc_says_how_to_save_list_remove_and_clear():
+    text = doc_section("docs/UI.md", "Favorites")
+    for needle in ("HOLD: SAVE SHOW", "HOLD: REMOVE SHOW", "FAVORITES", "~/.gizzstream/favorites/", "2 GB",
+                   "Streams only", "Plex", "sudo systemctl stop timemachine.service"):
+        assert needle in text, needle
+    assert shell_line(text, "rm -r ~/.gizzstream") == "rm -r ~/.gizzstream/favorites"
+    whole = (REPO / "docs/UI.md").read_text(encoding="utf-8")
+    assert "Year and Month holds do nothing" not in whole
+
+
+def test_r40_the_documented_listing_names_only_the_copies_the_list_does_not(open_store, cache, store_root, home):
+    store = open_store()
+    keep(store, cached_tape(cache))
+    listed = [p.name for p in (store_root / "shows").iterdir()]
+    unlisted = store_root / "shows" / "1999-01-01-0badcafe"
+    unlisted.mkdir()
+    (unlisted / "001.mp3").write_bytes(b"x" * 5000)
+    text = doc_section("docs/UI.md", "Favorites")
+    listing, deleting = shell_line(text, "du -sh"), shell_line(text, 'rm -r "$d"')
+    assert deleting == listing.replace("du -sh", "rm -r")  # what is listed is what is deleted
+    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+    done = subprocess.run(["bash", "-c", listing], env=env, capture_output=True, text=True, timeout=30)
+    assert done.stdout.split()[1:] == ["shows/1999-01-01-0badcafe"], done.stderr
+    assert listed and not any(name in done.stdout for name in listed)
+    (store_root / "index.json").unlink()  # with no list, every copy would look unlisted
+    done = subprocess.run(["bash", "-c", listing], env=env, capture_output=True, text=True, timeout=30)
+    assert done.stdout == ""
+
+
+def test_r40_the_other_docs_name_the_module_the_threads_and_the_closed_finding():
+    def read(name):
+        return (REPO / name).read_text(encoding="utf-8")
+
+    arch = read("docs/ARCHITECTURE.md")
+    for needle in ("favorites.py", "`fav-copier`", "`fav-probe`", "`fav-server`", "~/.gizzstream/favorites/"):
+        assert needle in arch, needle
+    assert "tape list opens the main menu" not in arch  # Month closes the tape list
+    for needle in ("`favorites.py`", "`test_favorites.py`"):
+        assert needle in read("docs/CODEMAP.md"), needle
+    assert "and favourites" not in read("docs/CONTEXT.md") and "Favorites" in read("docs/CONTEXT.md")
+    log = read("agents/IMPLEMENTATION.md").split("## Change log", 1)[1]
+    entry = next(e for e in log.split("\n### ")[1:] if e.split("\n", 1)[0].endswith(" favorites"))
+    for needle in ("finding 43", "artists-fixes", "GZ-D-045", "GZ-D-046", "D-647", "D-651"):
+        assert needle in entry, needle

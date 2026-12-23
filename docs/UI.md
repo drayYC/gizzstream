@@ -57,7 +57,7 @@ a `pack.json`. It has no Python in it. `setup.py` lists every file, so an instal
 Each module except `app.py` and `adapters.py` can be imported on its own. Importing draws nothing, reads no font, reads
 no art file and touches no hardware. `display.py` loads only the standard library on import; numpy, `viz`, the board libraries and
 `gpiozero` load on first use. `app.py` and `adapters.py` are the only two that import outside `timemachine.ui`
-(`config`, the players, the updater), so importing them loads `mpv` and the archive code. `controls` and the panel
+(`config`, the players, the updater, `favorites`), so importing them loads `mpv` and the archive code. `controls` and the panel
 libraries load when `main` runs. Nothing in the package imports `livemusic`, which builds the classic screen on import.
 The one link back from `viz` to `scenes` is made inside `show_scenes` and `make_scene`, so there is no import circle.
 `scenes` imports `artpack` inside the methods that need it, so importing `scenes` opens no image. `overlay` imports
@@ -838,7 +838,8 @@ token is old is dropped.
 - Holds: Select with two or more tapes on the date goes to Tapes. Play goes to Random. Day puts the screen to sleep and
   leaves the audio alone. After 60 min with nothing playing the screen sleeps and, on the jack, the audio device is set
   to `null`, as classic does, unless it is already `null` or `pulse`. The labels exist only on the Dial, Playing and Paused or Stopped. Everywhere else every
-  control acts at once. Stop, Year and Month holds do nothing (GZ-D-014).
+  control acts at once. Stop and Month holds do nothing (GZ-D-014). YEAR has a hold on those screens only when the show
+  there can be saved or removed (see "Favorites"); without one, a YEAR press acts when the knob goes down.
 - While a hold bar is up nothing else is posted. The newest wanted screen is posted when the bar ends. A second
   control's hold is ignored while a bar is up. The seek display posts again after the hold fires.
 - Ambient opens after `ambient_delay_s` with no input on Playing, with `visuals` on. A track change melts to a new
@@ -854,6 +855,7 @@ token is old is dropped.
 | Couldn't play | `COULDN'T PLAY` / the date / SELECT tries again · STOP goes back | Select retries; Stop goes to the Dial on that date; Month opens the menu (it returns to the Dial); a date knob goes to the Dial; other buttons do nothing. A show already playing keeps playing |
 | No Wi-Fi | `NO WI-FI` / Can't reach the archive / Music resumes on its own | when a retry (every 10 s) works; any control closes it |
 | Rolled back | `UPDATE` / Rolled back / The last update was undone. | 5 s, or any control |
+| Favorite | `FAVORITES` / Favorite added, or Couldn't add it (see "Favorites") | 2 s, or any control |
 
 Any other control closes a notice and does nothing else.
 
@@ -916,6 +918,7 @@ handler returns in a few milliseconds even when the player is stuck.
 | `ui-prebuild` | Builds the pre-built frames, one at a time, and makes and warms the next ambient scene and the band's art pack (`ArtWarm`) |
 | `wifi-setup`, `wifi-web` | The Wi-Fi setup machine (menu start; at boot it runs on `ui-loader`) and the phone page's server. They post `("wifi", ...)` messages and never draw; see "The phone page: adding a page" |
 | `ui-input-tick` | The input model's timer |
+| `fav-copier`, `fav-probe`, `fav-server`, `fav-server-request` | Favorites: the copy, the check of archive.org, and the file server for a room; see `docs/ARCHITECTURE.md` |
 
 The updater gets `archive_lock` (wrapped in `OwnedLock`, so its release after a timed-out acquire leaves another
 thread's hold alone) and no screen. New shows reach the Dial when the update ends. While an update runs, Select, Stop and
@@ -994,20 +997,21 @@ new version fails to start, the box rolls back and shows `Rolled back` once.
 `menus.py` holds the menu rows and the moves between them; `states.Controller` builds it and delegates. Like the
 controller it is pure: no player, network, file or subprocess call. A row that needs one emits a command, and a worker
 thread runs it (`ui-menu` for slow reads, `ui-player` for anything that touches the player). The result comes back as an
-inbox message. Month on the Dial, Playing, Paused, Ambient or the tape list opens the main menu on its first row; from
-Ambient it is a cut. On the boot screens, Travel, notices and confirms Month does what it did before, and Sleep only
+inbox message. Month on the Dial, Playing, Paused or Ambient opens the main menu on its first row; from
+Ambient it is a cut. On the tape list Month closes the list. On the boot screens, Travel, notices and confirms Month does what it did before, and Sleep only
 wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one row.
 
 | State | Screen | Opened by | Goes on to |
 | --- | --- | --- | --- |
-| `menu` | S10 main menu: ARTIST, SPEAKER, RANDOM SHOW, THIS DAY, TOUR MODE, TAPES, VISUALS, VOLUME, INFO, WI-FI, UPDATE, RESTART, SHUT DOWN, BACK | Month | the rows below; Month or Stop closes |
+| `menu` | S10 main menu: ARTIST, SPEAKER, RANDOM SHOW, FAVORITES, THIS DAY, TOUR MODE, TAPES, VISUALS, VOLUME, INFO, WI-FI, UPDATE, RESTART, SHUT DOWN, BACK | Month | the rows below; Month or Stop closes |
 | `thisday` | S22: the shows on today's month and day, oldest first, BACK last | THIS DAY | S10 (Month, idle), the origin (Stop), or Travel for a chosen show |
+| `favorites` | S25: RANDOM FAVORITE, SAVE or REMOVE THIS SHOW, the favorites, BACK | FAVORITES | S10 (Month, idle), the origin (Stop), Travel for a chosen show, `confirm` for REMOVE |
 | `volume` | S23: the level 0-100 and a bar | VOLUME | S10 (Select, Month, idle), the origin (Stop); the level is saved on any close |
 | `artist` | S11 band list: ALL BANDS, the listed artists by name, BACK | ARTIST | the current band closes the menu; another switches |
 | `switching` | S11c, the new band's record spinning | a band | the program restarts |
 | `speaker` | S16: THIS BOX, the rooms, SEARCH AGAIN, BACK | SPEAKER | the current output closes the menu; another switches in place |
 | `info` | S12: Wi-Fi, IP, Version, MAC | INFO | S10, on any control or after 60 s |
-| `confirm` | S13 with CANCEL selected | RESTART, SHUT DOWN, WI-FI | S10 (cancel), `power`, or `setup` |
+| `confirm` | S13 with CANCEL selected | RESTART, SHUT DOWN, WI-FI, a remove | S10 (cancel), `power`, or `setup`; a remove goes back to where it was asked |
 | `setup` | S21a-S21k, see "The phone page: adding a page" | WI-FI, through its confirm (S13e); also entered at boot | the Dial after Stop, a join or a refusal; at boot, Loading |
 | `update` | the boot layout, record spinning | UPDATE | S10, on any control once a final status shows |
 | `power` | Restart or Shut down screen | a confirm | the box goes down; on a refusal a notice, then S10 |
@@ -1015,8 +1019,8 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
 - **Moving.** Any knob moves one row per detent, whatever the step count (on VOLUME it moves the level). The list stops at both ends. Muted and
   searching rows are skipped; the highlight stays when none is left that way. Select, or a Day or Year press, chooses
   on press-down. Month goes back one level and closes from S10. Stop closes from any level. 30 s with no input closes
-  `menu`, `artist`, `speaker`, `confirm`, `thisday` and `volume`, not Info, Update, a switch or a power screen. Closing redraws the screen the
-  menu came from, as it is now. BACK is always last. Holds do nothing.
+  `menu`, `artist`, `speaker`, `confirm`, `thisday`, `volume` and `favorites`, not Info, Update, a switch or a power screen. Closing redraws the screen the
+  menu came from, as it is now. BACK is always last. Holds do nothing in a menu.
 - **Music keeps playing.** Opening, moving in, going back and closing send no player command (except a VOLUME turn, which sets the jack's level). Play/Pause, FFwd and Rew
   act as on Playing and leave the menu open. On Info they only close it. A track that ends while a menu is open shows
   when the menu closes.
@@ -1078,6 +1082,85 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
   the end is `null`.
 
 The speaker switch, the skip rule and the pre-built frames are also described in `docs/ARCHITECTURE.md`.
+
+## Favorites
+
+A favorite is a show you saved. The box keeps a copy of it, so it can still play when archive.org cannot be reached.
+The box still needs its network to start. A heart marks a favorite on the Dial and on the playing screen. The classic
+screen has no favorites.
+
+### Save and remove
+
+- **Save.** Hold YEAR (`HOLD: SAVE SHOW`) on the Dial or on the Playing or Paused screen. The box says
+  `Favorite added` and, below it, how the copy goes: `Copying it to this box.`, or for a stream-only show `Copying an
+  audience tape for offline.`, `Copying another tape for offline.` or `This one streams only.` A save that fails says
+  `Couldn't add it`. The notice stays 2 s, or until any control. The music is not touched.
+- **Which tape.** The one playing or paused when it is that show, else the one Select would start.
+- **Remove.** Hold YEAR on a favorite (`HOLD: REMOVE SHOW`), or use `REMOVE THIS SHOW` in the list, then confirm
+  `Remove it?` (CANCEL first). The files are deleted at once, or, for the show loaded in the player, after another show
+  is loaded.
+- On those screens a YEAR press now acts when the knob is let go, because the knob has a hold there.
+- Plex shows and shows stored on the box (`Local_*`) cannot be saved: there is no hold on them.
+
+### The list
+
+Menu > FAVORITES. Its second line reads `Hold YEAR to save a show`, `1 show` or `N shows`.
+
+- `RANDOM FAVORITE` (with two or more saved): another favorite than the loaded one.
+- `SAVE THIS SHOW` or `REMOVE THIS SHOW`: the show of the screen the menu was opened from.
+- One row per favorite, newest first: the band, then the date and the venue, or how the copy stands: `Waiting to save`,
+  `Saving N%`, `Card is full` or `Streams only`. Choosing the show already playing returns to it.
+- `BACK`.
+
+A favorite of a band that is not chosen plays too. The Dial stays where it was, the menu's TAPES row reads
+`Not for this favorite`, and TOUR MODE does not go on from it.
+
+A favorite plays the tape that was saved, even if the box would now pick another. Another row of the tape list (hold
+Select) still plays that tape.
+
+### The copy
+
+- One show at a time, in the order saved, in the background. One file per track: MP3, or Ogg for a track with no MP3,
+  never FLAC (GZ-D-045). Music plays on. A lost connection is tried again, after 5 s at first and at most every 10
+  minutes. A copy cut by a restart goes on.
+- **2 GB.** The box keeps 2 GB (2,000,000,000 bytes) free on the card. A show that would not leave that much reads
+  `Card is full`. It is tried again after a removed show's files are deleted, and at the next start.
+- **Stream-only shows.** archive.org lets some recordings (many Grateful Dead soundboards) be streamed, not
+  downloaded. The box keeps to that: it never copies such a tape. It copies another tape of the same date, if there is
+  one, and plays it only when archive.org cannot be reached and that copy is whole.
+
+### Where it plays from
+
+- **This box.** Every track already on the card plays from the card; the rest stream.
+- **A Sonos room.** The room streams from archive.org as before. Only when the copy is whole and archive.org does not
+  answer (within 5 s) does the box serve the files to the room over the home network. The addresses are random, are new
+  at every start, and only the loaded show's files and those still held are served.
+
+### The files on the card
+
+Everything is in `~/.gizzstream/favorites/`: `index.json` (the list) and `shows/`, one folder per show. A broken list
+is renamed `index.json.broken-1` (then 2, and so on) and a new one starts. An update never touches the folder, and the
+box never deletes a folder the list does not name.
+
+To clear all favorites, for example on a cloned card, stop the program first:
+
+```sh
+sudo systemctl stop timemachine.service
+rm -r ~/.gizzstream/favorites
+```
+
+To free copies the list no longer names: save that tape again, then remove it. Or stop the program, list those folders
+with their sizes, check them, then delete them:
+
+```sh
+cd ~/.gizzstream/favorites && test -f index.json && for d in shows/*; do grep -qF "\"${d#shows/}\"" index.json || du -sh "$d"; done
+```
+
+```sh
+cd ~/.gizzstream/favorites && test -f index.json && for d in shows/*; do grep -qF "\"${d#shows/}\"" index.json || rm -r "$d"; done
+```
+
+With no `index.json` both do nothing. Start the program again with `sudo systemctl start timemachine.service`.
 
 ## The phone page: adding a page
 
