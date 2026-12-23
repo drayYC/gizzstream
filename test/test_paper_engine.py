@@ -3,6 +3,7 @@
 The harness steps a renderer on a fake clock, with no thread and no sleep, over the real Display and the fake
 panel of conftest.py. So a run is the same every time, and two renderers can be compared call by call.
 """
+import ast
 import hashlib
 import importlib.util
 import sys
@@ -12,8 +13,10 @@ import pytest
 
 from timemachine.ui import display as display_mod
 from timemachine.ui import render as render_mod
+from timemachine.ui import theme
 
 from .conftest import FakeBlockST7735R, FakeClock, FakePWMLED
+from .test_wifi_packaging import _setup_kwargs
 
 ROOT = Path(__file__).resolve().parent.parent
 FROZEN = ROOT / "test" / "fixtures" / "paper_engine" / "render_23cd9d8.py"
@@ -142,3 +145,97 @@ def test_r2_the_tour_sends_the_same_blocks_and_light(rotation, frozen_render):
     assert first_difference(old.panel.blocks, new.panel.blocks) is None
     assert new.panel.calls == old.panel.calls
     assert old.light.trace and new.light.trace == old.light.trace
+
+
+# --- the drawing code and fonts, as delivered ---------------------------------------------------------
+
+DESIGN = ROOT / "plans" / "paper-engine" / "design"
+PAPERMOON = ROOT / "timemachine" / "ui" / "papermoon"
+FONTS = ROOT / "timemachine" / "fonts"
+# Every line that may differ from the delivered code: module -> {delivered line: line in the app}. A line is added
+# here only with a test that shows the delivered one to be wrong.
+ALLOWED_LINES = {
+    # from timemachine/ui/papermoon the fonts folder is one level further up than from the design folder
+    "core.py": {
+        b'FONTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts")':
+        b'FONTS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "fonts")',
+    },
+}
+# what the drawing code may import besides itself; named one by one, so that a new need is seen
+OUTSIDE_IMPORTS = {"collections", "dataclasses", "functools", "hashlib", "math", "os", "re", "time", "unicodedata",
+                   "numpy", "PIL"}
+
+
+def names_in(folder, pattern="*"):
+    """The files of a folder; the byte code that an import leaves behind is a folder, so it is not among them."""
+    return sorted(path.name for path in folder.glob(pattern) if path.is_file())
+
+
+def test_r20_each_module_is_the_delivered_one():
+    delivered = DESIGN / "papermoon"
+    assert names_in(PAPERMOON) == names_in(delivered) and len(names_in(PAPERMOON)) == 29
+    assert set(ALLOWED_LINES) <= set(names_in(delivered))
+    for name in names_in(delivered):
+        lines = (delivered / name).read_bytes().split(b"\n")
+        for old, new in ALLOWED_LINES.get(name, {}).items():
+            assert lines.count(old) == 1, name
+            lines[lines.index(old)] = new
+        got = (PAPERMOON / name).read_bytes().split(b"\n")
+        differs = [i + 1 for i, pair in enumerate(zip(lines, got)) if pair[0] != pair[1]]
+        assert not differs and len(got) == len(lines), f"{name}: lines {differs}, {len(lines)} became {len(got)}"
+
+
+def test_r20_the_fonts_are_looked_for_where_the_app_keeps_them():
+    from timemachine.ui.papermoon import core
+
+    assert core.FONTS == theme.FONTS_DIR == str(FONTS)
+
+
+def foreign_imports(path):
+    """The imports of a module that reach neither a sibling nor one of OUTSIDE_IMPORTS."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    siblings = {module.stem for module in PAPERMOON.glob("*.py")}
+    in_functions = {id(node) for function in ast.walk(tree)
+                    if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) for node in ast.walk(function)}
+    bad = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            bad += [alias.name for alias in node.names if alias.name.split(".")[0] not in OUTSIDE_IMPORTS]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                wanted = [node.module.split(".")[0]] if node.module else [alias.name for alias in node.names]
+                if node.level > 1 or not siblings.issuperset(wanted):
+                    bad.append("." * node.level + (node.module or ", ".join(wanted)))
+            elif node.module.split(".")[0] not in OUTSIDE_IMPORTS:
+                artpack = (path.name == "gallery.py" and id(node) in in_functions and node.module == "timemachine.ui"
+                           and [alias.name for alias in node.names] == ["artpack"])
+                if not artpack:
+                    bad.append(node.module)
+    return bad
+
+
+def test_r20_the_drawing_code_imports_only_what_it_may():
+    modules = sorted(PAPERMOON.glob("*.py"))
+    assert modules
+    assert {path.name: bad for path in modules if (bad := foreign_imports(path))} == {}
+
+
+def test_r21_setup_lists_the_package():
+    kwargs = _setup_kwargs()
+    assert "timemachine.ui.papermoon" in kwargs["packages"]
+    assert kwargs["package_dir"]["timemachine.ui.papermoon"] == "timemachine/ui/papermoon"
+
+
+def test_r21_setup_lists_every_font_and_license():
+    listed = [entry for entry in _setup_kwargs()["package_data"]["timemachine"] if entry.startswith("fonts/")]
+    present = [f"fonts/{name}" for pattern in ("*.ttf", "*.otf") for name in names_in(FONTS, pattern)]
+    present += [f"fonts/licenses/{name}" for name in names_in(FONTS / "licenses")]
+    assert sorted(listed) == sorted(present)
+
+
+@pytest.mark.parametrize("folder, count", (("", 6), ("licenses", 4)))
+def test_r21_the_fonts_and_licenses_are_the_delivered_ones(folder, count):
+    delivered = DESIGN / "fonts" / folder
+    assert len(names_in(delivered)) == count
+    for name in names_in(delivered):
+        assert (FONTS / folder / name).read_bytes() == (delivered / name).read_bytes(), name
