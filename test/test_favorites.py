@@ -14,6 +14,7 @@ import errno
 import hashlib
 import http.client
 import http.server
+import inspect
 import ipaddress
 import json
 import logging
@@ -32,7 +33,7 @@ from pathlib import Path
 import pytest
 import requests
 
-from timemachine import Archivary, config, favorites, showdata
+from timemachine import Archivary, config, favorites, showdata, sonos
 
 from .ui_fakes import AppClock
 
@@ -2143,3 +2144,528 @@ def test_r21_the_copy_of_a_removed_show_stops_and_the_next_show_is_copied(rig, s
     rig.run()
     assert len(pieces) == 1 and rig.asked() == mp3s()[:1] + mp3s("gd.two")
     assert "001.mp3" not in names(folder_of(store_root))
+
+
+# --- the check of archive.org ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("status, answered", [(200, True), (302, True), (404, True), (500, False), (503, False)])
+def test_r30_any_status_under_500_is_an_answer_to_one_head(fake_archive, status, answered):
+    fake_archive.file("gd.one", "a b.mp3", b"x", status=status)
+    if status == 302:
+        fake_archive.file("gd.one", "a b.mp3", location=fake_archive.url("gd.one"))
+    assert favorites.answers(fake_archive.url("gd.one", "a b.mp3")) is answered
+    assert [(method, path) for method, path, _ in fake_archive.requests] == [("HEAD", "/download/gd.one/a%20b.mp3")]
+
+
+def test_r30_a_refused_connection_is_no_answer():
+    with socket.socket() as taken:  # bound but not listening: a connection is refused
+        taken.bind(("127.0.0.1", 0))
+        assert favorites.answers(f"http://127.0.0.1:{taken.getsockname()[1]}/x") is False
+
+
+def test_r30_a_hung_look_up_is_left_behind_and_does_nothing_late(monkeypatch, caplog):
+    release, probes = threading.Event(), []
+
+    def hung(*args, **kwargs):
+        probes.append(threading.current_thread())
+        release.wait(SLOW_LIMIT_S)
+        raise socket.gaierror("released")
+
+    monkeypatch.setattr(socket, "getaddrinfo", hung)
+    caplog.set_level(logging.DEBUG, logger="timemachine")
+    began = time.monotonic()
+    try:
+        assert favorites.answers("http://archive.test/x", limit=0.05) is False
+        assert time.monotonic() - began < 1
+        assert [(t.name, t.daemon, t.is_alive()) for t in probes] == [("fav-probe", True, True)]
+        caplog.clear()
+    finally:
+        release.set()
+        for thread in probes:
+            thread.join(1)
+    assert not probes[0].is_alive() and not [r for r in caplog.records if r.name.startswith("timemachine")]
+
+
+def test_r30_the_check_waits_five_seconds_at_most_unless_told_otherwise():
+    assert inspect.signature(favorites.answers).parameters["limit"].default == 5
+
+
+# --- the file server -------------------------------------------------------------------
+
+LOCALHOST = "127.0.0.1"
+ROOM = "192.0.2.7"  # never connected to: the route is injected
+BIG = 4_000_000  # bytes; more than the sockets buffer for a reader that does not read
+
+
+@pytest.fixture
+def make_server():
+    made = []
+
+    def make(store, **how):
+        how.setdefault("route", lambda room: LOCALHOST)
+        made.append(favorites.FileServer(store, **how))
+        return made[-1]
+
+    yield make
+    for server in made:
+        server.stop()
+    assert not server_threads()
+
+
+def server_threads():
+    return [t for t in threading.enumerate() if t.name.startswith("fav-server")]
+
+
+def request_threads():
+    return [t for t in server_threads() if t.name != "fav-server"]
+
+
+def joined(threads):
+    for thread in threads:
+        thread.join(2)
+    return not any(t.is_alive() for t in threads)
+
+
+def content(size=SIZE):
+    return (bytes(range(256)) * (size // 256 + 1))[:size]
+
+
+def carded(store, cache, identifier="gd.one", date=ISO, page=None, files=4, size=SIZE):
+    """A favorite whose first `files` files are on the card, with bytes that tell their places apart."""
+    tape = cached_tape(cache, identifier, date)
+    if page is not None:
+        write_page(tape.meta_path, page)
+    entry = plan_of(store, store.save(tape, "Test Hall"))
+    for f in entry.files[:files]:
+        part = Path(store.part_path(entry, f.card))
+        part.write_bytes(content(size))
+        assert store.commit_file(entry, f.card, size)
+    return store.find(BAND, date)
+
+
+@pytest.fixture
+def served(open_store, cache, make_server):
+    """A server with one whole show on it: (server, {track address: BoxFile}, the addresses in track order)."""
+    store = open_store()
+    server = make_server(store)
+    box = server.box_files(carded(store, cache), ROOM)
+    return server, box, [f.url for f in box.values()]
+
+
+def path_of(address):
+    return "/" + address.split("/", 3)[3]
+
+
+def port_of(address):
+    return urllib.parse.urlsplit(address).port
+
+
+def connect(address):
+    return socket.create_connection((LOCALHOST, port_of(address)), timeout=2)
+
+
+def read_all(conn):
+    data = bytearray()
+    while True:
+        piece = conn.recv(65536)
+        if not piece:
+            return bytes(data)
+        data += piece
+
+
+def parsed(reply):
+    head, _, body = reply.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    return int(lines[0].split()[1]), dict(line.split(": ", 1) for line in lines[1:]), body
+
+
+def ask(address, path=None, method="GET", **headers):
+    """(status, headers, body); `path` is sent exactly as given."""
+    lines = [f"{method} {path_of(address) if path is None else path} HTTP/1.1", "Host: box"]
+    lines += [f"{name}: {value}" for name, value in headers.items()]
+    with connect(address) as conn:
+        conn.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+        return parsed(read_all(conn))
+
+
+def test_r35_the_server_starts_at_the_first_need_on_the_address_towards_the_room(open_store, cache, make_server):
+    store = open_store()
+    rooms = []
+    server = make_server(store, route=lambda room: rooms.append(room) or LOCALHOST)
+    assert not server_threads()
+    entry = carded(store, cache)
+    box = server.box_files(entry, ROOM)
+    assert rooms == [ROOM] and [t.name for t in server_threads()] == ["fav-server"]
+    tracks = [f.url for f in favorites.copy_plan(store.tape_for(entry))]
+    assert list(box) == tracks and len(tracks) == 4
+    port = port_of(box[tracks[0]].url)
+    assert server._listener.server_address == (LOCALHOST, port) and port not in (80, 9090)
+    token = box[tracks[0]].url.split("/")[3]
+    assert len(token) >= 16
+    assert [f.url for f in box.values()] == [
+        f"http://{LOCALHOST}:{port}/{token}/00{n}/flac-t0{n}.mp3" for n in (1, 2, 3, 4)
+    ]
+    assert {f.mime for f in box.values()} == {"audio/mpeg"}
+
+
+def test_r35_an_ogg_file_is_declared_as_application_ogg(open_store, cache, make_server):
+    page = page_of("flac")
+    page["files"] = [f for f in page["files"] if f["name"] != "flac-t01.mp3"]
+    store = open_store()
+    box = make_server(store).box_files(carded(store, cache, page=page), ROOM)
+    assert [(f.url.rsplit("/", 2)[1:], f.mime) for f in box.values()][:2] == [
+        (["001", "flac-t01.ogg"], "application/ogg"), (["002", "flac-t02.mp3"], "audio/mpeg")
+    ]
+
+
+def test_r35_with_nothing_on_the_card_there_is_no_server(open_store, cache, make_server):
+    store = open_store()
+    entry = carded(store, cache, files=0)
+    assert make_server(store).box_files(entry, ROOM) == {} and not server_threads()
+
+
+def test_r35_the_route_is_the_address_of_this_box_and_no_name_is_looked_up():
+    assert favorites.address_towards(LOCALHOST) == LOCALHOST
+    with pytest.raises(ValueError):
+        favorites.address_towards("speaker.local")
+
+
+def no_route(room):
+    raise OSError(errno.ENETUNREACH, f"no route to {room}")
+
+
+@pytest.mark.parametrize("route", [no_route, lambda room: "192.0.2.1", lambda room: "0.0.0.0", lambda room: ""])
+def test_r35_a_server_that_cannot_start_fails_the_load(open_store, cache, make_server, route):
+    store = open_store()
+    server = make_server(store, route=route)
+    with pytest.raises(RuntimeError, match="file server") as failed:
+        server.box_files(carded(store, cache), ROOM)
+    assert "192.0.2" not in str(failed.value) and not server_threads()
+
+
+def test_r35_a_new_address_towards_a_room_starts_the_server_again(open_store, cache, make_server):
+    store = open_store()
+    address = [LOCALHOST]
+    server = make_server(store, route=lambda room: address[0])
+    entry = carded(store, cache)
+    first = server.box_files(entry, ROOM)
+    listener = server._listener
+    assert server.box_files(entry, ROOM) == first and server._listener is listener
+    address[0] = "localhost"  # another spelling stands for another address: only 127.0.0.1 can be bound everywhere
+    again = server.box_files(entry, ROOM)
+    assert server._listener is not listener and listener.socket.fileno() == -1
+    assert [t.name for t in server_threads()] == ["fav-server"]
+    old, new = [next(iter(box.values())).url for box in (first, again)]
+    assert old.split("/")[3] != new.split("/")[3] and ask(new)[0] == 200
+    assert ask(new, path=path_of(old))[0] == 404
+
+
+def test_r35_stop_ends_every_server_thread_and_nothing_starts_after_it(open_store, cache, make_server):
+    store = open_store()
+    server = make_server(store)
+    entry = carded(store, cache, size=BIG)
+    address = next(iter(server.box_files(entry, ROOM).values())).url
+    server._listener.socket.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    with connect(address) as silent, connect(address) as stalled:
+        stalled.sendall(f"GET {path_of(address)} HTTP/1.1\r\n\r\n".encode())
+        assert stalled.recv(12) == b"HTTP/1.1 200"
+        began = time.monotonic()
+        server.stop()
+        assert time.monotonic() - began < 1 and not server_threads()
+        assert silent.recv(1) == b""
+    server.stop()
+    with pytest.raises(RuntimeError):
+        server.box_files(entry, ROOM)
+    assert not server_threads()
+
+
+def test_r36_get_and_head_give_the_file_with_its_length_and_type(served):
+    server, box, urls = served
+    for method, body in (("GET", content()), ("HEAD", b"")):
+        status, headers, got = ask(urls[1], method=method)
+        assert (status, got) == (200, body)
+        assert headers == {"Content-Length": str(SIZE), "Content-Type": "audio/mpeg", "Accept-Ranges": "bytes",
+                           "Connection": "close"}
+
+
+@pytest.mark.parametrize("wanted, first, last", [
+    ("bytes=0-9", 0, 9), ("bytes=100-100", 100, 100), ("bytes=1990-", 1990, 1999), ("bytes=-5", 1995, 1999),
+    ("bytes=10-999999", 10, 1999), ("bytes=-999999", 0, 1999), ("bytes=0-", 0, 1999),
+])
+def test_r36_a_single_range_gives_those_bytes(served, wanted, first, last):
+    server, box, urls = served
+    for method, body in (("GET", content()[first:last + 1]), ("HEAD", b"")):
+        status, headers, got = ask(urls[0], method=method, Range=wanted)
+        assert (status, got) == (206, body)
+        assert headers["Content-Range"] == f"bytes {first}-{last}/{SIZE}"
+        assert headers["Content-Length"] == str(last - first + 1) and headers["Content-Type"] == "audio/mpeg"
+
+
+@pytest.mark.parametrize("wanted", ["bytes=2000-", "bytes=2000-3000", "bytes=-0"])
+def test_r36_a_range_past_the_end_gives_416(served, wanted):
+    server, box, urls = served
+    status, headers, body = ask(urls[0], Range=wanted)
+    assert (status, body, headers["Content-Range"]) == (416, b"", f"bytes */{SIZE}")
+
+
+@pytest.mark.parametrize("wanted", [
+    "bytes=a-b", "bytes=5-2", "bytes=0-1,4-5", "items=0-1", "bytes=-", "bytes=", "bytes=+1-", "bytes=1-2-3",
+    "bytes=" + "9" * 5000 + "-",
+])
+def test_r36_a_range_that_is_malformed_or_multiple_gives_the_whole_file(served, wanted):
+    server, box, urls = served
+    status, headers, body = ask(urls[0], Range=wanted)
+    assert (status, body) == (200, content()) and "Content-Range" not in headers
+
+
+def test_r36_two_range_headers_give_the_whole_file(served):
+    server, box, urls = served
+    status, headers, body = ask(urls[0], Range="bytes=0-1", range="bytes=4-5")
+    assert (status, body) == (200, content())
+
+
+WRONG_PATHS = [
+    "{path}/", "/{path}", "{path}?a=1", "{path}#t", "{path}x", "{short}", "/{token}/002/flac-t01.mp3",
+    "/{token}/001/../001/flac-t01.mp3", "/{token}/001/%2e%2e/001/flac-t01.mp3", "/{token}//001/flac-t01.mp3",
+    "/{token}/001/flac%2Dt01.mp3", "/x{token}/001/flac-t01.mp3", "/001/flac-t01.mp3", "/", "/{token}/",
+    "/{token}/001/", "/index.json", "/{token}/001/001.mp3.part", "/../../index.json",
+    "/{token}/..%2F..%2Findex.json", "http://box{path}", "*",
+]
+
+
+@pytest.mark.parametrize("wrong", WRONG_PATHS)
+def test_r36_only_the_exact_address_of_a_file_is_served(served, wrong):
+    server, box, urls = served
+    path = path_of(urls[0])
+    sent = wrong.format(path=path, short=path[:-1], token=path.split("/")[1])
+    status, headers, body = ask(urls[0], path=sent)
+    assert (status, body) == (404, b"")
+    assert headers == {"Content-Length": "0", "Connection": "close"}
+
+
+@pytest.mark.parametrize("request_line", [b"nonsense\r\n\r\n", b"GET /a b HTTP/1.1\r\n\r\n", b"\r\n\r\n"])
+def test_r36_a_request_that_cannot_be_read_gets_404(served, request_line):
+    server, box, urls = served
+    with connect(urls[0]) as conn:
+        conn.sendall(request_line)
+        assert parsed(read_all(conn))[0] == 404
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "OPTIONS", "get"])
+def test_r36_other_methods_get_501(served, method):
+    server, box, urls = served
+    status, headers, body = ask(urls[0], method=method)
+    assert (status, body) == (501, b"") and headers == {"Content-Length": "0", "Connection": "close"}
+
+
+def test_r36_nothing_is_logged_or_printed_for_any_request(served, caplog, capfd):
+    server, box, urls = served
+    caplog.set_level(logging.DEBUG)
+    for how in (dict(), dict(method="HEAD"), dict(method="POST"), dict(path="/nothing"), dict(Range="bytes=9999-")):
+        ask(urls[0], **how)
+    assert joined(request_threads())
+    assert not caplog.records and capfd.readouterr() == ("", "")
+
+
+def test_r36_a_name_is_percent_encoded_as_the_end_of_its_address(open_store, cache, make_server):
+    named = ["a b#1.mp3", "what? 100%.mp3", "Señor.mp3", "disc1/t04.mp3"]
+    page = page_of("flac")
+    for f in page["files"]:
+        if f["format"] == "VBR MP3":
+            f["name"] = named[int(f["name"][-5]) - 1]
+    store = open_store()
+    box = make_server(store).box_files(carded(store, cache, page=page), ROOM)
+    ends = [f.url.split("/", 5)[5] for f in box.values()]
+    assert ends == ["a%20b%231.mp3", "what%3F%20100%25.mp3", "Se%C3%B1or.mp3", "disc1%2Ft04.mp3"]
+    assert [sonos._queued_name(f.url) for f in box.values()] == named
+    assert all(ask(f.url)[0] == 200 for f in box.values())
+
+
+def test_r36_a_phish_file_is_named_after_the_end_of_its_address(open_store, cache, make_server):
+    store = open_store()
+    page = page_of("phish")
+    tape = favorites.build_tape("phishin", PHISH_RECORD, "Phish", "", str(cache))
+    write_page(tape.meta_path, page)
+    entry = plan_of(store, store.save(tape, "Hampton, VA"))
+    for f in entry.files:
+        assert copy_file(store, entry, f.card)
+    box = make_server(store).box_files(store.find("Phish", entry.iso), ROOM)
+    assert list(box) == [t["mp3"] for t in page["data"]["tracks"]]
+    assert [f.url.split("/", 4)[4] for f in box.values()][:3] == ["001/1.mp3", "002/2.mp3", "003/3.mp3"]
+
+
+def test_r36_only_finished_files_are_served(open_store, cache, make_server):
+    store = open_store()
+    server = make_server(store)
+    entry = carded(store, cache, files=2)
+    Path(store.part_path(entry, "003.mp3")).write_bytes(content())
+    box = server.box_files(entry, ROOM)
+    assert [f.url.rsplit("/", 2)[1] for f in box.values()] == ["001", "002"]
+    address = next(iter(box.values())).url
+    assert ask(address, path=path_of(address).replace("001/flac-t01", "003/flac-t03"))[0] == 404
+
+
+def test_r36_a_file_that_has_gone_from_the_card_gets_404(open_store, cache, store_root, make_server):
+    store = open_store()
+    box = make_server(store).box_files(carded(store, cache), ROOM)
+    (folder_of(store_root) / "001.mp3").unlink()
+    assert ask(next(iter(box.values())).url)[0] == 404
+
+
+def test_r36_the_token_differs_for_each_show_and_each_start(open_store, cache, make_server):
+    store = open_store()
+    one, two = carded(store, cache), carded(store, cache, "gd.two", OTHER)
+    tokens = []
+    for server in (make_server(store), make_server(store)):
+        for entry in (one, two):
+            tokens.append(next(iter(server.box_files(entry, ROOM).values())).url.split("/")[3])
+    assert len(set(tokens)) == 4
+
+
+def test_r37_a_removed_show_is_served_while_held_and_then_its_addresses_are_404(open_store, cache, make_server):
+    store = open_store()
+    server = make_server(store)
+    one = server.box_files(carded(store, cache), ROOM)
+    two = server.box_files(carded(store, cache, "gd.two", OTHER), ROOM)
+    first, second = (next(iter(box.values())).url for box in (one, two))
+    store.remove(BAND, ISO)
+    for holder in (store, server):
+        holder.held([(BAND, ISO), (BAND, OTHER)])
+    assert ask(first)[0] == ask(second)[0] == 200
+    for holder in (store, server):
+        holder.held([(BAND, OTHER)])
+    assert ask(first)[0] == 404 and ask(second)[0] == 200
+    server.held([])  # the files stay on the card, as this show is not removed
+    assert ask(second)[0] == 404
+
+
+class Room:
+    """A connection to one room on a fake clock. As with a real socket, the time-out of one `sendall`
+    covers the whole of that call. `send_rate` is in bytes a second; the request comes `chunk` bytes
+    a `recv`, each after `recv_s` seconds."""
+
+    def __init__(self, clock, request, send_rate=10 ** 9, chunk=4096, recv_s=0.0):
+        self.clock, self.request, self.send_rate = clock, request, send_rate
+        self.chunk, self.recv_s = chunk, recv_s
+        self.timeout = None
+        self.timeouts, self.pieces = [], []
+        self.sent = bytearray()
+
+    def settimeout(self, seconds):
+        self.timeout = seconds
+
+    def recv(self, size):
+        self.timeouts.append(self.timeout)
+        if self.recv_s > self.timeout:
+            self.clock.sleep(self.timeout)
+            raise socket.timeout()
+        self.clock.sleep(self.recv_s)
+        piece, self.request = self.request[: self.chunk], self.request[self.chunk:]
+        return piece
+
+    def sendall(self, data):
+        seconds = len(data) / self.send_rate
+        if seconds > self.timeout:
+            raise socket.timeout()
+        self.clock.sleep(seconds)
+        self.pieces.append(len(data))
+        self.sent += data
+
+
+@pytest.fixture
+def slow(open_store, cache, make_server, clock):
+    """A server on the fake clock with a show of five pieces a file: (server, the request for the first)."""
+    store = open_store()
+    server = make_server(store, clock=clock)
+    box = server.box_files(carded(store, cache, size=5 * favorites.CHUNK), ROOM)
+    return server, f"GET {path_of(next(iter(box.values())).url)} HTTP/1.1\r\n\r\n".encode()
+
+
+def test_r37_each_piece_has_its_own_time_out_not_the_whole_body(slow, clock):
+    server, request = slow
+    room = Room(clock, request, send_rate=favorites.CHUNK / 100)  # 100 s a piece, 500 s in all
+    server._answer(room)
+    assert parsed(bytes(room.sent))[2] == content(5 * favorites.CHUNK)
+    assert room.pieces[1:] == [favorites.CHUNK] * 5 and room.timeout == 120
+
+
+def test_r37_a_reader_too_slow_for_one_piece_is_dropped(slow, clock):
+    server, request = slow
+    room = Room(clock, request, send_rate=favorites.CHUNK / 121)
+    began = clock()
+    with pytest.raises(socket.timeout):
+        server._answer(room)
+    assert len(room.pieces) == 1 and clock() - began < 1  # the headers only
+
+
+def test_r37_the_request_has_ten_seconds_in_all(slow, clock):
+    server, request = slow
+    room = Room(clock, request, chunk=1, recv_s=1.0)
+    began = clock()
+    server._answer(room)
+    assert not room.sent and clock() - began == 10
+    assert room.timeouts == [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+
+
+def test_r37_a_request_that_never_ends_is_cut_off_by_size(slow, clock):
+    server, request = slow
+    room = Room(clock, b"GET /" + b"a" * 100_000)
+    server._answer(room)
+    assert not room.sent and len(room.request) > 100_000 - 2 * favorites.MAX_REQUEST
+
+
+def test_r37_a_silent_and_a_stalled_reader_end_their_threads(open_store, cache, make_server, caplog):
+    store = open_store()
+    server = make_server(store, request_timeout=0.2, piece_timeout=0.2)
+    address = next(iter(server.box_files(carded(store, cache, size=BIG), ROOM).values())).url
+    server._listener.socket.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    with connect(address) as silent:
+        assert silent.recv(1) == b""
+    with connect(address) as stalled:
+        stalled.sendall(f"GET {path_of(address)} HTTP/1.1\r\n\r\n".encode())
+        assert stalled.recv(12) == b"HTTP/1.1 200"
+        assert joined(request_threads())
+    assert not caplog.records
+
+
+def test_r37_a_reader_that_goes_away_ends_its_thread_quietly(open_store, cache, make_server, caplog, capfd):
+    store = open_store()
+    server = make_server(store)
+    address = next(iter(server.box_files(carded(store, cache, size=BIG), ROOM).values())).url
+    conn = connect(address)
+    conn.sendall(f"GET {path_of(address)} HTTP/1.1\r\n\r\n".encode())
+    assert conn.recv(12) == b"HTTP/1.1 200"
+    threads = request_threads()
+    conn.close()  # with data unread, so the server's next send fails
+    assert threads and joined(threads)
+    assert not caplog.records and capfd.readouterr() == ("", "")
+
+
+def test_r37_at_most_sixteen_requests_run_at_once(served):
+    server, box, urls = served
+    waiting = [connect(urls[0]) for _ in range(16)]
+    try:
+        with connect(urls[0]) as refused:
+            status, headers, body = parsed(read_all(refused))
+        assert (status, body) == (503, b"") and headers == {"Content-Length": "0", "Connection": "close"}
+        assert len(request_threads()) == 16
+        waiting[0].sendall(f"GET {path_of(urls[0])} HTTP/1.1\r\n\r\n".encode())
+        assert parsed(read_all(waiting[0]))[0] == 200
+        assert ask(urls[1])[0] == 200  # its place is free again
+    finally:
+        for conn in waiting:
+            conn.close()
+
+
+def test_r37_a_server_that_breaks_on_a_request_logs_the_type_only(served, monkeypatch, caplog):
+    server, box, urls = served
+
+    def broken(conn):
+        raise KeyError(urls[0])
+
+    monkeypatch.setattr(server._listener, "_answer", broken)
+    with connect(urls[0]) as conn:
+        assert read_all(conn) == b""
+    assert joined(request_threads())
+    assert [r.getMessage() for r in caplog.records] == ["favorites: serving a file: KeyError"]

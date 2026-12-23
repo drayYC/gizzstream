@@ -1,5 +1,6 @@
 """
-Favorites: the store on the card, the tapes built from a saved page, and the thread that copies them.
+Favorites: the store on the card, the tapes built from a saved page, the thread that copies them,
+and the check of archive.org and the file server that stands in for it in a room.
 
 Importing this module starts no thread and makes no folder.
 """
@@ -9,13 +10,16 @@ import errno
 import functools
 import hashlib
 import http.client
+import ipaddress
 import json
 import logging
 import math
 import os
 import re
+import secrets
 import shutil
 import socket
+import socketserver
 import ssl
 import stat
 import sys
@@ -573,8 +577,8 @@ class Store:
                 return item
         return entry
 
-    def saved_files(self, entry):
-        """{track address: absolute path} of the files of this favorite that are on the card now.
+    def card_files(self, entry):
+        """((StoredFile, absolute path), ...) of the files of this favorite that are on the card now, in track order.
 
         An older snapshot of the entry does; what the store holds now is what counts.
         """
@@ -582,10 +586,14 @@ class Store:
             entry = self._latest(entry)
             folder = self._show_dir(entry.folder)
             if folder is None:
-                return {}
-            return {
-                f.url: os.path.join(folder, f.card) for f in entry.files or () if f.done and self._on_card(folder, f)
-            }
+                return ()
+            return tuple(
+                (f, os.path.join(folder, f.card)) for f in entry.files or () if f.done and self._on_card(folder, f)
+            )
+
+    def saved_files(self, entry):
+        """{track address: absolute path} of `card_files`."""
+        return {f.url: path for f, path in self.card_files(entry)}
 
     def fully_saved(self, entry):
         """True when every file of the plan is on the card now; an older snapshot of the entry does."""
@@ -1218,3 +1226,299 @@ class Copier:
             raise _Lost() from error
         self._check_stop()  # a shut socket reads as the end of the file
         return piece
+
+
+# --- the check of archive.org ----------------------------------------------------------
+
+PROBE_SECONDS = 5.0
+
+
+def answers(url, limit=PROBE_SECONDS):
+    """True when the server of `url` answers one HEAD with a status under 500 within `limit` seconds.
+
+    `url` is requested as given and redirects are not followed, so a redirect or a 404 is an answer too.
+    The request runs on a daemon thread, as nothing can cut a name look-up short; a thread that is
+    still busy at the limit is left behind and its result is never read.
+    """
+    result = []
+
+    def probe():
+        try:
+            with requests.head(url, allow_redirects=False, timeout=limit) as response:
+                result.append(response.status_code)
+        except Exception as error:
+            result.append(error)
+
+    thread = threading.Thread(target=probe, name="fav-probe", daemon=True)
+    thread.start()
+    thread.join(limit)
+    if not result:
+        logger.warning("favorites: the check got no answer in time")
+        return False
+    if isinstance(result[0], Exception):
+        _log("the check got no answer", result[0])
+        return False
+    return result[0] < 500
+
+
+# --- the file server -------------------------------------------------------------------
+
+PIECE_TIMEOUT = 120  # seconds for each piece of CHUNK bytes; a room reads slowly once its buffer is full
+REQUEST_TIMEOUT = 10  # seconds for a whole request to arrive
+MAX_REQUEST = 16 * 1024  # bytes
+MAX_READERS = 16
+REFUSAL_WAIT = 0.2  # seconds the accept loop gives a request it is about to turn away
+STOP_WAIT = 2.0  # seconds
+_RANGE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})", re.ASCII)
+
+
+class BoxFile(NamedTuple):
+    """One file as the box serves it to a room."""
+
+    url: str  # ends in the original file name, percent-encoded
+    mime: str
+
+
+def address_towards(host):
+    """This box's IPv4 address on the way to `host`, an address and never a name. Nothing is sent."""
+    ipaddress.ip_address(host)  # a name would be looked up by connect
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect((host, 1400))
+        return probe.getsockname()[0]
+
+
+def _byte_range(value, size):
+    """(first, last) of a single range of a file of `size` bytes, () when it lies past the end,
+    None when the header is absent or is not one range."""
+    found = _RANGE.fullmatch(value or "")
+    if found is None:
+        return None
+    first, last = found.groups()
+    if not first:
+        if not last:
+            return None
+        count = min(int(last), size)
+        return (size - count, size - 1) if count else ()
+    first = int(first)
+    if last and int(last) < first:
+        return None
+    if first >= size:
+        return ()
+    return first, min(int(last), size - 1) if last else size - 1
+
+
+def _reply(conn, status, length=0, headers=()):
+    lines = [f"HTTP/1.1 {status}", *headers, f"Content-Length: {length}", "Connection: close", "", ""]
+    conn.sendall("\r\n".join(lines).encode("latin-1"))
+
+
+class _Listener(socketserver.TCPServer):
+    """Accepts for a FileServer, each connection on a thread of its own, at most `limit` of them.
+
+    TCPServer and not HTTPServer, which looks the host name up when it binds.
+    """
+
+    request_queue_size = 2 * MAX_READERS
+
+    def __init__(self, address, answer, limit):
+        super().__init__((address, 0), None)
+        self._answer = answer
+        self._limit = limit
+        self._open = {}  # connection: its thread
+        self._open_lock = threading.Lock()
+        self.thread = threading.Thread(target=self.serve_forever, args=(0.2,), name="fav-server", daemon=True)
+        self.thread.start()
+
+    def process_request(self, request, client_address):
+        with self._open_lock:
+            if len(self._open) < self._limit:
+                thread = threading.Thread(target=self._serve, args=(request,), name="fav-server-request", daemon=True)
+                thread.start()
+                self._open[request] = thread  # not before: a thread that cannot start must not hold a place
+                return
+        with contextlib.suppress(OSError):
+            request.settimeout(REFUSAL_WAIT)
+            with contextlib.suppress(socket.timeout):
+                request.recv(MAX_REQUEST)  # closing on unread data resets the connection, and the answer is lost
+            _reply(request, "503 Service Unavailable")
+        self.shutdown_request(request)
+
+    def _serve(self, request):
+        try:
+            self._answer(request)
+        except OSError:
+            pass  # the reader went away or stopped reading
+        except Exception as error:
+            _log("serving a file", error)
+        finally:
+            with self._open_lock:
+                del self._open[request]  # before the close, so a reader that saw the end finds its place free
+            self.shutdown_request(request)
+
+    def handle_error(self, request, client_address):
+        _log("taking a connection", sys.exc_info()[1])  # the base class prints the address
+
+    def close(self):
+        """Stop accepting, cut every connection and end the threads."""
+        self.shutdown()
+        self.server_close()
+        with self._open_lock:
+            threads = [self.thread, *self._open.values()]
+            for request in self._open:
+                with contextlib.suppress(OSError):
+                    request.shutdown(socket.SHUT_RDWR)  # wakes a thread blocked on it, which closing does not
+        end = time.monotonic() + STOP_WAIT
+        for thread in threads:
+            thread.join(max(0.0, end - time.monotonic()))
+
+
+class FileServer:
+    """A read-only HTTP server of the favorites' finished files, for a room that cannot reach archive.org.
+
+    It starts at the first `box_files`, on a port the system gives, bound to the address `route(room)`
+    names. An address is `/<token>/<NNN>/<file name>`, the token random for each show and start. Only
+    the exact addresses it handed out are served, so no part of a request reaches the file system.
+    There is no log-in, as a room cannot log in. `clock` is in seconds and times a request only.
+    """
+
+    def __init__(self, store, *, route=address_towards, clock=time.monotonic, piece_timeout=PIECE_TIMEOUT,
+                 request_timeout=REQUEST_TIMEOUT, limit=MAX_READERS):
+        self.store = store
+        self._route = route
+        self._clock = clock
+        self._piece_timeout = piece_timeout
+        self._request_timeout = request_timeout
+        self._limit = limit
+        self._lock = threading.Lock()  # covers all below; requests read _table without it, as it is replaced whole
+        self._listener = None
+        self._address = None
+        self._stopped = False
+        self._shows = {}  # (band, iso, folder): (token, {path: (file on the card, MIME type)})
+        self._table = {}
+
+    def box_files(self, entry, room):
+        """{track address: BoxFile}, in track order, of the files of this favorite that are on the card.
+
+        `room` is the IP address of the room's coordinator. The keys are the `url` of the copied tape's
+        track files, so the result can be set as `tape.box`. {} with nothing on the card. Raises
+        RuntimeError when the server cannot start.
+        """
+        files = self.store.card_files(entry)
+        if not files:
+            return {}
+        with self._lock:
+            self._listen(room)
+            key = (entry.band, entry.iso, entry.folder)
+            token = self._shows[key][0] if key in self._shows else secrets.token_urlsafe(16)
+            base = f"http://{self._address}:{self._listener.server_address[1]}"
+            paths, box = {}, {}
+            for f, path in files:
+                extension = os.path.splitext(f.card)[1]
+                mime = "application/ogg" if extension == ".ogg" else "audio/mpeg"
+                name = urllib.parse.quote(f.name, safe="", errors="replace")
+                address = f"/{token}/{f.card[:-len(extension)]}/{name}"
+                paths[address] = (path, mime)
+                box[f.url] = BoxFile(base + address, mime)
+            self._shows[key] = (token, paths)
+            self._publish()
+        return box
+
+    def held(self, keys):
+        """`keys` as for `Store.held`: the addresses of every other show stop being served."""
+        keys = frozenset(keys)
+        with self._lock:
+            self._shows = {key: show for key, show in self._shows.items() if key[:2] in keys}
+            self._publish()
+
+    def stop(self):
+        """End the server and its threads; it does not start again."""
+        with self._lock:
+            self._stopped = True
+            self._shows = {}
+            self._publish()
+            if self._listener is not None:
+                self._listener.close()
+                self._listener = None
+
+    def _publish(self):
+        self._table = {path: found for _, paths in self._shows.values() for path, found in paths.items()}
+
+    def _listen(self, room):
+        """Serve on the address towards `room`, starting again when it is not the one in use."""
+        try:
+            if self._stopped:
+                raise ValueError("stopped")
+            address = self._route(room)
+            if address == self._address and self._listener is not None:
+                return
+            if address in ("", "0.0.0.0"):
+                raise ValueError("every address")
+            listener = _Listener(address, self._answer, self._limit)
+        except (OSError, ValueError, RuntimeError) as error:  # RuntimeError: no thread could be started
+            raise RuntimeError(f"the box's file server could not start ({type(error).__name__})") from None
+        if self._listener is not None:
+            self._listener.close()
+        self._listener, self._address = listener, address
+        self._shows = {}
+
+    # --- one request ---
+
+    def _read_request(self, conn):
+        """(method, path, range header or None), or None when no whole request came in time."""
+        end = self._clock() + self._request_timeout
+        data = bytearray()
+        while b"\r\n\r\n" not in data:
+            left = end - self._clock()  # one time-out over all of it: a byte at a time must not stretch it
+            if left <= 0 or len(data) > MAX_REQUEST:
+                return None
+            conn.settimeout(left)
+            piece = conn.recv(4096)
+            if not piece:
+                return None
+            data += piece
+        lines = data.partition(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+        words = lines[0].split(" ")
+        method, path = words[:2] if len(words) == 3 else ("GET", None)
+        headers = (line.partition(":") for line in lines[1:])
+        ranges = [value.strip() for name, _, value in headers if name.lower() == "range"]
+        return method, path, ranges[0] if len(ranges) == 1 else None
+
+    def _answer(self, conn):
+        """Read one request from `conn` and answer it; raises OSError when the reader is lost or too slow."""
+        request = self._read_request(conn)
+        if request is None:
+            return
+        method, path, wanted = request
+        conn.settimeout(self._piece_timeout)
+        if method not in ("GET", "HEAD"):
+            _reply(conn, "501 Not Implemented")
+            return
+        found = self._table.get(path)
+        try:
+            stream = None if found is None else open(found[0], "rb")
+        except OSError:
+            stream = None
+        if stream is None:
+            _reply(conn, "404 Not Found")
+            return
+        with stream:
+            size = os.fstat(stream.fileno()).st_size
+            span = _byte_range(wanted, size)
+            if span == ():
+                _reply(conn, "416 Range Not Satisfiable", headers=[f"Content-Range: bytes */{size}"])
+                return
+            first, last = span or (0, size - 1)
+            headers = [f"Content-Type: {found[1]}", "Accept-Ranges: bytes"]
+            if span:
+                headers.append(f"Content-Range: bytes {first}-{last}/{size}")
+            left = last - first + 1
+            _reply(conn, "206 Partial Content" if span else "200 OK", left, headers)
+            if method == "HEAD":
+                return
+            stream.seek(first)
+            while left > 0:
+                piece = stream.read(min(CHUNK, left))
+                if not piece:
+                    break
+                conn.sendall(piece)  # a call for each piece: a socket's time-out covers a whole sendall
+                left -= len(piece)
