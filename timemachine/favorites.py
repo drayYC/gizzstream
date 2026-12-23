@@ -269,6 +269,11 @@ class Entry(NamedTuple):
         return (self.band, self.iso)
 
     @property
+    def copied(self):
+        """The identifier of the tape that is copied: the offline tape once one is chosen, else the saved tape."""
+        return self.identifier if self.offline is None else str(self.candidates[self.offline]["identifier"])
+
+    @property
     def stream_only(self):
         return self.kind == "gd" and "stream_only" in (self.record.get("collection") or ())
 
@@ -1060,8 +1065,7 @@ class Copier:
         self._room(entry.files)
         url = f.url
         if entry.kind == "gd":
-            identifier = entry.identifier if entry.offline is None else entry.candidates[entry.offline]["identifier"]
-            item, name = urllib.parse.quote(identifier, safe=""), urllib.parse.quote(f.name)
+            item, name = urllib.parse.quote(entry.copied, safe=""), urllib.parse.quote(f.name)
             url = f"{self._archive}/download/{item}/{name}"
         key = (entry.folder, f.card)
         try:
@@ -1535,12 +1539,24 @@ def _offline_hint(entry):
     return "audience" if kind == showdata.AUD else "another"
 
 
+def from_card(tape, sonos):
+    """True when every track the loaded `tape` can play is read from the card, by the jack or else by a room."""
+    if sonos:  # a room given `box` gets only those addresses
+        return bool(getattr(tape, "box", None))
+    saved = getattr(tape, "saved", None)
+    if not saved:
+        return False
+    web = [t for t in tape.tracks() if any(str(f.get("url", "")).startswith("http") for f in t.files)]
+    return bool(web) and all(any(f.get("url") in saved for f in t.files) for t in web)
+
+
 class Favorites:
     """The one object the app holds: the store on the card, its copier and the box's file server.
 
     `copier(store, post)` and `server(store)` make the last two; neither starts a thread when it is made.
     `attach` must come before any other call but `stop`. `start` is for the thread that loads, the other
-    calls for the thread that drives the players: they read and write the card and never use the network.
+    calls for the thread that drives the players: they read and write the card. Only `tape_to_play` and
+    `set_source` use the network, to check archive.org, so their caller holds no lock that others wait on.
     """
 
     def __init__(self, root, dbpath, *, clock=time.time, copier=Copier, server=FileServer):
@@ -1576,6 +1592,45 @@ class Favorites:
     def remove(self, band, iso):
         """Mark the favorite removed. Deletes nothing: call `held` after it."""
         self.store.remove(band, iso)
+
+    def tape_to_play(self, entry, from_list):
+        """(tape, down) for a load of the favorite `entry`; the tape is None when it cannot be built.
+
+        `from_list`: the tape was picked from the list of a date's tapes, so it is the copied tape and no other
+        is given for it. Otherwise it is the saved tape, or the offline tape of a stream-only one when archive.org
+        did not answer, which `down` says.
+        """
+        if from_list:
+            return self.store.tape_for(entry, offline=entry.offline is not None), False
+        if entry.offline is not None and self._down(entry):
+            offline = self.store.tape_for(entry, offline=True)
+            if offline is not None:
+                return offline, True
+        return self.store.tape_for(entry), False
+
+    def set_source(self, tape, entry, room_address=None, down=False):
+        """Set where a player takes the files of `tape` from, before it loads it: `saved` for the jack, `box`
+        for a room, both None for archive.org.
+
+        `entry` is the favorite of the show, or None; only its copied tape has files here. `room_address` is None
+        for the jack, else a call that gives the room's IP address. `down` says that archive.org was checked for
+        this load and did not answer. A room gets the box's addresses only when the copy is whole.
+        """
+        tape.saved = tape.box = None
+        if entry is None or str(tape.identifier) != entry.copied:
+            return
+        if room_address is None:
+            tape.saved = self.store.saved_files(entry) or None
+        elif down or self._down(entry):
+            tape.box = self.server.box_files(entry, room_address()) or None
+
+    def _down(self, entry):
+        """True when the copy of `entry` is whole and archive.org does not answer for one of its files. With no
+        whole copy there is nothing to use instead, and nothing is asked."""
+        if not self.store.fully_saved(entry):
+            return False
+        files = self.store.card_files(entry)
+        return bool(files) and not answers(files[0][0].url)
 
     def held(self, keys):
         """`keys` are the (band, iso) of every tape a player may still read, favorite or not."""

@@ -4479,3 +4479,530 @@ def test_r42__main_gives_the_app_the_favorites_of_this_box(monkeypatch, store_ro
     real = seen["favorites"]
     assert isinstance(real, favorites.Favorites)
     assert (real.store.root, real.store.dbpath) == (str(store_root), config.DB_PATH) and not store_root.exists()
+
+
+# --- the app's half: which tape plays, where its files come from, what is held ------------
+
+ROOM_NAME = "Kitchen"
+SAVED_HALL = "Fav Hall"
+
+
+class Probe:
+    """Stands in for `favorites.answers`: `up` is what archive.org says, `calls` what it was asked."""
+
+    def __init__(self, lock):
+        self.up, self.calls, self.lock = True, [], lock
+
+    def __call__(self, url):
+        self.lock.note("probe")
+        self.calls.append(url)
+        return self.up
+
+
+class LockSpy:
+    """An `archive_lock` that says which network steps were taken while it was held."""
+
+    def __init__(self):
+        self.held, self.seen = False, []
+
+    def __enter__(self):
+        self.held = True
+
+    def __exit__(self, *exc):
+        self.held = False
+
+    def note(self, step):
+        self.seen.append((step, self.held))
+
+
+class Jack:
+    """The jack's player: it loads what GDPlayer would, and keeps the addresses."""
+
+    def __init__(self):
+        self.tape, self.playlist, self.loads = None, [], 0
+        self.props = {"pause": True, "playlist-pos": 0, "volume": 50, "audio-device": "alsa"}
+        self.during_load = None  # called in the middle of a load
+
+    def insert_tape(self, tape):
+        self.tape, self.loads = tape, self.loads + 1
+        self.playlist = [{"filename": call[1]} for call in jack_loads(tape)]
+        if self.during_load is not None:
+            self.during_load()
+
+    @property
+    def urls(self):
+        return [item["filename"] for item in self.playlist]
+
+    def get_prop(self, name):
+        return self.props[name]
+
+    def _set_property(self, name, value):
+        self.props[name] = value
+
+    def seek_to(self, track, pos):
+        self.props["playlist-pos"] = track
+
+    def play(self, wait=True):
+        self.props["pause"] = False
+
+    def pause(self):
+        self.props["pause"] = True
+
+    def stop(self):
+        self.props["pause"] = True
+
+
+class Listening:
+    """An app with real favorites, on the jack, that can be moved to a room and back."""
+
+    def __init__(self, app, lock):
+        self.app, self.lock, self.store = app, lock, app.favorites.store
+        self.jack, self.worlds, self.refuses = Jack(), [], False
+        app.archive_lock = lock
+        app._jack, app._adapter = self.jack, adapters.PlayerAdapter(self.jack)
+        app._rooms = {ROOM_NAME: ROOM_NAME}
+        app._make_room = self.make_room
+        app._save_speaker = lambda target: None
+
+    def make_room(self, name):
+        world = World(None)
+        world.speaker.ip_address = ROOM
+        if self.refuses:
+            world.speaker.fail["add_to_queue"] = requests.ReadTimeout("refused")
+        address = world.player.coordinator_address
+
+        def asked():
+            self.lock.note("room")
+            return address()
+
+        world.player.coordinator_address = asked
+        self.worlds.append(world)
+        return world.player
+
+    def play(self, shownum=0, row=None, band="", iso=ISO):
+        """What a `play` command does on ui-player; the report of it, or None when it failed."""
+        drain(self.app)
+        self.app.execute(("play", iso, shownum, self.app._cancelled, row, band))
+        return next((m[1] for m in drain(self.app) if m[0] == "playing"), None)
+
+    def switch(self, target):
+        """True when the switch to `target` went through."""
+        drain(self.app)
+        self.app.execute(("switch", target, 0, 0.0, "play"))
+        return next(m[1] for m in drain(self.app) if m[0] == "switched")
+
+    def room(self):
+        """The addresses in the room's queue."""
+        return [uri for uri, _, _ in queued(self.worlds[-1])]
+
+    def urls(self):
+        return self.room() if self.app._adapter.is_sonos else self.jack.urls
+
+    def source(self):
+        """"card" when every address is the card's or the box's, "archive" when every one is archive.org's."""
+        urls = self.urls()
+        if all(u.startswith("https://archive.org/") for u in urls):
+            return "archive"
+        local = f"http://{LOCALHOST}:" if self.app._adapter.is_sonos else os.sep
+        assert urls and all(u.startswith(local) for u in urls), urls
+        return "card"
+
+
+@pytest.fixture
+def lock():
+    return LockSpy()
+
+
+@pytest.fixture
+def probe(monkeypatch, lock):
+    fake = Probe(lock)
+    monkeypatch.setattr(favorites, "answers", fake)
+    return fake
+
+
+@pytest.fixture
+def listening(box, store_root, cache, probe, lock):
+    """`listening(*tapes)`: a Listening on an archive of these tapes, best first."""
+
+    def make(*tapes, **over):
+        fav = favorites.Favorites(str(store_root), str(cache), server=lambda store: favorites.FileServer(
+            store, route=lambda room: LOCALHOST))
+        return Listening(box(*tapes, favorites=fav, **over), lock)
+
+    return make
+
+
+def keep(store, tape, files=4):
+    """`tape` as a favorite with `files` of its files on the card."""
+    entry = plan_of(store, store.save(tape, SAVED_HALL))
+    for f in entry.files[:files]:
+        assert copy_file(store, entry, f.card)
+    return store.find(tape.artist, tape.date)
+
+
+def short_page():
+    """A page with one track fewer than the others."""
+    page = page_of("flac")
+    page["files"] = [f for f in page["files"] if not f["name"].startswith("flac-t04")]
+    return page
+
+
+def stream_tapes(cache):
+    """A stream-only tape first on its date, then the audience tape that can be copied, with three tracks."""
+    stream = cached_tape(cache, "gd.sbd", stream_only=True)
+    other = cached_tape(cache, "gd.aud")
+    write_page(other.meta_path, short_page())
+    return stream, other
+
+
+def keep_stream(store, stream, other, files=3):
+    entry = store.set_offline(store.save(stream, SAVED_HALL, [other]), 0)
+    assert store.put_page(entry, short_page(), offline=True)
+    entry = plan_of(store, entry)
+    for f in entry.files[:files]:
+        assert copy_file(store, entry, f.card)
+    return store.find(stream.artist, stream.date)
+
+
+def identifier(on):
+    return on.app._tape.identifier
+
+
+@pytest.mark.parametrize("shownum", [0, 3])
+def test_r16_a_favorite_plays_the_saved_tape_and_not_the_best_one(listening, cache, shownum):
+    best, saved = two_tapes(cache)
+    on = listening(best, saved)
+    keep(on.store, saved)
+    report = on.play(shownum)
+    assert identifier(on) == "gd.two" and on.source() == "card"
+    assert (report.index, report.tapes, report.venue, report.foreign) == (1, 2, SAVED_HALL, False)
+
+
+def test_r16_another_row_of_the_tape_list_plays_that_tape_with_no_card_file_and_no_check(listening, cache, probe):
+    best, saved = two_tapes(cache)
+    on = listening(best, saved)
+    keep(on.store, saved)
+    probe.up = False
+    assert on.switch(ROOM_NAME)
+    for _ in range(2):  # Retry is the same command again
+        report = on.play(row=0)
+        assert identifier(on) == "gd.one" and on.source() == "archive" and report.index == 0
+    assert probe.calls == [] and on.app._tape is best
+
+
+def test_r16_the_row_of_the_copied_tape_plays_from_the_card_and_is_checked(listening, cache, probe):
+    stream, other = stream_tapes(cache)
+    on = listening(stream, other)
+    keep_stream(on.store, stream, other)
+    assert on.play(row=1).index == 1 and on.source() == "card" and probe.calls == []
+    assert on.switch(ROOM_NAME)
+    probe.calls.clear()
+    probe.up = False
+    on.play(row=1)
+    assert identifier(on) == "gd.aud" and on.source() == "card" and len(probe.calls) == 1
+
+
+def test_r16_the_saved_stream_only_tape_picked_from_the_tape_list_is_never_swapped(listening, cache, probe):
+    stream, other = stream_tapes(cache)
+    on = listening(stream, other)
+    keep_stream(on.store, stream, other)
+    probe.up = False
+    report = on.play(row=0)
+    assert identifier(on) == "gd.sbd" and len(report.titles) == 4 and on.source() == "archive" and probe.calls == []
+
+
+class Calls:
+    """Records, in order, the methods a load takes from a tape."""
+
+    def __init__(self, tape, log):
+        object.__setattr__(self, "_seen", (tape, log))
+
+    def __getattr__(self, name):
+        tape, log = self._seen
+        value = getattr(tape, name)
+        if callable(value):
+            log.append(name)
+        return value
+
+    def __setattr__(self, name, value):
+        setattr(self._seen[0], name, value)
+
+
+@pytest.mark.parametrize("output", ["", ROOM_NAME])
+def test_r16_a_show_that_is_no_favorite_loads_with_the_calls_it_had_without_favorites(listening, cache, probe, output):
+    logs = []
+    for favorites_on in (True, False):
+        log = []
+        on = listening(Calls(cached_tape(cache), log))
+        if output:
+            assert on.switch(output)
+        if not favorites_on:
+            on.app.favorites = None
+        assert on.play() is not None
+        logs.append(log)
+        assert on.source() == "archive"
+    assert logs[0] == logs[1] and probe.calls == []
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["cached", "nothing-cached"])
+def test_r28_a_favorite_of_a_band_that_is_not_chosen_loads_from_the_card(listening, cache, probe, lost):
+    theirs = cached_tape(cache, "billy.one", band=SECOND_BAND)
+    on = listening(cached_tape(cache))  # the date's only chosen band is another
+    keep(on.store, theirs)
+    if lost:
+        os.remove(theirs.meta_path)  # inside tmp_path
+    report = on.play(band=SECOND_BAND)
+    assert (report.collection, report.venue, report.index, report.tapes, report.foreign) == (
+        SECOND_BAND, SAVED_HALL, -1, 1, True)
+    assert report.titles == tuple(TITLES) and on.source() == "card" and on.app._playing[2] == ISO
+
+
+def test_r14_the_warm_up_takes_the_favorites_own_band():
+    app = make_app(RecordingRenderer(), time.monotonic)
+    asked, queued_art = [], []
+    app.lookup = lambda iso, shownum: asked.append(iso) or ("GratefulDead", "")
+    app.builder = types.SimpleNamespace(rotation=90, queue=lambda *args: queued_art.append(args[0]))
+    app._warm(ISO, 0, None, SECOND_BAND)
+    assert asked == [] and [key[1] for key in app._holders] == [SECOND_BAND]
+
+
+def test_r28_archive_lock_is_never_held_over_the_network(listening, cache, probe, lock, monkeypatch):
+    stream, other = stream_tapes(cache)
+    on = listening(stream, other)
+    keep_stream(on.store, stream, other)
+    read = Archivary.GDTape.get_metadata
+
+    def noted(tape, *args, **kwargs):
+        lock.note("page")
+        return read(tape, *args, **kwargs)
+
+    monkeypatch.setattr(Archivary.GDTape, "get_metadata", noted)
+    probe.up = False
+    assert on.switch(ROOM_NAME) and on.play() is not None and on.switch("") and on.switch(ROOM_NAME)
+    assert {step for step, _ in lock.seen} == {"probe", "page", "room"}
+    assert [step for step, held in lock.seen if held] == []
+
+
+@pytest.mark.parametrize("files,asked", [(4, 1), (2, 0), (0, 0)], ids=["whole", "partly", "none"])
+def test_r30_the_check_is_made_only_for_a_whole_copy_in_a_room(listening, cache, probe, files, asked):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    keep(on.store, tape, files)
+    on.play()
+    assert probe.calls == []  # the jack reads the card whatever archive.org says
+    assert on.switch(ROOM_NAME) and len(probe.calls) == asked
+    probe.calls.clear()
+    on.play()
+    assert len(probe.calls) == asked
+    probe.calls.clear()
+    assert on.switch("") and probe.calls == []
+
+
+@pytest.mark.parametrize("answered,source", [(True, "archive"), (False, "card")])
+def test_r31_the_room_gets_the_boxs_addresses_only_when_archive_org_does_not_answer(listening, cache, probe,
+                                                                                    answered, source):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    keep(on.store, tape)
+    probe.up = answered
+    assert on.switch(ROOM_NAME)
+    report = on.play()
+    assert on.source() == source and len(on.room()) == 4 and report.flac is answered
+
+
+@pytest.mark.parametrize("output", ["", ROOM_NAME])
+def test_r33_a_stream_only_favorite_plays_its_offline_tape_while_archive_org_is_down(listening, cache, probe, output):
+    stream, other = stream_tapes(cache)
+    on = listening(stream, other)
+    keep_stream(on.store, stream, other)
+    if output:
+        assert on.switch(output)
+    probe.up = False
+    report = on.play()
+    assert identifier(on) == "gd.aud" and on.source() == "card" and len(probe.calls) == 1
+    assert report.titles == tuple(TITLES[:3]) and (report.sbd, report.index) == (False, 1)
+    assert on.app.favorites.rows()[0].band == report.collection  # still the favorite
+    probe.up = True
+    report = on.play()
+    assert identifier(on) == "gd.sbd" and on.source() == "archive" and len(report.titles) == 4
+
+
+def test_r33_with_the_offline_tape_not_whole_the_saved_one_plays_unchecked(listening, cache, probe):
+    stream, other = stream_tapes(cache)
+    on = listening(stream, other)
+    keep_stream(on.store, stream, other, files=1)
+    probe.up = False
+    on.play()
+    assert identifier(on) == "gd.sbd" and probe.calls == []
+
+
+@pytest.mark.parametrize("saved_up,then_up", [(True, False), (False, True), (False, False), (True, True)])
+def test_r34_a_switch_keeps_the_tape_and_decides_only_where_its_files_come_from(listening, cache, probe, saved_up,
+                                                                                then_up):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    keep(on.store, tape)
+    probe.up = saved_up
+    assert on.switch(ROOM_NAME)
+    first = on.play()
+    loaded = on.app._tape
+    assert on.switch("") and on.source() == "card" and len(on.urls()) == 4
+    probe.up = then_up
+    assert on.switch(ROOM_NAME)
+    assert on.app._tape is loaded and on.source() == ("archive" if then_up else "card")
+    assert len(on.urls()) == len(first.titles) == 4
+
+
+@pytest.mark.parametrize("refuses", [False, True], ids=["room-takes-it", "room-refuses"])
+def test_r34_a_stream_only_tape_stays_through_a_switch_and_the_offline_one_comes_after(listening, cache, probe,
+                                                                                       refuses):
+    stream, other = stream_tapes(cache)
+    on = listening(stream, other)
+    keep_stream(on.store, stream, other)
+    on.play()
+    probe.up, on.refuses = False, refuses
+    probe.calls.clear()
+    assert on.switch(ROOM_NAME) is not refuses
+    assert identifier(on) == "gd.sbd" and probe.calls == [] and on.source() == "archive"
+    if not refuses:
+        assert on.switch("")
+    assert identifier(on) == "gd.sbd" and on.source() == "archive" and len(on.urls()) == 4
+    on.app.execute(("stop",))
+    on.play()
+    assert identifier(on) == "gd.aud" and on.source() == "card"
+
+
+def test_r34_a_refused_switch_leaves_the_room_as_the_old_output(listening, cache, probe):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    keep(on.store, tape)
+    probe.up = False
+    assert on.switch(ROOM_NAME) and on.play() is not None
+    on.app._rooms["Den"] = "Den"
+    room, sent = on.worlds[-1], on.room()
+    on.refuses = True
+    assert not on.switch("Den")
+    assert on.app._adapter.player is room.player and [u for u, _, _ in queued(room)] == sent
+    assert on.app._held_shows() == ((BAND, ISO),)
+
+
+@pytest.mark.parametrize("saved,up,first,then", [
+    (True, True, "the card", "archive.org"), (True, False, "the card", "the card"),
+    (False, True, "archive.org", "archive.org")], ids=["online", "offline", "no-favorite"])
+def test_r34_each_load_and_switch_says_once_where_the_show_plays_from(listening, cache, probe, caplog, saved, up,
+                                                                      first, then):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    if saved:
+        keep(on.store, tape)
+    probe.up = up
+    for step, said in ((on.play, first), (lambda: on.switch(ROOM_NAME), then), (on.play, then),
+                       (lambda: on.switch(""), first)):
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger=app_mod.__name__):
+            step()
+        assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("favorites: playing")] == [
+            f"favorites: playing gd.one from {said}"]
+
+
+def test_r34_a_refused_switch_says_what_the_old_output_still_plays_from(listening, cache, probe, caplog):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    keep(on.store, tape)
+    on.play()
+    probe.up, on.refuses = False, True
+    with caplog.at_level(logging.INFO, logger=app_mod.__name__):
+        assert not on.switch(ROOM_NAME)
+    assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("favorites: playing")] == [
+        "favorites: playing gd.one from the card"]
+
+
+def test_r34_a_saved_file_that_has_gone_is_not_counted_as_the_card(listening, cache, caplog):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    keep(on.store, tape, files=2)
+    with caplog.at_level(logging.INFO, logger=app_mod.__name__):
+        on.play()
+    assert "from archive.org" in caplog.text and "from the card" not in caplog.text
+
+
+def kept_folder(store_root, tape):
+    return folder_of(store_root, tape.identifier, tape.date)
+
+
+def test_r19_both_shows_are_held_while_a_load_runs_and_after_it_fails(listening, cache, store_root):
+    old = cached_tape(cache)
+    new = cached_tape(cache, "gd.new", date=OTHER)
+    on = listening(old, new)
+    keep(on.store, old)
+    keep(on.store, new)
+    on.play()
+    held = []
+    on.jack.during_load = lambda: held.append(set(on.app._held_shows()))
+    on.play(iso=OTHER)
+    assert held == [{(BAND, ISO), (BAND, OTHER)}] and on.app._held_shows() == ((BAND, OTHER),)
+
+    def fail():
+        raise RuntimeError("no sound")
+
+    on.jack.during_load = fail
+    assert on.play() is None
+    assert set(on.app._held_shows()) == {(BAND, ISO), (BAND, OTHER)}
+    for iso in (ISO, OTHER):
+        on.app.execute(("fav_remove", BAND, iso))
+    assert kept_folder(store_root, old).is_dir() and kept_folder(store_root, new).is_dir()
+    on.jack.during_load = None
+    assert on.play(iso=OTHER) is not None
+    assert not kept_folder(store_root, old).exists() and kept_folder(store_root, new).is_dir()
+
+
+@pytest.mark.parametrize("output", ["", ROOM_NAME])
+def test_r19_a_removed_show_goes_at_the_next_load(listening, cache, store_root, probe, output):
+    old = cached_tape(cache)
+    new = cached_tape(cache, "gd.new", date=OTHER)
+    on = listening(old, new)
+    keep(on.store, old)
+    probe.up = False
+    if output:
+        assert on.switch(output)
+    on.play()
+    address = on.urls()[0]
+    on.app.execute(("fav_remove", BAND, ISO))
+    on.app.execute(("stop",))
+    assert kept_folder(store_root, old).is_dir() and os.path.exists(kept_folder(store_root, old) / "001.mp3")
+    if output:
+        assert ask(address)[0] == 200
+    on.play(iso=OTHER)
+    assert not kept_folder(store_root, old).exists()
+    if output:
+        assert ask(address)[0] == 404
+
+
+def test_r19_a_switch_of_a_removed_show_still_reads_its_files(listening, cache, store_root, probe):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    keep(on.store, tape)
+    probe.up = False
+    on.play()
+    on.app.execute(("fav_remove", BAND, ISO))
+    for target in (ROOM_NAME, "", ROOM_NAME):
+        assert on.switch(target) and on.source() == "card" and kept_folder(store_root, tape).is_dir()
+
+
+def test_r19_a_show_removed_and_loaded_again_streams(listening, cache, probe):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    keep(on.store, tape)
+    probe.up = False
+    assert on.switch(ROOM_NAME) and on.play() is not None and on.source() == "card"
+    on.app.execute(("fav_remove", BAND, ISO))
+    on.play()
+    assert on.source() == "archive" and on.switch("") and on.source() == "archive"
+
+
+def test_r2_a_loaded_tape_with_no_record_cannot_be_saved(listening, cache):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    assert on.play().savable
+    tape.raw = None
+    assert not on.play().savable

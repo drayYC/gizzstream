@@ -15,6 +15,7 @@ Who does what (all daemons):
   ui-refresh   downloads the show lists again in the background and swaps them in when nothing is playing, ends.
   ui-renderer  and ui-prebuild belong to `Renderer` and `Builder`; `on_slow_scene` only queues a message here.
 """
+import contextlib
 import dataclasses
 import datetime
 import json
@@ -264,6 +265,11 @@ class App:
         self.favorites = favorites
         if favorites is not None:
             favorites.attach(self._post)
+        # ui-player's: shows of loads that have not succeeded, held until one does; the favorite of the loaded show
+        # if it was removed, whose files that tape still reads; what the log last said the files come from
+        self._unsettled = set()
+        self._removed = None
+        self._source = "archive.org"
 
     # ------------------------------------------------------------------ what the controller reads (any thread, no lock)
 
@@ -334,11 +340,12 @@ class App:
         self.builder.queue(held)
         return held
 
-    def _warm(self, iso, shownum, row=None):
+    def _warm(self, iso, shownum, row=None, band=""):
         """A show is about to play: its Landing is built now, and the holders of any other show are dropped. The
         Opening and the Closing are asked for by the controller when their time comes (`pre_for`). A tape picked
-        from the list may be another band's: `row` names it."""
-        collection, _ = self.lookup(iso, shownum)
+        from the list may be another band's: `row` names it. So does `band`, for a favorite, whose band `lookup`
+        may not know."""
+        collection = band or self.lookup(iso, shownum)[0]
         bands = self._artists.get(iso, ())
         if row is not None and 0 <= row < len(bands):
             collection = bands[row]
@@ -455,7 +462,7 @@ class App:
                 self._cancelled += 1  # plays still waiting in the queue are skipped
                 continue
             if name == "play":
-                self._warm(*args[:3])
+                self._warm(*args[:4])
                 args = [args[0], args[1], self._cancelled, *args[2:]]
             elif name == "volume":
                 self._volume_want = args[0]
@@ -709,17 +716,44 @@ class App:
             self._post(("playing", shown, 0))
         self._post(("done", "play"))
 
-    def _do_play(self, iso, shownum, made, row=None):
+    def _do_play(self, iso, shownum, made, row=None, band=""):
         if made < self._cancelled:
             return
+        try:
+            self._load_show(iso, shownum, made, row, band)
+        finally:  # a load that failed may have left the player reading the new tape
+            self._check_held()
+
+    def _load_show(self, iso, shownum, made, row, band):
+        """Load the show in the player and start it. A favorite plays its own tape, from the card where that is
+        called for; `band` names one picked from the Favorites list, which the date's tapes may not have."""
         adapter = self._adapter
         with self.archive_lock:
             tapes = list(self._archive.tape_dates.get(iso, ()))
-            tape = self._pick(iso, shownum, tapes, row)
             artists = list(dict.fromkeys(t.artist for t in tapes))
+            foreign = bool(band) and band not in artists
+            picked = None
+            if not foreign:
+                if band:
+                    shownum = artists.index(band)
+                picked = self._pick(iso, shownum, tapes, row)
+        show = band or picked.artist
+        entry = None if self.favorites is None else self.favorites.store.find(show, iso)
+        if entry is not None and row is not None and str(picked.identifier) != entry.copied:
+            entry = None  # a row of the tape list is that tape and no other
+        self._unsettled.add((show, iso))
+        tape, down = (None, False) if entry is None else self.favorites.tape_to_play(entry, row is not None)
+        if tape is None:
+            if picked is None:
+                raise LookupError("no tape of this show")
+            entry, tape = None, picked
+        # A favorite's tape is our own, built from the card: reading it needs no archive_lock and may use the network
+        with self.archive_lock if entry is None else contextlib.nullcontext():
             titles = tuple(t.title for t in tape.tracks())
             kind = getattr(tape, "kind", None) or showdata.classify(tape.identifier, "", bool(tape.stream_only()))
             venue = tape.venue()
+        if self.favorites is not None:
+            self.favorites.set_source(tape, entry, self._room_address(adapter), down)
         adapter.insert_tape(tape)
         # A room queues fewer tracks than the archive lists (set breaks): the screen counts the player's own
         titles = titles_of(getattr(adapter, "player", None)) or titles
@@ -727,10 +761,16 @@ class App:
         self._set_saved_volume()
         started = adapter.play()
         self._playing = (tape.identifier, venue, iso)
-        self._tape = tape
+        self._tape, self._removed = tape, None
+        self._unsettled.clear()
+        self._source = self._source_of(tape, adapter)
+        self._log_source(tape)
         room = adapter.player.room_name if adapter.is_sonos else ""
-        shown = Tape(tape.artist, datetime.date.fromisoformat(iso), artists.index(tape.artist), venue, titles,
-                     kind == showdata.SBD, flac, room, max(1, len(tapes)), tapes.index(tape), kind == showdata.MATRIX)
+        index = next((i for i, t in enumerate(tapes) if t.identifier == tape.identifier), -1)
+        shown = Tape(tape.artist, datetime.date.fromisoformat(iso),
+                     shownum if foreign else artists.index(tape.artist), venue, titles, kind == showdata.SBD, flac, room,
+                     1 if foreign else max(1, len(tapes)), -1 if foreign else index, kind == showdata.MATRIX, foreign,
+                     getattr(tape, "raw", 0) is not None)
         if started is False:  # only False: a player that returns nothing has started
             self._late = (made, shown)
             return
@@ -766,14 +806,37 @@ class App:
             self._post(("fav_saved", band, iso, hint))
 
     def _do_fav_remove(self, band, iso):
+        if self._tape is not None and (self._tape.artist, self._tape.date) == (band, iso):
+            self._removed = self.favorites.store.find(band, iso) or self._removed
         self.favorites.remove(band, iso)
-        self.favorites.held(self._held_shows())
+        self._check_held()
         # Posted here: the copier posts only what differs from its own last post
         self._post(("favorites", self.favorites.rows()))
 
     def _held_shows(self):
         """(band, date) of every tape a player may still read; its files must stay on the card."""
-        return () if self._tape is None else ((self._tape.artist, self._tape.date),)
+        loaded = set() if self._tape is None else {(self._tape.artist, self._tape.date)}
+        return tuple(loaded | self._unsettled)
+
+    def _check_held(self):
+        """Delete what no player reads any more and stop serving it."""
+        if self.favorites is not None:
+            self.favorites.held(self._held_shows())
+
+    @staticmethod
+    def _room_address(adapter):
+        """A call that gives the address of the room, or None for the jack."""
+        return adapter.player.coordinator_address if adapter.is_sonos else None
+
+    @staticmethod
+    def _source_of(tape, adapter):
+        return "the card" if favorites.from_card(tape, adapter.is_sonos) else "archive.org"
+
+    def _log_source(self, tape):
+        # A local tape's identifier is its folder: only the last part is logged
+        # A player may hold a tape that has no identifier: the line must never fail a switch
+        name = str(getattr(tape, "identifier", "")).rstrip("/").rsplit("/", 1)[-1]
+        logger.info("favorites: playing %s from %s", name, self._source)
 
     def _set_saved_volume(self):
         volume = self._saved.volume
@@ -868,7 +931,13 @@ class App:
                 player = self._output(target)
                 new = adapters.PlayerAdapter(player)
                 if tape is not None:
-                    new.insert_tape(getattr(tape, "source", tape))
+                    loaded = getattr(tape, "source", tape)
+                    if self.favorites is not None:  # the tape stays; only where its files come from is decided again
+                        entry = self.favorites.store.find(tape.artist, tape.date)
+                        if entry is None and self._removed is not None and self._removed.key == (tape.artist, tape.date):
+                            entry = self._removed
+                        self.favorites.set_source(loaded, entry, self._room_address(new))
+                    new.insert_tape(loaded)
                     self._adapter = new
                     self._set_saved_volume()
                     titles = titles_of(player)
@@ -890,6 +959,8 @@ class App:
                         self._restore(old, track, pos, play_state)
                 except Exception as e2:
                     logger.warning("old player not restored: %s (code %s)", type(e2).__name__, _code(e2))
+                if tape is not None:
+                    self._log_source(tape)  # the old output plays on, from what it had
                 return
             try:
                 if old.is_sonos:
@@ -898,12 +969,17 @@ class App:
                 logger.warning("close of the old player failed: %s (code %s)", type(e).__name__, _code(e))
             self._speaker_name = target
             ok = True
+            self._unsettled.clear()
+            if tape is not None:
+                self._source = self._source_of(loaded, new)
+                self._log_source(tape)
             self._save_speaker(target)
         finally:
             # The screen's list and place are the new player's, or it keeps its own when the switch failed
             self._post(("switched", ok, target if ok else previous, previous, titles if ok else (),
                         mapped if ok else None))
             self._swapping = False
+            self._check_held()
 
     def _output(self, target):
         """The player of `target`: the jack (made once, when the program did not start on it) or a new room player."""
