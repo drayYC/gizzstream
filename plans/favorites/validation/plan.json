@@ -1,0 +1,79 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "favorites",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_favorites.py has a passing test for each of R1 to R38, R40 and R41; the parity tests of the eight S25 pictures and S10a, S10b and S10c, the render-tool comparison, the golden track lists, the no-favorites hold test and the no-folder test pass; none fail, none are skipped, at least 7307 cases, and no test reaches the network (R1-R42)",
+      "kind": "script",
+      "run": ["python3", "plans/favorites/validation/v1-favorites-tests-pass.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V1: no test passed from test/test_favorites.py" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/favorites/validation/v1-favorites-tests-pass.py", "--cases", "plans/favorites/validation/v1-base-cases.json", "--add", "plans/favorites/validation/v1-planted-additions.json"],
+        "from": "base-output"
+      },
+      "timeout_s": 1200
+    },
+    {
+      "id": "V2",
+      "title": "Only the allowed reference pictures change (R39, ruling 13): of the old ones at most S10a, S10b and S10c differ, the eight S25 pictures are added and no other, and the out-of-scope files of spec section 7 that can be named by path are byte for byte as at fc826bd",
+      "kind": "script",
+      "run": ["python3", "plans/favorites/validation/v2-only-allowed-pictures-change.py"],
+      "target_free": true,
+      "before": { "expect": "fail", "signature": "V2: 8 of 8 new S25 pictures are missing" },
+      "after": { "expect": "pass" },
+      "pass_control": {
+        "run": ["python3", "plans/favorites/validation/v2-only-allowed-pictures-change.py", "--planted", "plans/favorites/validation/v2-planted-pass.json"],
+        "from": "base-output"
+      },
+      "timeout_s": 30
+    },
+    {
+      "id": "H1",
+      "title": "H1 (save and copy)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, on the build branch, once the pull request for build/favorites is open and before you merge it. Run the checks in order, H1 to H5. Record in the build session: `record favorites all pass`, or `record favorites Hn fail` first for any that failed. If a command reports an error, stop and report what it says. First, once, put the build branch on the box (this deploy step needs sudo over SSH; H1 itself does not): on the Mac run `ssh drayensor@timemachine1.local`, then on the Pi run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/favorites && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/favorites\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. H1 needs: sudo over SSH no; at the box yes; Ethernet unplugged no; phone no; headphones or speaker on the jack no. The box copies one file per track: MP3, or Ogg for a track with no MP3. The check, as the brief writes it, is under pass_when.",
+        "pass_when": "Play a King Gizzard show and hold YEAR. The music does not skip, the heart appears, Menu > Favorites shows `Saving n%` climbing. Restart from the menu part way: the copy goes on and ends with the venue in the row."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "H2 (offline on the jack)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1, on the build branch. Needs: sudo over SSH yes; at the box yes; Ethernet unplugged no; phone no; headphones or speaker on the jack yes. Use the favorite from H1, once its row reads its venue. plans/favorites/REPORT.md gives one command that blocks archive.org on the box (one `/etc/hosts` line for `archive.org`) and one that undoes it. Block first, then load the favorite: a show already loaded keeps its source. Leave the block on for H3. The check, as the brief writes it, is under pass_when.",
+        "pass_when": "Blocked: the favorite plays on the jack, skip and seek work."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "H3 (offline on Sonos)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2, on the build branch, with archive.org still blocked. Needs: sudo over SSH yes (to undo the block); at the box yes; Ethernet unplugged no; phone no; headphones or speaker on the jack no; and the Sonos room. Use a show that reads its venue in the list (fully saved). It plays as MP3. Also try one with an Ogg-only track if one is at hand: Ogg from the box is not proven on a real room, so say in the session what it did. To see the source after undoing the block, look for the line `favorites: playing <identifier> from archive.org` in `journalctl -u timemachine`. The undo command is in plans/favorites/REPORT.md. The check, as the brief writes it, is under pass_when.",
+        "pass_when": "Still blocked, the same favorite plays in the Sonos room with titles, progress bar and skip. Undo the block; loaded again, it streams from archive.org."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "H4 (another band)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H3, on the build branch, with the block undone. Needs: sudo over SSH no; at the box yes; Ethernet unplugged no; phone no; headphones or speaker on the jack no. Before it: choose Artist Grateful Dead, save a show by holding YEAR, then choose Artist King Gizzard again (each choice of Artist restarts the program). RANDOM FAVORITE needs at least 2 favorites. The check, as the brief writes it, is under pass_when.",
+        "pass_when": "With Artist King Gizzard chosen, a Grateful Dead favorite saved earlier plays from the list with no restart; turning a date knob opens the King Gizzard Dial. Random favorite plays one of the others."
+      }
+    },
+    {
+      "id": "H5",
+      "title": "H5 (remove)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H4, on the build branch. Needs: sudo over SSH no; at the box yes; Ethernet unplugged no; phone no; headphones or speaker on the jack no. The space on the card comes back when another show loads, or at the next start, not at once. After the merge, return the box to `stable` with the command in plans/favorites/REPORT.md. The check, as the brief writes it, is under pass_when.",
+        "pass_when": "Remove a favorite while it plays: CANCEL is first, the music goes on after REMOVE, the heart and the row are gone."
+      }
+    }
+  ]
+}

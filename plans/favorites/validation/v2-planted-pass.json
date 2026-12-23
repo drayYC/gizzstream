@@ -1,0 +1,13 @@
+{
+ "test/reference/ui/screens/S10a-menu.png": "9910402e34d6c627d3b43b2c96a38a956c3f68c8",
+ "test/reference/ui/screens/S10b-menu-scrolled.png": "37bb79aa73ca2b2033c01d3084c016219b261844",
+ "test/reference/ui/screens/S10c-menu-end.png": "2e718ad762c6fb726999e71b306b6c943d210f7c",
+ "test/reference/ui/screens/S25a-playing-heart.png": "633466b0a4422149ae6949721bf817fb1c57db8b",
+ "test/reference/ui/screens/S25b-dial-heart.png": "894145c2ce15b9bd980131ce5a974ed719d525fb",
+ "test/reference/ui/screens/S25c-dial-heart-tapes.png": "408d25a47e9453a074f28edf422f9c955ee33fff",
+ "test/reference/ui/screens/S25d-favorites.png": "f9f12c9c7f9170609751780fd8eb5ec99b76bf93",
+ "test/reference/ui/screens/S25e-favorites-status.png": "40c9b75b2c0212521b74d012787e1cadc48901b7",
+ "test/reference/ui/screens/S25f-favorites-empty.png": "8a837714529fe569e89c9d18cd3662e4e9cc370a",
+ "test/reference/ui/screens/S25g-favorite-added.png": "efe5eb1795aa5550d4043fbd6b7186f407eb7494",
+ "test/reference/ui/screens/S25h-favorite-remove.png": "dca037422f7645ae3243000f99ba081f50faef91"
+}
