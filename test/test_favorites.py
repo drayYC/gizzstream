@@ -14,6 +14,9 @@ import hashlib
 import http.server
 import ipaddress
 import json
+import logging
+import os
+import shutil
 import socketserver
 import subprocess
 import sys
@@ -719,3 +722,757 @@ def test_r27_a_candidate_says_whether_it_is_an_audience_or_a_matrix_tape(set_dat
 def test_r27_a_tape_that_may_be_downloaded_needs_no_candidate(set_data):
     tapes = shelf(set_data, ("gd.aud", "GratefulDead", False), ("gd.aud2", "GratefulDead", False))
     assert favorites.offline_candidates(tapes[0], tapes) == ()
+
+
+# --- the store on the card -------------------------------------------------------------
+
+BAND, ISO = "GratefulDead", "2001-02-03"
+SIZE = 2000  # bytes of every MP3 in the fixture pages
+
+
+@pytest.fixture
+def cache(tmp_path):
+    return tmp_path / "cache"
+
+
+@pytest.fixture
+def open_store(store_root, cache, clock):
+    """A started store; each call is a new run of the program on the same card."""
+
+    def make():
+        store = favorites.Store(str(store_root), str(cache), clock=clock)
+        store.start()
+        return store
+
+    return make
+
+
+def cached_tape(cache, identifier="gd.one", date=ISO, band=BAND, stream_only=False, page="flac"):
+    """A tape as the archive makes it, with its page in the item cache (`page=None`: not cached)."""
+    collection = (band,) + (("stream_only",) if stream_only else ())
+    record = gd_record(identifier, date, collection)
+    tape = Archivary.GDTape(str(cache), dict(record), Archivary.GDSetBreaks([band]), [band])
+    if page is not None:
+        write_page(tape.meta_path, page_of(page))
+    return tape
+
+
+def folder_of(store_root, identifier="gd.one", iso=ISO):
+    return store_root / "shows" / f"{iso}-{hashlib.sha256(identifier.encode()).hexdigest()[:8]}"
+
+
+def index_of(store_root):
+    return json.loads((store_root / "index.json").read_text(encoding="utf-8"))
+
+
+def names(folder):
+    return sorted(p.name for p in folder.iterdir())
+
+
+def plan_of(store, entry):
+    plan = favorites.copy_plan(store.tape_for(entry, offline=entry.offline is not None))
+    return store.set_plan(entry, plan)
+
+
+def copy_file(store, entry, card, size=SIZE):
+    """What the copier does for one file."""
+    part = store.part_path(entry, card)
+    Path(part).write_bytes(b"x" * size)
+    return store.commit_file(entry, card, size)
+
+
+def copied(store, tape, files=4):
+    """A favorite with its plan and its first `files` files on the card."""
+    entry = plan_of(store, store.save(tape, "Test Hall"))
+    for f in entry.files[:files]:
+        assert copy_file(store, entry, f.card)
+    return store.find(tape.artist, tape.date)
+
+
+def states(store):
+    return [(r.state, r.pct) for r in store.rows()]
+
+
+# --- deleting a show's folder ---
+
+
+def tree(root):
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+
+
+def test_r18_a_direct_child_of_shows_is_deleted_and_a_link_inside_it_is_not_followed(tmp_path):
+    shows = tmp_path / "shows"
+    outside = write_page(tmp_path / "outside" / "keep.txt", "keep")
+    folder = shows / "2001-02-03-0123abcd"
+    write_page(folder / "001.mp3", "x")
+    (folder / "linked-folder").symlink_to(outside.parent, target_is_directory=True)
+    (folder / "linked-file").symlink_to(outside)
+    other = write_page(shows / "2001-02-03-ffffffff" / "001.mp3", "x")
+    assert favorites.delete_show_folder(str(shows), folder.name)
+    assert not folder.exists() and other.read_text() == "x" and outside.read_text() == "keep"
+
+
+@pytest.mark.parametrize("name", [
+    "", ".", "..", "../outside", "2001-02-03-0123abcd/..", "2001-02-03-0123abcd/inner", "/", "\0",
+    "2001-02-03-0123abcd\0", "notes", "2001-02-03-0123ABCD", "2001-02-03-0123abcd\n", None, 7,
+])
+def test_r18_only_the_name_of_a_show_folder_can_be_deleted(tmp_path, name):
+    shows = tmp_path / "shows"
+    write_page(shows / "2001-02-03-0123abcd" / "inner" / "001.mp3", "x")
+    write_page(shows / "notes" / "mine.txt", "x")
+    write_page(shows / "2001-02-03-0123ABCD" / "mine.txt", "x")
+    write_page(tmp_path / "outside" / "keep.txt", "keep")
+    before = tree(tmp_path)
+    assert not favorites.delete_show_folder(str(shows), name)
+    assert tree(tmp_path) == before
+
+
+def test_r18_a_full_path_is_refused_even_to_a_real_show_folder(tmp_path):
+    folder = tmp_path / "elsewhere" / "2001-02-03-0123abcd"
+    write_page(folder / "001.mp3", "x")
+    (tmp_path / "shows").mkdir()
+    assert not favorites.delete_show_folder(str(tmp_path / "shows"), str(folder))
+    assert (folder / "001.mp3").exists()
+
+
+@pytest.mark.parametrize("target", ["outside", "shows/2001-02-03-ffffffff"])
+def test_r18_a_link_in_shows_is_never_deleted_or_followed(tmp_path, target):
+    write_page(tmp_path / target / "keep.txt", "keep")
+    (tmp_path / "shows").mkdir(exist_ok=True)
+    link = tmp_path / "shows" / "2001-02-03-0123abcd"
+    link.symlink_to(tmp_path / target, target_is_directory=True)
+    assert not favorites.delete_show_folder(str(tmp_path / "shows"), link.name)
+    assert link.is_symlink() and (tmp_path / target / "keep.txt").read_text() == "keep"
+
+
+def test_r18_a_file_is_not_a_show_folder_and_one_that_is_gone_is_done(tmp_path):
+    shows = tmp_path / "shows"
+    assert favorites.delete_show_folder(str(shows), "2001-02-03-0123abcd")
+    plain = write_page(shows / "2001-02-03-0123abcd", "x")
+    assert not favorites.delete_show_folder(str(shows), plain.name)
+    assert plain.read_text() == "x"
+
+
+# --- layout and index ---
+
+
+def test_r17_no_folder_is_made_before_a_save(open_store, home):
+    store = open_store()
+    store.held([(BAND, ISO)])
+    assert store.rows() == () and store.find(BAND, ISO) is None and not store.remove(BAND, ISO)
+    assert store.next_show() is None and list(home.iterdir()) == []
+
+
+def test_r17_a_store_that_was_not_started_saves_nothing(store_root, cache):
+    store = favorites.Store(str(store_root), str(cache))
+    assert store.save(cached_tape(cache), "Test Hall") is None
+    store.held([])
+    assert store.rows() == () and not store_root.exists()
+
+
+def test_r17_a_save_writes_the_entry_and_the_page(open_store, cache, store_root, clock):
+    tape = cached_tape(cache)
+    store = open_store()
+    entry = store.save(tape, "Test Hall")
+    assert entry.folder == folder_of(store_root).name and store.find(BAND, ISO) == entry
+    assert index_of(store_root) == {"version": 1, "entries": [{
+        "band": BAND, "iso": ISO, "kind": "gd", "identifier": "gd.one", "folder": entry.folder, "record": tape.raw,
+        "venue": "Test Hall", "saved_at": clock(), "candidates": [], "offline": None, "files": None, "removed": False,
+    }]}
+    assert names(folder_of(store_root)) == ["page.json"]
+    assert json.loads((folder_of(store_root) / "page.json").read_text()) == page_of("flac")
+    assert open_store().find(BAND, ISO) == entry
+
+
+def test_r17_the_plan_and_the_files_on_the_card_are_still_there_after_a_restart(open_store, cache, store_root):
+    store = open_store()
+    entry = copied(store, cached_tape(cache), files=2)
+    assert [(f.card, f.size, f.done) for f in entry.files] == [
+        ("001.mp3", SIZE, True), ("002.mp3", SIZE, True), ("003.mp3", SIZE, False), ("004.mp3", SIZE, False)]
+    assert index_of(store_root)["entries"][0]["files"][0] == {
+        "url": "https://archive.org/download/gd.one/flac-t01.mp3", "name": "flac-t01.mp3", "card": "001.mp3",
+        "size": SIZE, "length": 3, "refused": False, "done": True}
+    again = open_store()
+    assert again.find(BAND, ISO) == entry and again.next_show() == entry
+    assert not again.fully_saved(entry) and sorted(again.saved_files(entry).values()) == [
+        str(folder_of(store_root) / "001.mp3"), str(folder_of(store_root) / "002.mp3")]
+
+
+def test_r17_a_save_with_no_cached_page_leaves_the_page_to_the_copier(open_store, cache, store_root):
+    store = open_store()
+    entry = store.save(cached_tape(cache, page=None), "Test Hall")
+    assert entry and not Path(store.page_path(entry)).exists()
+    assert store.put_page(entry, page_of("flac"))
+    assert json.loads((folder_of(store_root) / "page.json").read_text()) == page_of("flac")
+
+
+def test_r17_the_entry_is_written_before_its_folder_is_made(open_store, cache, store_root, monkeypatch):
+    store = open_store()
+    listed_when_made = []
+    real = os.mkdir
+
+    def mkdir(path, *args, **kwargs):
+        if os.path.dirname(path).endswith("shows"):
+            listed_when_made.append([e["folder"] for e in index_of(store_root)["entries"]])
+        real(path, *args, **kwargs)
+
+    monkeypatch.setattr(favorites.os, "mkdir", mkdir)
+    entry = store.save(cached_tape(cache), "Test Hall")
+    assert listed_when_made == [[entry.folder]]
+
+
+def test_r17_index_and_pages_are_synced_renamed_and_the_folder_synced(open_store, cache, monkeypatch):
+    store = open_store()
+    tape = cached_tape(cache)
+    calls = []
+    real_sync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(favorites.os, "fsync", lambda fd: (calls.append("sync"), real_sync(fd)))
+    monkeypatch.setattr(favorites.os, "replace", lambda a, b: (calls.append(os.path.basename(b)), real_replace(a, b)))
+    store.save(tape, "Test Hall")
+    assert calls == ["sync", "index.json", "sync", "sync", "page.json", "sync"]
+
+
+@pytest.mark.parametrize("call", ["fsync", "replace"])
+def test_r17_a_save_that_cannot_be_written_saves_nothing(open_store, cache, store_root, monkeypatch, call):
+    store = open_store()
+    store.save(cached_tape(cache), "Test Hall")
+    old = (store_root / "index.json").read_bytes()
+
+    def fail(*args):
+        raise OSError("the card went away")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(favorites.os, call, fail)
+        assert store.save(cached_tape(cache, "gd.two", "2001-02-04"), "Hall") is None
+    assert store.find(BAND, "2001-02-04") is None and len(store.rows()) == 1
+    assert (store_root / "index.json").read_bytes() == old
+    assert names(store_root) == ["index.json", "shows"] and len(names(store_root / "shows")) == 1
+
+
+def test_r17_part_files_are_deleted_at_start_and_nothing_else(open_store, cache, store_root, tmp_path):
+    entry = copied(open_store(), cached_tape(cache), files=1)
+    folder = folder_of(store_root)
+    unlisted = write_page(store_root / "shows" / "2001-02-09-0123abcd" / "001.mp3", "x").parent
+    outside = write_page(tmp_path / "outside" / "keep.part", "keep")
+    (store_root / "shows" / "2001-02-08-0123abcd").symlink_to(outside.parent, target_is_directory=True)
+    for path in (store_root / "index.json.part", folder / "002.mp3.part", unlisted / "001.mp3.part"):
+        path.write_text("half")
+    store = open_store()
+    assert names(store_root) == ["index.json", "shows"] and names(folder) == ["001.mp3", "page.json"]
+    assert names(unlisted) == ["001.mp3"] and outside.read_text() == "keep"
+    assert store.find(BAND, ISO) == entry
+
+
+def card_with_a_copy(open_store, cache, store_root):
+    copied(open_store(), cached_tape(cache))
+    return {p.name: p.read_bytes() for p in folder_of(store_root).iterdir()}
+
+
+@pytest.mark.parametrize("broken", [
+    None, "", '{"version": 1, "entr', "[]", '{"version": 2, "entries": []}', '{"entries": []}',
+    '{"version": true, "entries": []}', '{"version": 1, "entries": {}}', b"\xff\xfe\x00",
+], ids=["missing", "empty", "cut", "wrong-type", "newer", "no-version", "bool-version", "entries-type", "not-text"])
+def test_r17_a_broken_or_missing_index_never_loses_a_copy(open_store, cache, store_root, broken, caplog):
+    copy = card_with_a_copy(open_store, cache, store_root)
+    index = store_root / "index.json"
+    if broken is None:
+        index.unlink()
+    elif isinstance(broken, bytes):
+        index.write_bytes(broken)
+    else:
+        index.write_text(broken)
+    old = None if broken is None else index.read_bytes()
+
+    def all_there():
+        return {p.name: p.read_bytes() for p in folder_of(store_root).iterdir()} == copy
+
+    with caplog.at_level(logging.INFO, logger=favorites.logger.name):
+        store = open_store()
+    assert store.rows() == () and all_there() and not index.exists()
+    assert "1 folder" in caplog.text
+    if old is not None:
+        assert (store_root / "index.json.broken-1").read_bytes() == old
+    assert store.save(cached_tape(cache, "gd.two", "2001-02-04"), "Hall") and all_there()
+    store = open_store()
+    store.held([])
+    assert len(store.rows()) == 1 and all_there()
+
+
+def test_r17_a_second_broken_index_does_not_replace_the_first(open_store, store_root):
+    store_root.mkdir(parents=True)
+    for text in ("one", "two"):
+        (store_root / "index.json").write_text(text)
+        open_store()
+    assert [(store_root / f"index.json.broken-{n}").read_text() for n in (1, 2)] == ["one", "two"]
+
+
+@pytest.mark.parametrize("failing", ["rename", "read"])
+def test_r17_an_index_that_cannot_be_set_aside_or_read_is_left_alone(open_store, cache, store_root, monkeypatch,
+                                                                     failing):
+    copy = card_with_a_copy(open_store, cache, store_root)
+    index = store_root / "index.json"
+    if failing == "rename":
+        index.write_text("broken")
+
+        def fail(*args):
+            raise OSError("read-only")
+
+        monkeypatch.setattr(favorites.os, "rename", fail)
+    else:
+        index.unlink()
+        index.mkdir()  # reading it fails, whoever runs the test
+    before = tree(store_root)
+    store = open_store()
+    assert store.rows() == () and store.save(cached_tape(cache, "gd.two", "2001-02-04"), "Hall") is None
+    store.held([])
+    assert tree(store_root) == before and copy.keys() == {p.name for p in folder_of(store_root).iterdir()}
+
+
+@pytest.mark.parametrize("change", [
+    {"folder": "../../outside"}, {"kind": "plex"}, {"iso": "soon"}, {"record": None}, {"removed": "yes"},
+    {"files": [{"card": "../x"}]}, {"offline": 3}, {"venue": None}, {"band": ""}, {"saved_at": "now"},
+])
+def test_r17_a_bad_entry_is_skipped_and_written_back_as_it_was(open_store, cache, store_root, change):
+    copy = card_with_a_copy(open_store, cache, store_root)
+    data = index_of(store_root)
+    bad = {**data["entries"][0], "removed": True, **change}  # even marked removed, nothing of it is deleted
+    (store_root / "index.json").write_text(json.dumps({"version": 1, "entries": [bad, "junk"]}))
+    store = open_store()
+    assert store.rows() == ()
+    assert store.save(cached_tape(cache, "gd.two", "2001-02-04"), "Hall")
+    for _ in range(2):
+        store = open_store()
+        store.held([])
+    assert index_of(store_root)["entries"][:2] == [bad, "junk"] and len(store.rows()) == 1
+    assert {p.name: p.read_bytes() for p in folder_of(store_root).iterdir()} == copy
+
+
+def test_r17_a_second_entry_for_a_key_is_treated_as_bad(open_store, cache, store_root):
+    open_store().save(cached_tape(cache), "Test Hall")
+    data = index_of(store_root)
+    second = {**data["entries"][0], "venue": "Other"}
+    (store_root / "index.json").write_text(json.dumps({"version": 1, "entries": data["entries"] + [second]}))
+    store = open_store()
+    assert [r.venue for r in store.rows()] == ["Test Hall"]
+
+
+def test_r17_a_folder_no_entry_names_is_kept_and_counted(open_store, store_root, caplog):
+    for name in ("2001-02-09-0123abcd", "2001-02-09-ffffffff", "my own notes"):
+        write_page(store_root / "shows" / name / "001.mp3", "x")
+    with caplog.at_level(logging.INFO, logger=favorites.logger.name):
+        for _ in range(2):
+            open_store().held([])
+    assert caplog.text.count("3 folders") == 2 and "2001-02-09" not in caplog.text
+    assert len(names(store_root / "shows")) == 3
+
+
+@pytest.mark.parametrize("damage", ["short", "long", "gone", "linked"])
+def test_r17_a_file_of_the_wrong_size_is_copied_again(open_store, cache, store_root, tmp_path, damage):
+    copied(open_store(), cached_tape(cache))
+    path = folder_of(store_root) / "002.mp3"
+    if damage == "gone":
+        path.unlink()
+    elif damage == "linked":
+        path.unlink()
+        path.symlink_to(write_page(tmp_path / "elsewhere", "x" * SIZE))
+    else:
+        path.write_bytes(b"x" * (SIZE - 1 if damage == "short" else SIZE + 1))
+    store = open_store()
+    entry = store.find(BAND, ISO)
+    assert [f.done for f in entry.files] == [True, False, True, True]
+    assert states(store) == [("saving", 75)] and store.next_show() == entry
+    assert str(path) not in store.saved_files(entry).values()
+
+
+def test_r17_saving_a_show_with_an_unlisted_copy_copies_its_files_anew(open_store, cache, store_root):
+    card_with_a_copy(open_store, cache, store_root)
+    (store_root / "index.json").unlink()
+    store = open_store()
+    entry = plan_of(store, store.save(cached_tape(cache), "Test Hall"))
+    assert entry.folder == folder_of(store_root).name and not any(f.done for f in entry.files)
+    assert states(store) == [("waiting", 0)] and store.saved_files(entry) == {}
+
+
+# --- one per key ---
+
+
+def test_r1_a_second_save_of_a_key_changes_nothing(open_store, cache, store_root, clock):
+    store = open_store()
+    first = store.save(cached_tape(cache), "Test Hall")
+    before = (store_root / "index.json").read_bytes()
+    clock.advance(60)
+    for tape in (cached_tape(cache), cached_tape(cache, "gd.other")):
+        assert store.save(tape, "Another Hall") == first
+    assert (store_root / "index.json").read_bytes() == before and len(store.rows()) == 1
+    assert names(store_root / "shows") == [first.folder]
+
+
+def test_r1_two_bands_on_one_date_are_two_favorites_newest_first(open_store, cache):
+    store = open_store()
+    store.save(cached_tape(cache, "gd.one"), "Test Hall")
+    store.save(cached_tape(cache, "kg.one", band="KingGizzard"), "The Hall")
+    assert [(r.band, r.iso, r.venue) for r in store.rows()] == [
+        ("KingGizzard", ISO, "The Hall"), (BAND, ISO, "Test Hall")]
+    assert store.find(BAND, ISO).identifier == "gd.one" and store.find("KingGizzard", ISO).identifier == "kg.one"
+
+
+def test_r1_a_tape_with_no_record_or_no_date_cannot_be_saved(open_store, cache, store_root):
+    store = open_store()
+    local = types.SimpleNamespace(raw=None, artist=BAND, date=ISO, identifier="x")
+    odd = cached_tape(cache)
+    odd.date = "2001"
+    assert store.save(local, "Hall") is None and store.save(odd, "Hall") is None
+    assert store.rows() == () and not store_root.exists()
+
+
+def test_r1_a_phish_tape_is_saved_with_its_page(open_store, cache, store_root):
+    tape = Archivary.PhishinTape(str(cache), dict(PHISH_RECORD), None)
+    write_page(tape.meta_path, page_of("phish"))
+    store = open_store()
+    entry = store.save(tape, tape.venue())
+    assert (entry.kind, entry.band, entry.iso, entry.identifier) == ("phishin", "Phish", "1997-11-22", "phishin_42")
+    assert len(plan_of(store, entry).files) == 4
+    assert str(tape.apikey) not in (store_root / "index.json").read_text()
+
+
+# --- when files go ---
+
+
+def test_r19_remove_takes_the_row_away_and_the_files_stay_while_held(open_store, cache, store_root):
+    store = open_store()
+    copied(store, cached_tape(cache))
+    store.held([(BAND, ISO)])
+    assert store.remove(BAND, ISO) and not store.remove(BAND, ISO)
+    assert store.rows() == () and store.find(BAND, ISO) is None
+    assert index_of(store_root)["entries"][0]["removed"]
+    assert len(names(folder_of(store_root))) == 5  # remove alone deletes nothing
+    store.held([(BAND, ISO), (BAND, "2001-02-04")])
+    assert folder_of(store_root).exists()
+    store.held([(BAND, "2001-02-04")])
+    assert not folder_of(store_root).exists() and index_of(store_root)["entries"] == []
+
+
+def test_r19_a_removed_show_goes_at_the_next_start(open_store, cache, store_root):
+    store = open_store()
+    copied(store, cached_tape(cache))
+    store.held([(BAND, ISO)])
+    store.remove(BAND, ISO)
+    open_store()
+    assert not folder_of(store_root).exists() and index_of(store_root)["entries"] == []
+
+
+def test_r19_saving_the_same_tape_again_brings_it_back_with_its_files(open_store, cache, clock):
+    store = open_store()
+    first = copied(store, cached_tape(cache))
+    store.save(cached_tape(cache, "gd.two", "2001-02-04"), "Hall")
+    store.held([(BAND, ISO)])
+    store.remove(BAND, ISO)
+    clock.advance(60)
+    again = store.save(cached_tape(cache), "Test Hall")
+    assert again.files == first.files and not again.removed and again.saved_at == clock()
+    assert [r.iso for r in store.rows()] == [ISO, "2001-02-04"] and states(store)[0] == ("saved", 0)
+    store.held([])
+    assert len(store.saved_files(again)) == 4
+
+
+def test_r19_another_tape_of_a_removed_show_gets_a_new_entry(open_store, cache, store_root):
+    store = open_store()
+    copied(store, cached_tape(cache))
+    store.held([(BAND, ISO)])
+    store.remove(BAND, ISO)
+    entry = store.save(cached_tape(cache, "gd.other"), "Test Hall")
+    assert entry.identifier == "gd.other" and entry.files is None
+    assert [e["removed"] for e in index_of(store_root)["entries"]] == [True, False]
+    store.held([])
+    assert not folder_of(store_root).exists() and folder_of(store_root, "gd.other").exists()
+    assert [e["identifier"] for e in index_of(store_root)["entries"]] == ["gd.other"]
+
+
+def test_r19_a_folder_is_kept_while_another_entry_names_it(open_store, cache, store_root):
+    store = open_store()
+    copied(store, cached_tape(cache, "shared"))
+    second = store.save(cached_tape(cache, "shared", band="DeadAndCompany"), "Test Hall")
+    assert second.folder == folder_of(store_root, "shared").name and len(store.saved_files(second)) == 4
+    store.remove(BAND, ISO)
+    store.held([])
+    assert len(names(folder_of(store_root, "shared"))) == 5
+    assert [e["band"] for e in index_of(store_root)["entries"]] == ["DeadAndCompany"]
+    store.remove("DeadAndCompany", ISO)
+    store.held([])
+    assert not folder_of(store_root, "shared").exists()
+
+
+def test_r19_nothing_is_deleted_until_the_removal_is_on_the_card(open_store, cache, store_root, monkeypatch):
+    store = open_store()
+    copied(store, cached_tape(cache))
+
+    def fail(*args):
+        raise OSError("read-only")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(favorites.os, "replace", fail)
+        assert store.remove(BAND, ISO) and store.rows() == ()
+        store.held([])
+        assert len(names(folder_of(store_root))) == 5
+    store.held([])
+    assert not folder_of(store_root).exists()
+
+
+def test_r19_a_folder_that_cannot_be_deleted_keeps_its_entry(open_store, cache, store_root, monkeypatch, caplog):
+    store = open_store()
+    copied(store, cached_tape(cache))
+    store.remove(BAND, ISO)
+
+    def fail(path, *args, **kwargs):
+        raise PermissionError(f"no: {path}")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(favorites.shutil, "rmtree", fail)
+        store.held([])
+    assert index_of(store_root)["entries"][0]["removed"] and folder_of(store_root).exists()
+    assert "PermissionError" in caplog.text and str(store_root) not in caplog.text
+    store.held([])
+    assert not folder_of(store_root).exists() and index_of(store_root)["entries"] == []
+
+
+def test_r18_a_link_where_a_shows_folder_goes_is_not_written_through_or_deleted(open_store, cache, store_root,
+                                                                                tmp_path):
+    outside = write_page(tmp_path / "outside" / "keep.txt", "keep").parent
+    (store_root / "shows").mkdir(parents=True)
+    folder_of(store_root).symlink_to(outside, target_is_directory=True)
+    store = open_store()
+    entry = store.save(cached_tape(cache), "Test Hall")
+    assert entry and not store.put_page(entry, page_of("flac"))
+    entry = store.set_plan(entry, favorites.copy_plan(cached_tape(cache)))
+    assert store.part_path(entry, "001.mp3") is None and store.saved_files(entry) == {}
+    assert names(outside) == ["keep.txt"]
+    store.remove(BAND, ISO)
+    store.held([])
+    open_store()
+    assert folder_of(store_root).is_symlink() and (outside / "keep.txt").read_text() == "keep"
+
+
+def test_r19_a_copy_in_progress_of_a_removed_show_stops(open_store, cache, store_root):
+    store = open_store()
+    entry = plan_of(store, store.save(cached_tape(cache), "Test Hall"))
+    part = Path(store.part_path(entry, "001.mp3"))
+    part.write_bytes(b"x" * SIZE)
+    store.held([(BAND, ISO)])
+    store.remove(BAND, ISO)
+    assert store.current(entry) is None and store.next_show() is None
+    assert not store.commit_file(entry, "001.mp3", SIZE) and not (part.parent / "001.mp3").exists()
+    store.held([])
+    assert store.part_path(entry, "001.mp3") is None and not store.put_page(entry, page_of("flac"))
+    assert store.set_plan(entry, ()) is None and not folder_of(store_root).exists()
+
+
+# --- card names ---
+
+
+HOSTILE = ["a/b.mp3", "../../escape.mp3", "/etc/passwd.mp3", "nul\0.mp3", "x" * 300 + ".mp3", "dup.mp3", "dup.mp3",
+           "no-extension", ".."]
+
+
+def test_r18_no_name_from_a_server_is_part_of_a_card_path(open_store, cache, store_root, tmp_path):
+    identifier = "../../up/and.away"
+    tape = favorites.build_tape("gd", gd_record(identifier), BAND, "", str(cache))
+    plan = tuple(favorites.CopyFile(f"https://archive.org/download/x/{n}", name, f"{n:03d}.mp3", SIZE, 3)
+                 for n, name in enumerate(HOSTILE, 1))
+    store = open_store()
+    entry = store.set_plan(store.save(tape, "Hall"), plan)
+    for f in entry.files:
+        assert copy_file(store, entry, f.card)
+    folder = folder_of(store_root, identifier)
+    assert names(folder) == [f"{n:03d}.mp3" for n in range(1, len(HOSTILE) + 1)]
+    assert sorted(store.saved_files(entry).values()) == [str(folder / n) for n in names(folder)]
+    assert [f.name for f in open_store().find(BAND, ISO).files] == HOSTILE
+    assert names(tmp_path) == ["home"]
+
+
+@pytest.mark.parametrize("card", ["../001.mp3", "001.mp3/x", "1.mp3", "001.flac", "name.mp3", "001.mp3\n", ""])
+def test_r18_a_card_name_that_is_not_a_number_is_refused(open_store, cache, card):
+    store = open_store()
+    entry = store.save(cached_tape(cache), "Hall")
+    with pytest.raises(ValueError):
+        store.set_plan(entry, [favorites.CopyFile("https://x/a", "a", card, 1, 1)])
+    assert store.part_path(entry, card) is None
+
+
+# --- row states ---
+
+
+def test_r26_a_show_goes_from_waiting_through_saving_to_saved(open_store, cache):
+    store = open_store()
+    entry = store.save(cached_tape(cache), "Test Hall")
+    assert store.rows() == (favorites.FavRow(BAND, ISO, "Test Hall", "waiting", 0),)
+    entry = plan_of(store, entry)
+    assert states(store) == [("waiting", 0)]
+    store.progress(entry, 1)
+    assert states(store) == [("saving", 0)]
+    store.progress(entry, SIZE - 1)
+    assert states(store) == [("saving", 24)]
+    assert copy_file(store, entry, "001.mp3")
+    assert states(store) == [("saving", 25)]
+    for card in ("002.mp3", "003.mp3"):
+        copy_file(store, entry, card)
+    store.progress(entry, SIZE)  # the whole last file is there but not yet renamed
+    assert states(store) == [("saving", 99)]
+    copy_file(store, entry, "004.mp3")
+    assert states(store) == [("saved", 0)] and store.next_show() is None
+    assert store.fully_saved(store.current(entry))
+
+
+def test_r26_with_a_size_unknown_the_share_is_files_of_files(open_store, cache):
+    tape = Archivary.PhishinTape(str(cache), dict(PHISH_RECORD), None)
+    write_page(tape.meta_path, page_of("phish"))
+    store = open_store()
+    entry = plan_of(store, store.save(tape, "Hampton"))
+    assert states(store) == [("waiting", 0)]
+    store.progress(entry, 10)
+    assert states(store) == [("saving", 0)]
+    copy_file(store, entry, "001.mp3", size=123)
+    assert states(store) == [("saving", 25)]
+
+
+def test_r26_a_refused_file_keeps_the_show_short_of_saved_until_the_next_start(open_store, cache):
+    store = open_store()
+    entry = copied(store, cached_tape(cache), files=3)
+    store.refuse_file(entry, "004.mp3")
+    assert states(store) == [("saving", 75)] and store.next_show() is None
+    assert store.current(entry).files[3].refused and not store.fully_saved(store.current(entry))
+    assert open_store().next_show().files[3].refused is False
+
+
+def test_r26_a_full_card_lasts_until_a_removal_or_the_next_start(open_store, cache):
+    store = open_store()
+    first = plan_of(store, store.save(cached_tape(cache), "Test Hall"))
+    store.save(cached_tape(cache, "gd.two", "2001-02-04"), "Hall")
+    store.set_full(first)
+    assert states(store) == [("waiting", 0), ("full", 0)] and store.next_show().identifier == "gd.two"
+    store.remove(BAND, "2001-02-04")
+    assert states(store) == [("full", 0)]
+    store.held([])  # its files are gone, so there may be room again
+    assert states(store) == [("waiting", 0)] and store.next_show() == first
+    store.set_full(first)
+    assert states(open_store()) == [("waiting", 0)]
+
+
+def test_r26_a_show_with_nothing_to_copy_streams_only(open_store, cache):
+    store = open_store()
+    store.set_plan(store.save(cached_tape(cache), "Test Hall"), ())
+    store.save(cached_tape(cache, "gd.sbd", "2001-02-04", stream_only=True), "Hall")
+    assert states(store) == [("streams", 0), ("streams", 0)] and store.next_show() is None
+    assert not store.fully_saved(store.find(BAND, ISO))
+
+
+def test_r26_a_show_set_aside_waits_or_streams_until_the_next_start(open_store, cache):
+    store = open_store()
+    audience = cached_tape(cache, "gd.aud")
+    store.save(cached_tape(cache), "Test Hall")
+    stream = store.save(cached_tape(cache, "gd.sbd", "2001-02-04", stream_only=True), "Hall", [audience])
+    store.skip(store.find(BAND, ISO))
+    store.skip(stream, streams=True)
+    assert states(store) == [("streams", 0), ("waiting", 0)] and store.next_show() is None
+    again = open_store()
+    assert states(again) == [("waiting", 0), ("waiting", 0)] and again.next_show().iso == ISO
+
+
+def test_r26_the_offline_tape_is_the_one_copied_for_a_stream_only_favorite(open_store, cache, store_root):
+    store = open_store()
+    saved = cached_tape(cache, "gd.sbd", stream_only=True)
+    candidates = [cached_tape(cache, f"gd.aud{n}") for n in range(7)]
+    entry = store.save(saved, "Test Hall", candidates)
+    assert [r["identifier"] for r in entry.candidates] == [f"gd.aud{n}" for n in range(5)]
+    assert entry.stream_only and entry.offline is None and store.tape_for(entry, offline=True) is None
+    assert states(store) == [("waiting", 0)]
+    entry = store.set_offline(entry, 1)
+    assert store.put_page(entry, page_of("flac"), offline=True)
+    entry = plan_of(store, entry)
+    for f in entry.files:
+        copy_file(store, entry, f.card)
+    assert states(store) == [("saved", 0)]
+    assert names(folder_of(store_root, "gd.sbd")) == [
+        "001.mp3", "002.mp3", "003.mp3", "004.mp3", "offline.json", "page.json"]
+    entry = open_store().find(BAND, ISO)
+    offline, original = store.tape_for(entry, offline=True), store.tape_for(entry)
+    assert (offline.identifier, offline.stream_only(), original.identifier) == ("gd.aud1", False, "gd.sbd")
+    assert original.saved is None and offline.saved == store.saved_files(entry)
+    assert set(offline.saved) == {t.files[0]["url"].replace(".ogg", ".mp3") for t in offline.tracks()}
+
+
+def test_r26_the_next_candidate_starts_with_nothing_copied(open_store, cache):
+    store = open_store()
+    saved = cached_tape(cache, "gd.sbd", stream_only=True)
+    entry = store.save(saved, "Hall", [cached_tape(cache, "gd.aud0"), cached_tape(cache, "gd.aud1")])
+    entry = store.set_offline(entry, 0)
+    assert store.put_page(entry, page_of("flac"), offline=True)
+    entry = plan_of(store, entry)
+    copy_file(store, entry, "001.mp3")
+    moved = store.set_offline(store.current(entry), 1)
+    assert moved.files is None and moved.offline == 1 and states(store) == [("waiting", 0)]
+
+
+# --- the tape of a favorite ---
+
+
+def test_r17_a_favorite_loads_from_the_card_with_the_item_cache_gone(open_store, cache, store_root):
+    store = open_store()
+    entry = copied(store, cached_tape(cache), files=2)
+    shutil.rmtree(cache)
+    tape = store.tape_for(entry)
+    assert [t.title for t in tape.tracks()] == TITLES and tape.venue() == "Test Hall" and not cache.exists()
+    urls = [f["url"] for t in tape.tracks() for f in t.files if f["url"] in tape.saved]
+    assert [tape.saved[u] for u in urls] == [str(folder_of(store_root) / f"00{n}.mp3") for n in (1, 2)]
+
+
+def test_r17_a_record_that_makes_no_tape_gives_none(open_store, cache, store_root, caplog):
+    open_store().save(cached_tape(cache), "Test Hall")
+    index = index_of(store_root)
+    index["entries"][0]["record"] = {"identifier": "gd.one"}
+    (store_root / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    store = open_store()
+    assert store.tape_for(store.find(BAND, ISO)) is None
+    assert "building a tape" in caplog.text
+
+
+def test_r17_a_snapshot_taken_before_the_copy_still_gives_the_saved_files(open_store, cache):
+    store = open_store()
+    early = store.save(cached_tape(cache), "Test Hall")
+    for f in plan_of(store, early).files:
+        copy_file(store, early, f.card)
+    assert early.files is None and store.fully_saved(early)
+    assert len(store.saved_files(early)) == 4 and store.tape_for(early).saved == store.saved_files(early)
+    store.held([(BAND, ISO)])
+    store.remove(BAND, ISO)
+    assert len(store.saved_files(early)) == 4  # a player still reads them
+    store.held([])
+    assert store.saved_files(early) == {} and not store.fully_saved(early)
+
+
+# --- two threads ---
+
+
+def test_r19_saving_and_removing_beside_a_copy_keeps_the_index_whole(open_store, cache, store_root):
+    store = open_store()
+    entry = plan_of(store, store.save(cached_tape(cache), "Test Hall"))
+    other = cached_tape(cache, "gd.two", "2001-02-04")
+    failures = []
+
+    def copier():
+        try:
+            for _ in range(10):
+                for f in entry.files:
+                    copy_file(store, entry, f.card)
+        except Exception as error:  # an assert in a thread would be lost
+            failures.append(error)
+
+    thread = threading.Thread(target=copier)
+    thread.start()
+    for _ in range(10):
+        store.save(other, "Hall")
+        store.rows()
+        store.remove(BAND, "2001-02-04")
+        store.held([])
+    thread.join(10)
+    assert not thread.is_alive() and not failures
+    assert open_store().fully_saved(store.find(BAND, ISO)) and len(index_of(store_root)["entries"]) == 1
