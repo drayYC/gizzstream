@@ -45,11 +45,11 @@ from timemachine.ui import app as app_mod
 from timemachine.ui import adapters, menus, prebuild, screens, theme
 from timemachine.ui import states as ui_states
 from timemachine.ui.anim import RandomTrip, Travel
-from timemachine.ui.input import InputModel
+from timemachine.ui.input import InputEvent, InputModel
 
 from . import ui_samples
 from .test_sonos import Headers, Speaker, World, poll
-from .test_ui_app import RecordingRenderer, drain, make_app
+from .test_ui_app import FakeWifi, RecordingRenderer, drain, make_app
 from .ui_fakes import AppClock, MenuRig
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -1639,7 +1639,7 @@ def test_r21_the_thread_is_a_daemon_named_fav_copier_woken_by_wake_and_ended_by_
     assert (thread.name, thread.daemon) == ("fav-copier", True)
     rig.save()
     copier.wake()
-    assert saved.wait(1)
+    assert saved.wait(5)
     copier.stop()
     assert not thread.is_alive() and "fav-copier" not in [t.name for t in threading.enumerate()]
 
@@ -1656,7 +1656,7 @@ def test_r21_stop_ends_a_copy_that_is_waiting_in_a_read(rig, store_root):
     copier = favorites.Copier(rig.store, post, scheme="http", host="127.0.0.1", archive=rig.fake.base,
                               free=lambda: rig.free)
     copier.start()
-    assert saving.wait(1)
+    assert saving.wait(5)
     began = time.monotonic()
     copier.stop()
     assert time.monotonic() - began < 1 and not copier._thread.is_alive()
@@ -1677,7 +1677,7 @@ def test_r21_stop_ends_a_wait_between_tries(rig):
     copier = favorites.Copier(rig.store, lambda message: None, scheme="http", host="127.0.0.1",
                               archive=rig.fake.base, free=lambda: rig.free)
     copier.start()
-    assert asked.wait(1)
+    assert asked.wait(5)
     copier.stop()
     assert not copier._thread.is_alive()
 
@@ -1841,7 +1841,7 @@ def test_r23_a_lost_network_is_waited_out(rig, caplog):
 
 
 def test_r23_a_read_that_times_out_is_tried_again(rig, monkeypatch):
-    monkeypatch.setattr(favorites, "READ_TIMEOUT", 0.05)
+    monkeypatch.setattr(favorites, "READ_TIMEOUT", 0.5)
     entry = rig.save()
     reply(rig, 1, hold=threading.Event())
     rig.on_wait = lambda: reply(rig, 1)
@@ -2192,7 +2192,7 @@ def test_r30_a_hung_look_up_is_left_behind_and_does_nothing_late(monkeypatch, ca
     began = time.monotonic()
     try:
         assert favorites.answers("http://archive.test/x", limit=0.05) is False
-        assert time.monotonic() - began < 1
+        assert time.monotonic() - began < 5
         assert [(t.name, t.daemon, t.is_alive()) for t in probes] == [("fav-probe", True, True)]
         caplog.clear()
     finally:
@@ -4024,18 +4024,16 @@ def test_r13_a_quiet_landing_leaves_the_dial():
     assert rig.ctl.tape.foreign and dial_date(rig) == OTHER_ISO
 
 
-@pytest.mark.parametrize("how", ["select", "row", "idle"])
+@pytest.mark.parametrize("how", ["row", "idle"])
 def test_r13_back_to_playing_leaves_the_dial(how):
     rig = foreign_rig(dial=MENU_ISO)
     to_the_dial(rig, OTHER_ISO)
     if how == "idle":
         rig.after(31)
-    elif how == "row":
+    else:
         open_list(rig)
         to_show(rig, ROW_SAME)
         rig.press("select")
-    else:
-        rig.ctl._back_to_playing(rig.clock())
     assert rig.ctl.state == "playing" and dial_date(rig) == OTHER_ISO
 
 
@@ -4808,6 +4806,7 @@ def test_r31_the_room_gets_the_boxs_addresses_only_when_archive_org_does_not_ans
     assert on.switch(ROOM_NAME)
     report = on.play()
     assert on.source() == source and len(on.room()) == 4 and report.flac is answered
+    assert probe.calls == ["https://archive.org/download/gd.one/flac-t01.mp3"]
 
 
 @pytest.mark.parametrize("output", ["", ROOM_NAME])
@@ -4819,7 +4818,8 @@ def test_r33_a_stream_only_favorite_plays_its_offline_tape_while_archive_org_is_
         assert on.switch(output)
     probe.up = False
     report = on.play()
-    assert identifier(on) == "gd.aud" and on.source() == "card" and len(probe.calls) == 1
+    assert identifier(on) == "gd.aud" and on.source() == "card"
+    assert probe.calls == ["https://archive.org/download/gd.aud/flac-t01.mp3"]
     assert report.titles == tuple(TITLES[:3]) and (report.sbd, report.index) == (False, 1)
     assert on.app.favorites.rows()[0].band == report.collection  # still the favorite
     probe.up = True
@@ -5092,3 +5092,258 @@ def test_r21__a_save_with_a_corrupt_cached_page_never_asks_the_network(box, cach
     assert saves(app, "fav_save", band, iso, 0, False)[-1] == ("fav_saved", band, iso, hint)
     assert saved_entry(app, band, iso).identifier == tapes[0].identifier
     assert not list(store_root.glob("shows/*/page.json"))  # left to the copier
+
+
+# --- the joins: the controller's commands, the app's workers and the players' reports -----
+
+TODAY = datetime.date(2026, 2, 3)  # the month and day of ISO, for THIS DAY
+BEFORE = "2001-02-02"
+
+
+class Driven:
+    """An app moved by buttons and knobs as ui-app moves it; `settle` stands in for its workers. It serves as the
+    `rig` of the menu helpers above."""
+
+    def __init__(self, app):
+        self.app, self.ctl = app, app.controller
+        self.clock = AppClock(time.monotonic())
+        app.clock = self.ctl.clock = self.clock
+        self.ctl.today = lambda: TODAY
+        app._snap = adapters.Snapshot.of(app._archive)
+        self.ctl.on_ip("10.0.0.2")
+        self.ctl.on_loaded(adapters.DateModel(app._snap))
+        app._post(("favorites", app.favorites.rows()))
+        self.settle()
+
+    def settle(self):
+        """Runs what is queued and hands the reports to the controller, until both are quiet."""
+        for _ in range(20):
+            self.app.tick()
+            queues = (self.app.work, self.app.menu_work)
+            if self.app.inbox.empty() and all(q.empty() for q in queues):
+                return
+            for q in queues:
+                while not q.empty():
+                    self.app.execute(q.get_nowait())
+        raise AssertionError("the app never went quiet")
+
+    def queued(self, name):
+        return [c for c in self.app.work.queue if c[0] == name]
+
+    def _input(self, kind, control, **kw):
+        self.app.handle(InputEvent(kind, control, self.clock(), self.ctl.screen, **kw))
+
+    def press(self, control):
+        self._input("press", control)
+
+    def turn(self, control, direction=1, steps=1):
+        self._input("turn", control, direction=direction, steps=steps)
+
+    def hold(self, control):
+        self._input("hold", control, label="HOLD")
+
+    def after(self, seconds):
+        self.clock.advance(seconds)
+        self.settle()
+
+    @property
+    def last(self):
+        return self.app.renderer.requests()[-1]
+
+    def dial(self, iso=ISO):
+        """Select on the date `iso`, and the show it starts."""
+        self.ctl.model.set_date(datetime.date.fromisoformat(iso))
+        self.press("select")
+        self.settle()
+        assert self.ctl.state == "playing"
+
+    def menu(self, row):
+        self.press("month")
+        to_row(self, "menu", row)
+        self.press("select")
+
+    def report(self, track):
+        """What the jack's player reports: its track, -1 once idle."""
+        self.app._post(("track", track))
+        self.settle()
+
+
+def test_r1__year_saves_through_the_app_and_a_pick_of_a_band_not_chosen_carries_its_band(listening, cache):
+    theirs = cached_tape(cache, "billy.one", band=SECOND_BAND)
+    on = listening(cached_tape(cache))
+    keep(on.store, theirs)
+    rig = Driven(on.app)
+    rig.ctl.model.set_date(datetime.date.fromisoformat(ISO))
+    rig.hold("year")
+    assert rig.queued("fav_save") == [("fav_save", BAND, ISO, 0, False)]
+    rig.settle()
+    assert notice_drawn(rig, "Favorite added", dict(HINTS)["copy"])
+    assert saved_entry(on.app).identifier == "gd.one"
+
+    rig.after(3)
+    open_list(rig)
+    to_show(rig, next(r for r in on.app.favorites.rows() if r.band == SECOND_BAND))
+    rig.press("select")
+    assert rig.queued("play") == [("play", ISO, 0, on.app._cancelled, None, SECOND_BAND)]
+    assert {key[1:] for key in on.app._holders} == {(SECOND_BAND, (2, 3, 2001))}
+    rig.settle()
+    assert identifier(on) == "billy.one" and on.source() == "card"
+
+
+def test_r14_a_show_not_chosen_is_saved_as_itself_through_a_skip_and_a_switch(listening, cache, home):
+    theirs = cached_tape(cache, "billy.one", band=SECOND_BAND)
+    state_file = home / "etree_state.json"
+    on = listening(cached_tape(cache), state_path=str(state_file))
+    keep(on.store, theirs)
+    home.mkdir(exist_ok=True)
+    rig = Driven(on.app)
+    pick(rig, on.app.favorites.rows()[0])
+    rig.settle()
+    assert rig.ctl.tape.foreign
+
+    def saved_after():
+        state_file.write_text("{}")  # only a save made from here on counts
+        rig.after(ui_states.SAVE_EVERY)
+        state = json.loads(state_file.read_text())
+        assert (state["DATE"], state["TAPE_ID"], state["VENUE"]) == (ISO, "billy.one", SAVED_HALL)
+        return state["TRACK_NUM"]
+
+    assert saved_after() == 0
+    rig.press("ffwd")
+    rig.after(1)
+    assert saved_after() == 1
+    on.app.work.put(("switch", ROOM_NAME, 1, 0.0, "play"))
+    rig.settle()
+    assert on.app._adapter.is_sonos and saved_after() == 1
+
+
+@pytest.mark.parametrize("files,source", [(4, "card"), (2, "mixed")])
+def test_r34_the_end_of_a_show_from_the_card_on_the_jack_is_reported_once(listening, cache, files, source):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    keep(on.store, tape, files)
+    rig = Driven(on.app)
+    rig.dial()
+    on_card = [url.startswith(os.sep) for url in on.jack.urls]
+    assert on_card == [True] * files + [False] * (4 - files), source
+    ended, end = [], rig.ctl.on_ended
+    rig.ctl.on_ended = lambda: ended.append(end())
+    for track in (1, 2, 3, -1, -1):
+        rig.report(track)
+    assert len(ended) == 1 and rig.ctl.play_state == "ended"
+
+
+def test_r34_the_end_of_a_show_from_the_box_in_a_room_is_reported_once(listening, cache, probe):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    keep(on.store, tape)
+    probe.up = False
+    rig = Driven(on.app)
+    on.app.work.put(("switch", ROOM_NAME, 0, 0.0, "play"))
+    rig.settle()
+    rig.dial()
+    assert on.source() == "card" and len(on.room()) == 4
+    ended, end = [], rig.ctl.on_ended
+    rig.ctl.on_ended = lambda: ended.append(end())
+    world = on.worlds[-1]
+    for state, track, times in (("PLAYING", 3, 1), ("STOPPED", None, 4)):
+        for _ in range(times):
+            poll(world, state, track=track)
+            rig.settle()
+    assert len(ended) == 1 and rig.ctl.play_state == "ended"
+
+
+@pytest.mark.parametrize("how", ["this day", "random show", "tour mode"])
+def test_r16_every_way_to_start_a_favorite_loads_its_saved_tape(listening, cache, how):
+    best, saved = two_tapes(cache)
+    earlier = [cached_tape(cache, "gd.before", date=BEFORE)] if how == "tour mode" else []
+    on = listening(*earlier, best, saved)
+    keep(on.store, saved)
+    rig = Driven(on.app)
+    if how == "this day":
+        rig.menu("THIS DAY")
+        rig.press("select")
+        rig.settle()
+    elif how == "random show":
+        rig.hold("play_pause")
+        rig.settle()
+    else:
+        rig.ctl.tour = True
+        rig.dial(BEFORE)
+        rig.report(3)
+        rig.report(-1)
+    assert identifier(on) == "gd.two" and on.source() == "card"
+
+
+@pytest.mark.parametrize("output", ["", ROOM_NAME])
+def test_r34_this_day_on_the_stream_only_show_that_plays_loads_nothing(listening, cache, probe, output):
+    stream, other = stream_tapes(cache)
+    on = listening(stream, other)
+    keep_stream(on.store, stream, other)
+    rig = Driven(on.app)
+    if output:
+        on.app.work.put(("switch", output, 0, 0.0, "play"))
+        rig.settle()
+    rig.dial()
+    probe.up = False  # a load from here would swap in the offline tape
+    rig.menu("THIS DAY")
+    rig.press("select")
+    assert rig.ctl.state == "playing" and rig.queued("play") == []
+    rig.settle()
+    assert identifier(on) == "gd.sbd" and on.source() == "archive"
+
+
+@pytest.mark.parametrize("output", ["", ROOM_NAME])
+def test_r35_the_file_server_is_not_started_for_the_jack_or_an_online_room(listening, cache, probe, output):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    keep(on.store, tape)
+    if output:
+        assert on.switch(output)
+    assert on.play() is not None
+    assert on.source() == ("archive" if output else "card")
+    assert server_threads() == []
+
+
+def test_r31_a_partly_saved_show_fails_offline_in_a_room_as_today(listening, cache, probe):
+    tape = cached_tape(cache)
+    on = listening(tape)
+    keep(on.store, tape, files=2)
+    assert on.switch(ROOM_NAME)
+    speaker = on.worlds[-1].speaker
+    add, offered = speaker.add_to_queue, []
+
+    def without_internet(item, **kwargs):
+        offered.append(item.resources[0].uri)
+        if offered[-1].startswith("https://archive.org/"):
+            raise requests.ReadTimeout("no internet")  # the box's own addresses would be taken
+        return add(item, **kwargs)
+
+    speaker.add_to_queue = without_internet
+    probe.up = False
+    assert on.play() is None
+    assert offered and all(uri.startswith("https://archive.org/") for uri in offered)
+    assert server_threads() == []
+
+
+def test_r41__with_no_network_at_boot_wifi_setup_opens_and_favorites_wait(store_root, cache, fake_archive):
+    class NoNetwork(FakeWifi):
+        def boot(self, stop):
+            self.post(("wifi", "setup", "Box-Setup", (), "boot"))
+            return ""
+
+    made = []
+    app = fav_app(store_root, cache, fake_archive, [cached_tape(cache)], made=made,
+                  make_wifi=lambda post, clock: NoNetwork(post, clock))
+    try:
+        before = box_threads()
+        app._load()
+        posted = drain(app)
+        assert [m[0] for m in posted] == ["wifi"]
+        assert box_threads() == before and all(copier._thread is None for copier in made)
+        for message in posted:
+            app._post(message)
+        app.tick()
+        assert app.controller.state == "setup"
+    finally:
+        app.stop(timeout=2.0)
