@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image, features
 
 from timemachine import showdata
-from timemachine.ui import screens, viz
+from timemachine.ui import screens, theme, viz
 from timemachine.ui.theme import BANDS, MON, NEUTRAL, band
 from timemachine.wifi import qr
 
@@ -117,6 +117,24 @@ ALL_BANDS_YEARS = {1965: 8, 1966: 30, 1967: 90, 1968: 210, 1969: 260, 1970: 300,
                    2000: 20, 2005: 35, 2010: 12, 2015: 40, 2019: 90, 2022: 130, 2024: 160}
 # The rows `_post_bandpick` builds for a date two bands played, then BACK.
 BAND_PICK_ROWS = (Row(band("GratefulDead")[0], "3 TAPES"), Row(band("Phish")[0], "1 TAPE"), Row("BACK", "", "back"))
+# A favorite on each screen that draws one. The full name is one a user can give the band in the options.
+KG_FULL_NAME = {"KingGizzardAndTheLizardWizard": {"name": "King Gizzard & The Lizard Wizard"}}
+# A band the theme does not know, so it is named after its collection: too long for the Dial's top row.
+LONG_BAND = replace(GD, collection="KarlDensonsTinyUniverse", date=(5, 8, 2009), venue="Belly Up, Solana Beach, CA",
+                    tapes=1, fav=True)
+LONG_BAND_YEARS = {2001: 20, 2004: 35, 2007: 60, 2009: 45, 2012: 50, 2016: 30, 2019: 40, 2023: 25}
+WSP_DIAL = replace(GD, collection="WidespreadPanic", date=(4, 18, 1998), venue="Fox Theatre, Atlanta, GA", fav=True)
+WSP_YEARS = {1990: 40, 1993: 70, 1995: 90, 1997: 110, 1998: 100, 2000: 85, 2005: 60, 2012: 45, 2020: 30}
+# Favorites lists, as the menu is to build them: the value of a favorite is its date and its venue or state.
+FAV_GD = Row("Grateful Dead", "5/8/1977 \u00b7 Barton Hall, Ithaca, NY", "favorite")
+FAV_PHISH = Row("Phish", "12/31/1995 \u00b7 Madison Square Garden", "favorite")
+FAV_ROWS = [Row("Random favorite", "Surprise me"), Row("Remove this show", "12/31/1995 \u00b7 Phish"), FAV_GD,
+            FAV_PHISH, Row("Back", kind="back")]
+FAV_STATUS_ROWS = [Row("Random favorite", "Surprise me"),
+                   Row("Grateful Dead", "5/8/1977 \u00b7 Saving 40%", "favorite"),
+                   Row("Phish", "12/31/1995 \u00b7 Card is full", "favorite"),
+                   Row("King Gizzard", "9/14/2024 \u00b7 Streams only", "favorite"), Row("Back", kind="back")]
+FAV_EMPTY_ROWS = [Row("Save this show", "5/8/1977 \u00b7 Grateful Dead"), Row("Back", kind="back")]
 SETUP_SSID = "TimeMachine-AB12"
 SETUP_MATRIX = qr.matrix(qr.join_text(SETUP_SSID))  # made by the code the box uses, never typed in
 SETUP_TITLE = ("WI-FI", "SETUP")
@@ -229,6 +247,30 @@ SCREENS = {
 
 FPS = 20
 TURN = 36  # frames of one turn of the record at 20 fps
+
+
+def _with_overrides(overrides, draw):
+    """`draw()` with these band overrides in force; the ones set before come back, also when it raises."""
+    before = theme.overrides()
+    theme.set_overrides(overrides)
+    try:
+        return draw()
+    finally:
+        theme.set_overrides(before)
+
+
+SCREENS.update({
+    "S25a-playing-heart": lambda: _with_overrides(KG_FULL_NAME, lambda: screens.playing(replace(KG, fav=True), 1.2)),
+    "S25b-dial-heart": lambda: screens.dial(LONG_BAND, MAY77, LONG_BAND_YEARS),
+    "S25c-dial-heart-tapes": lambda: screens.dial(WSP_DIAL, {3, 4, 17, 18, 19}, WSP_YEARS),
+    "S25d-favorites": lambda: screens.main_menu(FAV_ROWS, 2, GD_ACC, "Favorites", current=3),
+    "S25e-favorites-status": lambda: screens.main_menu(FAV_STATUS_ROWS, 2, GD_ACC, "Favorites"),
+    "S25f-favorites-empty": lambda: screens.main_menu(FAV_EMPTY_ROWS, 0, GD_ACC, "Favorites"),
+    "S25g-favorite-added": lambda: screens.notice(
+        "Favorites", "Favorite added", "Copying an audience tape for offline.", color=GD_ACC),
+    "S25h-favorite-remove": lambda: screens.confirm(
+        "Favorites", "Remove it?", "Deletes the copy on this box.", "Remove", 0, GD_ACC),
+})
 
 
 def step():

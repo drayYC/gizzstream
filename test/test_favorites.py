@@ -10,6 +10,7 @@ The harness, for every test here:
 - `make_tape(page, identifier)`: a real, unloaded GDTape. With `page` it is in the item cache; with None
   the tape fetches it from `tape.url_metadata` (set that to the fake's address).
 """
+import dataclasses
 import errno
 import hashlib
 import http.client
@@ -32,9 +33,12 @@ from pathlib import Path
 
 import pytest
 import requests
+from PIL import Image, ImageDraw
 
 from timemachine import Archivary, GD, config, favorites, showdata, sonos
+from timemachine.ui import prebuild, screens, theme
 
+from . import ui_samples
 from .test_sonos import Headers, Speaker, World, poll
 from .ui_fakes import AppClock
 
@@ -2866,3 +2870,152 @@ def test_r32_the_coordinators_address_is_the_one_that_can_be_read(boxed):
     leader.ip_address = "192.0.2.8"
     boxed.speaker.leader = leader
     assert boxed.player.coordinator_address() == "192.0.2.8"
+
+
+# --- drawing: the heart and the Favorites rows -----------------------------------------
+
+HEART = (".##.##.", "#######", "#######", "#######", ".#####.", "..###..", "...#...")
+STATUSES = ("Waiting to save", "Saving 99%", "Card is full", "Streams only")
+S25 = ("S25a-playing-heart", "S25b-dial-heart", "S25c-dial-heart-tapes", "S25d-favorites", "S25e-favorites-status",
+       "S25f-favorites-empty", "S25g-favorite-added", "S25h-favorite-remove")
+
+
+def drawn_name_end(name, room):
+    """The x where the name stops, for the text `fit` leaves of it in `room` px."""
+    d = ImageDraw.Draw(Image.new("RGB", (screens.W, screens.H)))
+    font = theme.LABEL()
+    return 5 + int(d.textlength(screens.fit(d, name, font, room), font=font))
+
+
+def assert_heart(picture, x, colour):
+    for j, line in enumerate(HEART):
+        for i, c in enumerate(line):
+            assert (picture.getpixel((x + i, 5 + j)) == colour) == (c == "#"), (i, j)
+
+
+def dial_picture(view, **kw):
+    return screens.dial(view, kw.pop("days", ui_samples.MAY77), ui_samples.GD_YEARS, **kw)
+
+
+@pytest.mark.parametrize("state", ["play", "pause", "stop", "ended"])
+def test_r5_playing_draws_the_heart_3_px_right_of_the_name_on_black(state):
+    view = dataclasses.replace(ui_samples.GD, fav=True)
+    picture = screens.playing(view, 0.4, state=state)
+    x = drawn_name_end("GRATEFUL DEAD", screens.W - 20) + 3
+    assert_heart(picture, x, theme.band(view.collection)[1])
+    # black reaches 3 px past the heart, over the record
+    assert {picture.getpixel((c, r)) for c in (x + 7, x + 8, x + 9) for r in range(0, 14)} == {screens.BLACK}
+
+
+def test_r5_the_dial_draws_the_heart_and_the_count_keeps_its_place():
+    plain = dial_picture(ui_samples.GD)
+    fav = dial_picture(dataclasses.replace(ui_samples.GD, fav=True))
+    d = ImageDraw.Draw(Image.new("RGB", (screens.W, screens.H)))
+    count_left = screens.W - 5 - int(d.textlength("9 TAPES", font=theme.LABEL()))
+    x = drawn_name_end("GRATEFUL DEAD", count_left - 5 - 6 - 10) + 3
+    assert_heart(fav, x, theme.band("GratefulDead")[1])
+    assert x + 7 + 6 <= count_left + 1
+    box = (count_left - 2, 0, screens.W, 16)
+    assert fav.crop(box).tobytes() == plain.crop(box).tobytes()
+
+
+@pytest.mark.parametrize("tapes", [1, 9])
+def test_r5_the_longest_name_ends_in_an_ellipsis_and_the_heart_stays_inside(tapes, monkeypatch):
+    name = "King Gizzard & The Lizard Wizard"
+    monkeypatch.setattr(theme, "_overrides", {"KingGizzardAndTheLizardWizard": {"name": name}})
+    view = dataclasses.replace(ui_samples.KG, fav=True, tapes=tapes)
+    d = ImageDraw.Draw(Image.new("RGB", (screens.W, screens.H)))
+    taken = int(d.textlength("9 TAPES", font=theme.LABEL())) + 6 if tapes > 1 else 0
+    for picture, room in ((screens.playing(view), screens.W - 20), (dial_picture(view, days={14}), screens.W - 20 - taken)):
+        assert screens.fit(d, name.upper(), theme.LABEL(), room).endswith("\u2026")
+        x = drawn_name_end(name.upper(), room) + 3
+        assert x + 6 <= screens.W - 6
+        assert_heart(picture, x, theme.band(view.collection)[1])
+
+
+@pytest.mark.parametrize("change, kw", [({}, {"settled": False}), ({"date": (5, 6, 1977)}, {}),
+                                        ({}, {"top_left": "TODAY IN HISTORY"})])
+def test_r5_the_dial_draws_no_heart_off_rest_on_an_empty_date_or_under_today_in_history(change, kw):
+    view = dataclasses.replace(ui_samples.GD, **change)
+    fav = dataclasses.replace(view, fav=True)
+    assert dial_picture(fav, **kw).tobytes() == dial_picture(view, **kw).tobytes()
+
+
+def test_r5_travel_and_ambient_draw_no_heart():
+    fav = dataclasses.replace(ui_samples.GD, fav=True)
+    for draw in (lambda s: screens.travel(s, 0.9, 1991), lambda s: screens.ambient(s, 6.0, title=1.0)):
+        assert draw(fav).tobytes() == draw(ui_samples.GD).tobytes()
+
+
+def test_r5_a_view_has_no_heart_unless_asked_for_and_the_flag_is_the_last_field():
+    assert screens.ShowView("Phish", (1, 1, 1995)).fav is False
+    assert dataclasses.fields(screens.ShowView)[-1].name == "fav"
+
+
+@pytest.mark.parametrize("kind", ["Landing", "Opening", "Closing"])
+def test_r5_a_heart_appears_and_goes_in_the_prebuilt_text_frames_with_no_change_of_track(kind):
+    plain = ui_samples.GD
+    fav = dataclasses.replace(plain, fav=True)
+    assert prebuild.text_key(fav) != prebuild.text_key(plain)
+    holder = prebuild.Prebuilt(kind, plain.collection, plain.date, 90)
+    i = prebuild.TEXT[kind][-1] if kind != "Opening" else prebuild.TEXT[kind][0]
+    for before, after in ((plain, fav), (fav, plain)):
+        holder.want_text(before)
+        holder.build(i, {"view": before, "turns": prebuild._opening_turns()})
+        old = holder.frame(i, before)
+        assert old is not None and holder.frame(i, after) is None  # a stale frame is drawn live instead
+        holder.want_text(after)
+        assert i in holder.missing()
+        holder.build(i, {"view": after, "turns": prebuild._opening_turns()})
+        assert holder.frame(i, after) not in (None, old)
+
+
+def value_drawn(monkeypatch, row):
+    """(text, font size) of the second line `main_menu` draws for `row`, the highlighted one."""
+    seen, real = [], ImageDraw.ImageDraw.text
+
+    def spy(self, xy, t, *args, **kw):
+        seen.append((xy, t, kw["font"].size))
+        return real(self, xy, t, *args, **kw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ImageDraw.ImageDraw, "text", spy)
+        screens.main_menu([row], 0, theme.band("GratefulDead")[1])
+    (found,) = [(t, size) for xy, t, size in seen if xy == (8, 38)]
+    return found
+
+
+def test_r8_no_date_from_1966_to_2026_cuts_a_status_word(monkeypatch):
+    d = ImageDraw.Draw(Image.new("RGB", (screens.W, screens.H)))
+    # the widest date of each year stands for the year
+    dates = [max((f"{m}/{day}/{y}" for m in range(1, 13) for day in range(1, 32)),
+                 key=lambda t: d.textlength(t, font=theme.TEXT(10, "Medium"))) for y in range(1966, 2027)]
+    for date in dates:
+        for status in STATUSES:
+            value = f"{date} \u00b7 {status}"
+            assert value_drawn(monkeypatch, screens.RowView("Phish", value, "favorite"))[0] == value
+
+
+def test_r8_a_favorite_value_is_11_px_when_it_fits_else_10_else_cut_at_11(monkeypatch):
+    def drawn(value, kind="favorite"):
+        return value_drawn(monkeypatch, screens.RowView("Phish", value, kind))
+
+    fits = "5/8/1977 \u00b7 Card is full"
+    tight = "10/30/2004 \u00b7 Waiting to save"
+    long = "5/8/1977 \u00b7 Barton Hall, Cornell University, Ithaca, NY"
+    assert drawn(fits) == (fits, 11)
+    assert drawn(tight) == (tight, 10)
+    cut, size = drawn(long)
+    assert cut.endswith("\u2026") and size == 11
+    other, size = drawn(tight, "item")
+    assert other.endswith("\u2026") and size == 11
+
+
+@pytest.mark.parametrize("name", S25)
+def test_r39_each_new_picture_has_a_sample_a_reference_and_a_docstring(name):
+    assert ui_samples.raqm_problem() is None, ui_samples.RAQM_MESSAGE
+    with Image.open(ui_samples.REFERENCES / "screens" / f"{name}.png") as found:
+        reference = found.convert("RGB")
+    result = ui_samples.compare(reference, ui_samples.render_screen(name))
+    assert result.ok, f"{name}: {result!r}"
+    assert any(name in (f.__doc__ or "") for f in vars(screens).values() if inspect.isfunction(f))

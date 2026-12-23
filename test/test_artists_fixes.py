@@ -270,6 +270,9 @@ def test_r12_the_record_goes_on_turning_across_two_posts(make_panel, fake_clock)
 REFERENCE = ROOT / "test" / "reference"
 PINNED = json.loads((FIXTURES / "reference-sha256.json").read_text(encoding="utf-8"))
 REDRAWN = {"ui/screens/S18-fetch-failed.png", "ui/screens/S03b-collecting-many.png", "ui/screens/S03c-collecting-many-start.png"}
+REDRAWN |= {f"ui/screens/{n}.png" for n in (  # newer than the pin
+    "S25a-playing-heart", "S25b-dial-heart", "S25c-dial-heart-tapes", "S25d-favorites", "S25e-favorites-status",
+    "S25f-favorites-empty", "S25g-favorite-added", "S25h-favorite-remove")}
 
 
 def test_r14_the_pin_holds_the_73_base_pictures_without_s18():

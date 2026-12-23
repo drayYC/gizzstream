@@ -1827,7 +1827,7 @@ def test_r10_the_band_pick_sample_has_the_rows_the_controller_builds(fp_menu_cal
 
 def test_r10_the_screen_names_and_docstrings_list_the_new_pictures():
     from .test_ui_screens import SCREEN_NAMES
-    assert len(SCREEN_NAMES) == 70 and set(FP_NEW_REFERENCES) <= set(SCREEN_NAMES) == set(fp_samples.SCREENS)
+    assert len(SCREEN_NAMES) == 78 and set(FP_NEW_REFERENCES) <= set(SCREEN_NAMES) == set(fp_samples.SCREENS)
     assert "S04g-dial-all-bands, S04h-dial-two-bands" in fp_screens.dial.__doc__
     assert "S22a-this-day, S22b-this-day-scrolled" in fp_screens.main_menu.__doc__
     assert "S24a-band-pick" in fp_screens.main_menu.__doc__
