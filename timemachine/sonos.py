@@ -218,13 +218,14 @@ def _file_name(url):
 
 
 def _saved_files(tape):
-    """The file list archive.org gave for the show, as saved at `meta_path`; [] when unreadable."""
-    path = getattr(tape, "meta_path", None)
-    if not path:
-        return []
+    """The file list archive.org gave for the show, from the tape's `page`, else as saved at `meta_path`;
+    [] when unreadable."""
+    page = getattr(tape, "page", None)
     try:
-        with open(path, encoding="utf-8") as saved:
-            files = json.load(saved)["files"]
+        if page is None:
+            with open(tape.meta_path, encoding="utf-8") as saved:
+                page = json.load(saved)
+        files = page["files"]
     except Exception:
         return []
     return [x for x in files if isinstance(x, dict)] if isinstance(files, list) else []
@@ -275,15 +276,29 @@ def _headers_pass(probes, fetch, limit):
     return all(results.get(url) is True for url in probes)
 
 
+def _box_urls(tape, box):
+    """(tracks, urls) of the tracks of `tape` that have a file in `box`, a {track file url: favorites.BoxFile}."""
+    found = [(track, next((box[f["url"]].url for f in track.files if f.get("url") in box), None))
+             for track in tape.tracks()]
+    found = [(track, url) for track, url in found if url]
+    if not found:
+        raise NothingToPlay("no file in this show can be played on Sonos")
+    return [track for track, _ in found], [url for _, url in found]
+
+
 def show_urls(tape, fetch=fetch_header, limit=HEADER_SECONDS):
     """(tracks, urls) of what Sonos can play from `tape`, equal in length.
 
-    A show goes out lossless only when every playable track has a lossless file and the
+    With `tape.box` set, the addresses are the box's own, with no header check. Otherwise
+    a show goes out lossless only when every playable track has a lossless file and the
     files pass flac_ok; otherwise all of it goes as MP3 or Ogg. Never a mix.
     """
     # A Plex address holds an access key. Decide before any track, and so any address, is read.
     if isinstance(tape, Archivary.PlexTape):
         raise NothingToPlay("Plex shows do not play on Sonos")
+    box = getattr(tape, "box", None)
+    if box:
+        return _box_urls(tape, box)
     tracks = tape.tracks()
     web_files = lambda track: [f for f in track.files if _is_web(f.get("url"))]
     lossy = GD.extract_urls(tape, formats=LOSSY_FORMATS, files_of=web_files)
@@ -406,10 +421,12 @@ def _lengths_of(show):
     Lossless originals are not on the tracks, so their lengths come from the saved file list.
     """
     lengths = {}
+    box = getattr(show, "box", None) or {}
     for track in show.tracks:
         for f in getattr(track, "files", None) or []:
-            if isinstance(f.get("url"), str) and f["url"] and f.get("length") is not None:
-                lengths[encode_url(f["url"])] = f["length"]
+            url = f.get("url")
+            if isinstance(url, str) and url and f.get("length") is not None:
+                lengths[box[url].url if url in box else encode_url(url)] = f["length"]
     identifier = getattr(show.source, "identifier", None)
     for f in _saved_files(show.source):
         if f.get("name") and f.get("length") is not None:
@@ -446,6 +463,8 @@ class _Show:
         self.tracks = tracks
         self.urls = urls
         self.names = [_queued_name(url) for url in urls]
+        # A copy: the tape's source is chosen anew at each load, and a reload must send what this one did.
+        self.box = dict(getattr(source, "box", None) or {})
         self.view = _TapeView(source, tracks)
 
 
@@ -781,9 +800,10 @@ class SonosPlayer:
         extra = {key: value for key, value in (("creator", band), ("artist", band), ("album", album)) if value}
         lengths = _lengths_of(show)
         numbers = _numbers_of(show)
+        box_mimes = {f.url: f.mime for f in (getattr(show, "box", None) or {}).values()}
         for place, (track, url) in enumerate(zip(show.tracks, show.urls), 1):
             title = showdata.clean_track(track.title, numbers.get(id(track), place))
-            mime = _mime_type(url)
+            mime = box_mimes.get(url) or _mime_type(url)
             if mime is None:
                 coordinator.add_uri_to_queue(url, title=title, timeout=ADD_TIMEOUT)
                 continue
@@ -816,6 +836,11 @@ class SonosPlayer:
         self._mark_paused(False)
         self._close_window()
         self._report(events, force=True)
+
+    def coordinator_address(self):
+        """The IP address of the speaker that takes the queue. Raises when the room cannot be asked."""
+        with self._lock:
+            return self._coordinator().ip_address
 
     # Loading.
 

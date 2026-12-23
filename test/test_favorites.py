@@ -33,8 +33,9 @@ from pathlib import Path
 import pytest
 import requests
 
-from timemachine import Archivary, config, favorites, showdata, sonos
+from timemachine import Archivary, GD, config, favorites, showdata, sonos
 
+from .test_sonos import Headers, Speaker, World, poll
 from .ui_fakes import AppClock
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -2669,3 +2670,199 @@ def test_r37_a_server_that_breaks_on_a_request_logs_the_type_only(served, monkey
         assert read_all(conn) == b""
     assert joined(request_threads())
     assert [r.getMessage() for r in caplog.records] == ["favorites: serving a file: KeyError"]
+
+
+# --- the players: card paths on the jack, the box's addresses in a room -------------------
+
+
+def jack_loads(tape):
+    """The `loadfile` calls the player's own create_playlist makes for `tape`."""
+    calls = []
+    player = types.SimpleNamespace(tape=tape, playlist=[], playlist_clear=lambda: None, pause=lambda: None,
+                                   command=lambda *args: calls.append(args),
+                                   extract_urls=lambda t: GD.GDPlayer.extract_urls(None, t))
+    GD.GDPlayer.create_playlist(player)
+    return calls
+
+
+def loads_of(urls):
+    return [("loadfile", urls[0]), *(("loadfile", url, "append") for url in urls[1:])]
+
+
+def ogg_only_second():
+    page = page_of("flac")
+    page["files"] = [f for f in page["files"] if f["name"] != "flac-t02.mp3"]
+    return page
+
+
+def favorite(store, cache, page=None, files=4):
+    """The tape a favorite loads as, its first `files` files on the card, and its store entry."""
+    entry = carded(store, cache, page=page, files=files)
+    return store.tape_for(entry), entry
+
+
+def streamed(tape):
+    return GD.extract_urls(tape)
+
+
+@pytest.mark.parametrize("files", [0, 2, 4])
+def test_r29_the_jack_plays_the_saved_tracks_from_the_card_and_streams_the_rest(open_store, cache, files):
+    store = open_store()
+    tape, entry = favorite(store, cache, page=ogg_only_second(), files=files)
+    stream = streamed(tape)
+    card = [path for _, path in store.card_files(entry)]
+    assert jack_loads(tape) == loads_of(card + stream[files:])
+    assert all(url.endswith(".ogg") for url in stream) and len(stream) == 4  # what the jack streams is not the copy
+    if files == 4:
+        assert [os.path.splitext(path)[1] for path in card] == [".mp3", ".ogg", ".mp3", ".mp3"]
+        assert all(os.path.isabs(path) for path in card)
+
+
+def test_r29_set_breaks_stay_in_their_places(open_store, cache):
+    store = open_store()
+    tape, entry = favorite(store, cache)
+    tape.tracks()
+    tape.insert_breaks({"long": [2]}, force=True)
+    stream = streamed(tape)
+    cards = [path for _, path in store.card_files(entry)]
+    assert len(stream) == 5 and stream[2].startswith("file://")
+    assert jack_loads(tape) == loads_of(cards[:2] + [stream[2]] + cards[2:])
+
+
+def test_r29_a_saved_file_that_has_gone_missing_streams(open_store, cache):
+    store = open_store()
+    tape, entry = favorite(store, cache)
+    cards = [path for _, path in store.card_files(entry)]
+    os.remove(cards[1])  # inside the test's own HOME
+    assert jack_loads(tape) == loads_of([cards[0], streamed(tape)[1], cards[2], cards[3]])
+
+
+@pytest.mark.parametrize("marked", [False, True])
+def test_r29_a_plain_tape_loads_with_the_same_calls_as_before(marked):
+    calls = []
+    tape = types.SimpleNamespace(
+        _playable_formats=["MP3"], get_metadata=lambda: calls.append("metadata"),
+        tracks=lambda: calls.append("tracks") or [types.SimpleNamespace(files=[{"format": "MP3", "url": "u1"}])])
+    if marked:
+        tape.saved = None
+    assert jack_loads(tape) == [("loadfile", "u1")]
+    assert calls == ["metadata", "tracks"]
+
+
+def queued(world):
+    """(address, MIME type, duration) of each item in the room's queue."""
+    resources = [item["item"].resources[0] for item in world.speaker.queue]
+    return [(r.uri, r.protocol_info.split(":")[2], r.duration) for r in resources]
+
+
+@pytest.fixture
+def boxed(open_store, cache, make_server):
+    """A mixed MP3 and Ogg favorite in a room, set to play from the box."""
+    store = open_store()
+    tape, entry = favorite(store, cache, page=ogg_only_second())
+    tape.box = make_server(store).box_files(entry, ROOM)
+    return World(tape)
+
+
+def test_r31_the_room_gets_the_boxs_addresses_with_no_header_check(boxed):
+    boxed.load()
+    assert boxed.player.playlist == [f.url for f in boxed.tape.box.values()]
+    assert boxed.player._fetch.calls == []
+    assert [t.title for t in boxed.player.tape.tracks()] == [t.title for t in boxed.tape.tracks()]
+
+
+def test_r31_the_room_gets_only_the_tracks_that_have_a_file_on_the_box(boxed):
+    urls = list(boxed.tape.box)
+    boxed.tape.box = {url: boxed.tape.box[url] for url in (urls[0], urls[2])}
+    boxed.load()
+    assert boxed.player.playlist == [f.url for f in boxed.tape.box.values()]
+    assert boxed.player.tape.tracks() == [boxed.tape.tracks()[0], boxed.tape.tracks()[2]]
+
+
+def test_r31_a_box_with_no_file_of_this_tape_cannot_play(boxed):
+    boxed.tape.box = {"https://archive.org/download/other/x.mp3": favorites.BoxFile("http://127.0.0.1:1/x.mp3",
+                                                                                      "audio/mpeg")}
+    with pytest.raises(sonos.NothingToPlay):
+        boxed.load()
+
+
+@pytest.mark.parametrize("cached", [None, b'{"files": [', b""], ids=["missing", "cut", "empty"])
+def test_r31_online_the_lossless_files_and_lengths_come_from_the_tapes_own_page(open_store, cache, cached):
+    store = open_store()
+    tape, _ = favorite(store, cache)
+    if cached is None:
+        os.remove(tape.meta_path)  # inside tmp_path
+    else:
+        Path(tape.meta_path).write_bytes(cached)
+    world = World(tape)
+    world.load()
+    base = "https://archive.org/download/gd.one/"
+    assert queued(world) == [(f"{base}flac-t0{n}.flac", "audio/flac", "0:00:03") for n in (1, 2, 3, 4)]
+    assert len(world.player._fetch.calls) == 1
+
+
+def test_r31_a_plain_tape_loads_from_its_cached_page_as_before(cache):
+    world = World(cached_tape(cache))
+    world.load()
+    base = "https://archive.org/download/gd.one/"
+    assert queued(world) == [(f"{base}flac-t0{n}.flac", "audio/flac", "0:00:03") for n in (1, 2, 3, 4)]
+    assert world.speaker.sent() == ["stop", "clear_queue", *["add_to_queue"] * 4, "play_from_queue", "play_mode"]
+    assert world.player._fetch.calls == [(f"{base}flac-t01.flac", 6.0)]
+
+
+def test_r32_each_box_address_has_the_type_of_its_format_and_the_pages_length(boxed):
+    boxed.load()
+    sent = queued(boxed)
+    assert [mime for _, mime, _ in sent] == ["audio/mpeg", "application/ogg", "audio/mpeg", "audio/mpeg"]
+    assert [duration for _, _, duration in sent] == ["0:00:03"] * 4
+    assert sonos._lengths_of(boxed.player._show)[sent[1][0]] == "3.0"
+
+
+def test_r32_an_ogg_file_of_archive_org_is_still_declared_as_audio_ogg(cache):
+    page = page_of("flac")
+    page["files"] = [f for f in page["files"] if f["name"].endswith(".ogg")]
+    tape = cached_tape(cache)
+    write_page(tape.meta_path, page)
+    world = World(tape)
+    world.load()
+    assert [mime for _, mime, _ in queued(world)] == ["audio/ogg"] * 4
+
+
+def test_r32_the_place_is_found_by_the_file_name_with_two_equal_names(boxed):
+    urls = list(boxed.tape.box)
+    names = ["Jam%20%231.mp3", "Space.mp3", "Jam%20%231.mp3", "Drums.mp3"]
+    boxed.tape.box = {url: favorites.BoxFile(f"http://127.0.0.1:1/t/00{n}/{name}", "audio/mpeg")
+                      for n, (url, name) in enumerate(zip(urls, names), 1)}
+    boxed.load()
+    assert boxed.player._show.names == ["Jam #1.mp3", "Space.mp3", "Jam #1.mp3", "Drums.mp3"]
+    boxed.press(boxed.player.play)
+    for track in (2, 3, 1, 0):
+        poll(boxed, "PLAYING", track=track)
+        assert boxed.player.get_prop("playlist-pos") == track
+
+
+def test_r32_a_reload_after_a_lost_queue_sends_the_same_addresses(boxed):
+    boxed.load()
+    first = queued(boxed)
+    boxed.press(boxed.player.play)
+    boxed.tape.box = None  # the next load's choice must not reach this one
+    boxed.speaker.takeover()
+    boxed.speaker.queue = []
+    boxed.press(boxed.player.play)
+    assert queued(boxed) == first and boxed.speaker.state == "PLAYING"
+
+
+def test_r32_the_next_load_decides_the_source_again(boxed):
+    boxed.load()
+    boxed.tape.box = None
+    boxed.load()
+    assert all(uri.startswith("https://archive.org/download/gd.one/") for uri, _, _ in queued(boxed))
+
+
+def test_r32_the_coordinators_address_is_the_one_that_can_be_read(boxed):
+    boxed.speaker.ip_address = "192.0.2.7"
+    assert boxed.player.coordinator_address() == "192.0.2.7"
+    leader = Speaker(boxed.clock, name="Den")
+    leader.ip_address = "192.0.2.8"
+    boxed.speaker.leader = leader
+    assert boxed.player.coordinator_address() == "192.0.2.8"
