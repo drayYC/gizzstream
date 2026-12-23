@@ -11,6 +11,7 @@ The harness, for every test here:
   the tape fetches it from `tape.url_metadata` (set that to the fake's address).
 """
 import dataclasses
+import datetime
 import errno
 import hashlib
 import http.client
@@ -36,11 +37,12 @@ import requests
 from PIL import Image, ImageDraw
 
 from timemachine import Archivary, GD, config, favorites, showdata, sonos
-from timemachine.ui import prebuild, screens, theme
+from timemachine.ui import adapters, menus, prebuild, screens, theme
+from timemachine.ui import states as ui_states
 
 from . import ui_samples
 from .test_sonos import Headers, Speaker, World, poll
-from .ui_fakes import AppClock
+from .ui_fakes import AppClock, MenuRig
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 PAGES = FIXTURES / "favorites"
@@ -3019,3 +3021,366 @@ def test_r39_each_new_picture_has_a_sample_a_reference_and_a_docstring(name):
     result = ui_samples.compare(reference, ui_samples.render_screen(name))
     assert result.ok, f"{name}: {result!r}"
     assert any(name in (f.__doc__ or "") for f in vars(screens).values() if inspect.isfunction(f))
+
+
+# --- the menu: the FAVORITES row, the list and the remove question -----------------------
+
+GD_BAND, PHISH = "GratefulDead", "Phish"
+MENU_ISO, OTHER_ISO, EMPTY_ISO = "1969-03-05", "1977-05-08", "1970-01-01"
+ROW_GD = favorites.FavRow(GD_BAND, "1977-05-08", "Barton Hall, Ithaca, NY", "saved", 0)
+ROW_PHISH = favorites.FavRow(PHISH, "1995-12-31", "Madison Square Garden", "saved", 0)
+ROW_KG = favorites.FavRow("KingGizzardAndTheLizardWizard", "2024-09-14", "The Gorge", "waiting", 0)
+ROW_HERE = favorites.FavRow(GD_BAND, MENU_ISO, "Fillmore West", "saved", 0)
+
+
+def fav_snapshot(**kw):
+    dates = (MENU_ISO, OTHER_ISO)
+    return adapters.Snapshot(dates, {d: (GD_BAND,) for d in dates}, {d: 1 for d in dates}, (1969, 1977), **kw)
+
+
+def fav_rig(origin="dial", rows=(), snapshot=None, **kw):
+    """A rig on `origin` whose favorites are `rows` (None: the app gave none). The show is that of MENU_ISO."""
+    rig = MenuRig(favorites=rows, **kw).dial(snapshot=snapshot or fav_snapshot())
+    rig.go_to(MENU_ISO)
+    if origin != "dial":
+        rig.start_show(MENU_ISO)
+    if origin == "paused":
+        rig.press("play_pause")
+    if origin == "ambient":
+        rig.run(50)
+    assert rig.ctl.state == origin
+    rig.commands()
+    return rig
+
+
+def open_list(rig):
+    rig.press("month")
+    to_row(rig, "menu", "FAVORITES")
+    rig.press("select")
+    assert rig.ctl.state == "favorites"
+    return rig
+
+
+def list_rows(rig):
+    return rig.ctl._level_rows("favorites")
+
+
+def to_row(rig, level, text):
+    """Turn until the highlight of `level` is on the first row named `text`."""
+    names = [r.text for r in rig.ctl._level_rows(level)]
+    for _ in range(len(names)):
+        at = rig.ctl.menus.at(level)
+        if at == names.index(text):
+            return
+        rig.turn("month", 1 if at < names.index(text) else -1)
+    assert rig.ctl.menus.at(level) == names.index(text)
+
+
+def lit(rig):
+    return list_rows(rig)[rig.ctl.menus.at("favorites")]
+
+
+def shown_as(rows):
+    """The rows as the screen writes them: a name is drawn in capitals."""
+    return [(r.text.upper(), r.value, r.kind) for r in rows]
+
+
+def drawn_like(rig, rows, sel):
+    want = screens.main_menu(rows, sel, theme.band(GD_BAND)[1], "Favorites")
+    return rig.last.draw().tobytes() == want.tobytes()
+
+
+@pytest.mark.parametrize("count, value", [(0, "Hold YEAR to save a show"), (1, "1 show"), (12, "12 shows")])
+def test_r6_the_favorites_row_follows_random_show_and_is_never_muted(count, value):
+    rig = fav_rig(rows=(ROW_GD,) * count)
+    rig.press("month")
+    rows = rig.ctl._level_rows("menu")
+    assert [r.text for r in rows][2:4] == ["RANDOM SHOW", "FAVORITES"]
+    assert (rows[3].value, rows[3].kind) == (value, "item")
+
+
+def test_r6_with_favorites_off_there_is_no_row_and_no_list():
+    rig = fav_rig(rows=None)
+    rig.press("month")
+    assert "FAVORITES" not in [r.text for r in rig.ctl._level_rows("menu")]
+    assert len(rig.ctl._level_rows("menu")) == 14
+
+
+def test_r39_the_menu_pictures_are_drawn_from_the_rows_of_the_menu():
+    facts = dict(today=(12, 17), today_count=6, tour=False, jack=True, level=80, favorites=12)
+    rows = menus.main_rows("Grateful Dead", "This box", 9, "1977-05-08", True, **facts)
+    assert [r.text.upper() for r in ui_samples.MAIN_ROWS] == [r.text for r in rows]
+    assert ui_samples.MAIN_ROWS[3].value == rows[3].value
+
+
+def test_r7_three_favorites_from_the_dial_in_order_with_the_first_one_lit():
+    rig = open_list(fav_rig(rows=(ROW_GD, ROW_PHISH, ROW_HERE)))
+    assert shown_as(list_rows(rig)) == [
+        ("RANDOM FAVORITE", "Surprise me", "item"), ("REMOVE THIS SHOW", "3/5/1969 \u00b7 Grateful Dead", "item"),
+        ("GRATEFUL DEAD", "5/8/1977 \u00b7 Barton Hall, Ithaca, NY", "favorite"),
+        ("PHISH", "12/31/1995 \u00b7 Madison Square Garden", "favorite"),
+        ("GRATEFUL DEAD", "3/5/1969 \u00b7 Fillmore West", "favorite"), ("BACK", "", "back")]
+    assert rig.ctl.menus.at("favorites") == 2
+    assert drawn_like(rig, list_rows(rig), 2)
+
+
+@pytest.mark.parametrize("iso, rows, names, at", [
+    (MENU_ISO, (), ["SAVE THIS SHOW", "BACK"], 0),
+    (EMPTY_ISO, (), ["BACK"], 0),
+    (MENU_ISO, (ROW_GD,), ["SAVE THIS SHOW", "GRATEFUL DEAD", "BACK"], 1),
+    (EMPTY_ISO, (ROW_GD,), ["GRATEFUL DEAD", "BACK"], 0),
+    (EMPTY_ISO, (ROW_GD, ROW_PHISH), ["RANDOM FAVORITE", "GRATEFUL DEAD", "PHISH", "BACK"], 1),
+])
+def test_r7_the_rows_depend_on_the_count_and_the_date(iso, rows, names, at):
+    rig = fav_rig(rows=rows)
+    rig.go_to(iso)
+    open_list(rig)
+    assert [r.text.upper() for r in list_rows(rig)] == names
+    assert rig.ctl.menus.at("favorites") == at
+
+
+@pytest.mark.parametrize("state, pct, venue, value", [
+    ("saved", 0, "Winterland", "3/5/1969 \u00b7 Winterland"), ("saved", 0, "", "3/5/1969"),
+    ("waiting", 0, "Winterland", "3/5/1969 \u00b7 Waiting to save"),
+    ("saving", 40, "Winterland", "3/5/1969 \u00b7 Saving 40%"),
+    ("full", 0, "Winterland", "3/5/1969 \u00b7 Card is full"),
+    ("streams", 0, "Winterland", "3/5/1969 \u00b7 Streams only")])
+def test_r7_the_second_line_says_the_venue_or_how_the_copy_stands(state, pct, venue, value):
+    rig = fav_rig(rows=(favorites.FavRow(GD_BAND, MENU_ISO, venue, state, pct),))
+    open_list(rig)
+    assert list_rows(rig)[1].value == value
+
+
+def test_r7_the_rows_match_the_sample_the_picture_was_approved_from():
+    rows = menus.favorites_items((PHISH, "1995-12-31"), (ROW_GD, ROW_PHISH), {})
+    assert shown_as(i.row for i in rows) == shown_as(ui_samples.FAV_ROWS)
+
+
+@pytest.mark.parametrize("origin", ["dial", "playing", "paused", "ambient"])
+def test_r7_the_this_show_row_is_about_the_screen_the_menu_opened_from(origin):
+    rig = open_list(fav_rig(origin, rows=(ROW_HERE,)))
+    assert (list_rows(rig)[0].text, list_rows(rig)[0].value) == ("REMOVE THIS SHOW", "3/5/1969 \u00b7 Grateful Dead")
+
+
+def test_r7_from_the_dial_over_another_date_the_row_is_about_that_date():
+    rig = fav_rig("playing", rows=(ROW_HERE,))
+    rig.turn("day", 1)  # the Dial over the show
+    rig.go_to(OTHER_ISO)
+    open_list(rig)
+    assert (list_rows(rig)[0].text, list_rows(rig)[0].value) == ("SAVE THIS SHOW", "5/8/1977 \u00b7 Grateful Dead")
+
+
+@pytest.mark.parametrize("origin", ["playing", "paused"])
+def test_r2_a_tape_that_cannot_be_saved_has_no_this_show_row(origin):
+    rig = fav_rig(origin)
+    rig.ctl.tape = dataclasses.replace(rig.ctl.tape, savable=False)
+    open_list(rig)
+    assert [r.text for r in list_rows(rig)] == ["BACK"]
+
+
+def test_r2_a_date_whose_tape_cannot_be_saved_has_no_this_show_row_on_the_dial():
+    rig = fav_rig(snapshot=fav_snapshot(unsavable=frozenset({(MENU_ISO, GD_BAND)})))
+    open_list(rig)
+    assert [r.text for r in list_rows(rig)] == ["BACK"]
+
+
+def test_r2_while_a_load_runs_the_playing_screen_has_no_this_show_row():
+    rig = fav_rig("playing")
+    rig.ctl.loading = ui_states.Loading(OTHER_ISO, 0, rig.clock(), None, True)
+    open_list(rig)
+    assert [r.text for r in list_rows(rig)] == ["BACK"]
+
+
+def test_r2_the_snapshot_names_the_shows_whose_first_tape_has_no_record():
+    def tape(artist, raw):
+        return types.SimpleNamespace(artist=artist, raw=raw)
+
+    archive = types.SimpleNamespace(
+        dates=[MENU_ISO], year_list=lambda: [1969],
+        tape_dates={MENU_ISO: [tape("Plexed", None), tape(GD_BAND, {}), tape("Plexed", {}), tape(GD_BAND, None)]})
+    assert adapters.Snapshot.of(archive).unsavable == {(MENU_ISO, "Plexed")}
+
+
+@pytest.mark.parametrize("control, state", [("month", "menu"), ("stop", "playing")])
+def test_r7_month_goes_to_the_menu_and_stop_to_the_screen_under_it(control, state):
+    rig = open_list(fav_rig("playing", rows=(ROW_GD,)))
+    rig.press(control)
+    assert rig.ctl.state == state and rig.commands() == []
+
+
+def test_r7_back_returns_to_the_menu_on_its_favorites_row_and_30_s_close_the_list():
+    rig = open_list(fav_rig(rows=(ROW_GD,)))
+    to_row(rig, "favorites", "BACK")
+    rig.press("select")
+    assert rig.ctl.state == "menu"
+    assert rig.ctl._level_rows("menu")[rig.ctl.menus.at("menu")].text == "FAVORITES"
+    rig.press("select")
+    rig.after(29)
+    assert rig.ctl.state == "favorites"
+    rig.after(2)
+    assert rig.ctl.state == "dial"
+
+
+def test_r7_the_music_buttons_work_under_the_list_and_a_show_that_ends_there_is_drawn_ended():
+    rig = open_list(fav_rig("playing"))
+    rig.press("play_pause")
+    assert rig.ctl.state == "favorites" and rig.commands() == [("pause",)]
+    rig.press("play_pause")
+    rig.ctl.on_ended()
+    rig.press("stop")
+    assert rig.ctl.state == "paused" and rig.ctl.play_state == "ended"
+
+
+def test_r9_fifty_messages_in_a_second_redraw_once_and_then_the_last_one():
+    rig = open_list(fav_rig(rows=(ROW_GD,)))
+    before = len(rig.renderer.posts)
+    for pct in range(50):
+        rig.ctl.on_favorites((ROW_GD._replace(state="saving", pct=pct),))
+        rig.after(0.019)
+    assert len(rig.renderer.posts) - before <= 1
+    rig.after(1.0)
+    assert len(rig.renderer.posts) - before == 2
+    assert list_rows(rig)[1].value == "5/8/1977 \u00b7 Saving 49%"
+    assert drawn_like(rig, list_rows(rig), rig.ctl.menus.at("favorites"))
+    rig.after(5.0)
+    assert len(rig.renderer.posts) - before == 2
+
+
+def test_r9_rows_that_change_nothing_draw_nothing():
+    rig = open_list(fav_rig(rows=(ROW_GD,)))
+    before = len(rig.renderer.posts)
+    rig.ctl.on_favorites((ROW_GD,))
+    rig.after(2.0)
+    assert len(rig.renderer.posts) == before
+
+
+@pytest.mark.parametrize("state", ["dial", "playing", "paused", "menu", "confirm"])
+def test_r9_rows_draw_nothing_on_any_screen_but_the_list(state):
+    if state in ("dial", "playing", "paused"):
+        rig = fav_rig(state, rows=(ROW_GD,))
+    else:
+        rig = fav_rig(rows=(ROW_HERE,))
+        if state == "menu":
+            rig.press("month")
+        else:
+            open_list(rig)
+            to_row(rig, "favorites", "REMOVE THIS SHOW")
+            rig.press("select")
+    assert rig.ctl.state == state
+    before = len(rig.renderer.posts)
+    rig.ctl.on_favorites((ROW_PHISH,))
+    assert len(rig.renderer.posts) == before
+
+
+def test_r9_the_highlight_stays_on_its_show_while_the_rows_around_it_change():
+    rig = open_list(fav_rig(rows=(ROW_GD, ROW_PHISH)))
+    to_row(rig, "favorites", "Phish")
+    rig.ctl.on_favorites((ROW_KG, ROW_GD, ROW_PHISH))
+    assert lit(rig).value.startswith("12/31/1995")
+    rig.after(2.0)
+    rig.ctl.on_favorites((ROW_PHISH,))  # the random row goes too, so the place in the list moves by two
+    assert lit(rig).value.startswith("12/31/1995")
+    assert drawn_like(rig, list_rows(rig), rig.ctl.menus.at("favorites"))
+
+
+@pytest.mark.parametrize("gone, at_first, then", [
+    ("Phish", "PHISH", "KING GIZZARD"),  # the row that moved up into its place
+    ("Grateful Dead", "GRATEFUL DEAD", "PHISH"),
+])
+def test_r9_a_favorite_that_is_gone_leaves_the_highlight_in_its_place(gone, at_first, then):
+    names = {GD_BAND: "Grateful Dead", PHISH: "Phish"}
+    rows = (ROW_GD, ROW_PHISH, ROW_KG)
+    rig = open_list(fav_rig(rows=rows))
+    to_row(rig, "favorites", gone)
+    assert lit(rig).text.upper() == at_first
+    rig.ctl.on_favorites(tuple(r for r in rows if names.get(r.band) != gone))
+    assert lit(rig).text.upper().startswith(then)
+
+
+def test_r9_a_turn_moves_from_the_row_the_screen_shows_while_new_rows_wait():
+    rig = open_list(fav_rig(rows=(ROW_GD, ROW_PHISH)))
+    rig.ctl.on_favorites((ROW_GD, ROW_PHISH._replace(state="waiting")))  # drawn at once
+    rig.ctl.on_favorites((ROW_KG, ROW_GD, ROW_PHISH))  # held back
+    rig.turn("month", 1)
+    assert lit(rig).text == "Phish"
+
+
+def test_r9_a_show_that_lands_under_the_list_takes_over_the_this_show_row():
+    rig = open_list(fav_rig("playing", rows=(ROW_HERE,)))
+    rig.ctl.loading = ui_states.Loading(OTHER_ISO, 0, rig.clock(), None, True)
+    rig.ctl.on_playing(ui_states.Tape(GD_BAND, datetime.date(1977, 5, 8), titles=("One",)))
+    assert rig.ctl.state == "favorites"
+    assert (list_rows(rig)[0].text, list_rows(rig)[0].value) == ("SAVE THIS SHOW", "5/8/1977 \u00b7 Grateful Dead")
+    assert drawn_like(rig, list_rows(rig), rig.ctl.menus.at("favorites"))
+
+
+def ask_remove(origin="playing", rows=(ROW_HERE, ROW_GD), **kw):
+    rig = open_list(fav_rig(origin, rows=rows, **kw))
+    to_row(rig, "favorites", "REMOVE THIS SHOW")
+    rig.press("select")
+    assert rig.ctl.state == "confirm"
+    return rig
+
+
+def test_r11_remove_this_show_asks_with_cancel_first():
+    rig = ask_remove()
+    assert [r.text for r in rig.ctl._level_rows("confirm")] == ["CANCEL", "REMOVE"]
+    want = screens.confirm("Favorites", "Remove it?", "Deletes the copy on this box.", "Remove", 0,
+                           theme.band(GD_BAND)[1])
+    assert rig.last.draw().tobytes() == want.tobytes()
+    assert rig.commands() == []
+
+
+@pytest.mark.parametrize("control, sel, commands", [
+    ("select", 0, []), ("month", 0, []), ("month", 1, []), ("select", 1, [("fav_remove", GD_BAND, MENU_ISO)]),
+    ("day", 1, [("fav_remove", GD_BAND, MENU_ISO)]),
+])
+def test_r11_cancel_month_and_remove_return_to_the_list_and_only_remove_removes(control, sel, commands):
+    rig = ask_remove(tour=True)
+    if sel:
+        rig.turn("month", 1)
+    rig.press(control)
+    assert rig.ctl.state == "favorites" and rig.commands() == commands
+    assert rig.ctl.tour is True and rig.ctl.play_state == "play"
+    assert lit(rig).text == "REMOVE THIS SHOW"
+
+
+@pytest.mark.parametrize("how", ["stop", "idle"])
+def test_r11_stop_and_the_time_out_leave_the_menu_and_remove_nothing(how):
+    rig = ask_remove("dial")
+    if how == "stop":
+        rig.press("stop")
+    else:
+        rig.after(31)
+    assert rig.ctl.state == "dial" and rig.commands() == []
+
+
+def test_r11_the_question_keeps_its_show_while_rows_and_the_playing_show_change():
+    rig = ask_remove()
+    rig.ctl.loading = ui_states.Loading(OTHER_ISO, 0, rig.clock(), None, True)
+    rig.ctl.on_playing(ui_states.Tape(GD_BAND, datetime.date(1977, 5, 8), titles=("One",)))
+    rig.ctl.on_favorites((ROW_PHISH, ROW_GD))
+    assert rig.ctl.state == "confirm"
+    rig.commands()
+    rig.turn("month", 1)
+    rig.press("select")
+    assert rig.commands() == [("fav_remove", GD_BAND, MENU_ISO)]
+
+
+def test_r11_after_the_rows_arrive_the_removed_show_is_gone_from_the_list():
+    rig = ask_remove()
+    rig.turn("month", 1)
+    rig.press("select")
+    rig.ctl.on_favorites((ROW_GD,))
+    assert [r.text for r in list_rows(rig)] == ["SAVE THIS SHOW", "Grateful Dead", "BACK"]
+    assert lit(rig).text == "SAVE THIS SHOW"
+
+
+def test_r11_another_question_still_returns_to_the_menu():
+    rig = ask_remove()
+    rig.press("month")
+    rig.press("month")
+    to_row(rig, "menu", "RESTART")
+    rig.press("select")
+    rig.press("month")
+    assert rig.ctl.state == "menu"

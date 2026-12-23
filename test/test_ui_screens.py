@@ -1332,8 +1332,8 @@ def test_text_stays_in_picture__the_confirm_title_ends_left_of_the_black_box(sho
 def test_text_stays_in_picture__a_menu_title_leaves_room_for_the_counter(shoot):
     need_raqm()
     _, shots = shoot(lambda: screens.main_menu(ui_samples.MAIN_ROWS, 3, ACC, title=LONG))
-    title = [s for s in top_row(shots) if s.text != "4/14"][0]
-    counter = [s for s in top_row(shots) if s.text == "4/14"][0]
+    title = [s for s in top_row(shots) if s.text != "4/15"][0]
+    counter = [s for s in top_row(shots) if s.text == "4/15"][0]
     assert title.text.endswith("…")
     assert title.box[2] + 6 <= counter.box[0] + 1
 

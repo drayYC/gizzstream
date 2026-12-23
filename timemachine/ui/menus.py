@@ -4,19 +4,22 @@
 (which imports it) and nothing outside the standard library and `timemachine.ui`, so a handler here can
 only post, emit a command for a worker to run, or change a level. `docs/UI.md` ("The menus") lists the levels.
 """
+from collections import namedtuple
+
 from . import theme
 from .screens import RowView
 
 SKIPPED_KINDS = ("muted", "searching")  # rows the knob steps over; a Select press on them does nothing
-LEVELS = ("menu", "artist", "speaker", "confirm", "info", "update", "switching", "power", "thisday", "volume")
+LEVELS = ("menu", "artist", "speaker", "confirm", "info", "update", "switching", "power", "thisday", "volume", "favorites")
 # The S10 rows in order: (name, action). The action names the Controller handler that a press runs.
-MAIN = (("ARTIST", "artist"), ("SPEAKER", "speaker"), ("RANDOM SHOW", "random"), ("THIS DAY", "thisday"),
-        ("TOUR MODE", "tour"), ("TAPES", "tapes"), ("VISUALS", "visuals"), ("VOLUME", "volume"), ("INFO", "info"),
+MAIN = (("ARTIST", "artist"), ("SPEAKER", "speaker"), ("RANDOM SHOW", "random"), ("FAVORITES", "favorites"),
+        ("THIS DAY", "thisday"), ("TOUR MODE", "tour"), ("TAPES", "tapes"), ("VISUALS", "visuals"), ("VOLUME", "volume"), ("INFO", "info"),
         ("WI-FI", "wifi"), ("UPDATE", "update"), ("RESTART", "restart"), ("SHUT DOWN", "shutdown"), ("BACK", "back"))
 CONFIRMS = {  # what -> (title, question, note, yes)
     "restart": ("Restart", "Restart?", "Back in about a minute.", "Restart"),
     "shutdown": ("Shut down", "Shut down?", "The music will stop.", "Shut down"),
     "wifi": ("Wi-Fi", "Set up Wi-Fi?", "Music stops while you set up Wi-Fi", "Set up"),
+    "remove": ("Favorites", "Remove it?", "Deletes the copy on this box.", "Remove"),
 }
 ALL_BANDS = "All bands"
 VOLUME_STEP = 5  # volume points per knob detent
@@ -47,11 +50,20 @@ def volume_value(jack, level):
     return f"Headphone jack: {level}" if jack else "Set in the Sonos app"
 
 
-def main_rows(band, speaker, count, iso, visuals, *, today, today_count, tour, jack, level):
-    """The fourteen rows of S10 with their values. `today` is (month, day). TAPES is muted with fewer than two
+def favorites_value(count):
+    """The second line of FAVORITES. With none saved it says how a show is saved."""
+    if not count:
+        return "Hold YEAR to save a show"
+    return f"{count} show" + ("" if count == 1 else "s")
+
+
+def main_rows(band, speaker, count, iso, visuals, *, today, today_count, tour, jack, level, favorites=None):
+    """The rows of S10 with their values. `today` is (month, day). `favorites` is how many shows are saved, or
+    None for a box without favorites, which has no FAVORITES row. TAPES is muted with fewer than two
     tapes on the date, THIS DAY with no show on today's date, VOLUME when the output is not the headphone jack."""
     values = {
-        "ARTIST": band, "SPEAKER": speaker, "RANDOM SHOW": "Surprise me", "THIS DAY": this_day_value(*today, today_count),
+        "ARTIST": band, "SPEAKER": speaker, "RANDOM SHOW": "Surprise me",
+        "FAVORITES": None if favorites is None else favorites_value(favorites), "THIS DAY": this_day_value(*today, today_count),
         "TOUR MODE": tour_value(tour), "TAPES": tapes_value(count, iso),
         "VISUALS": "Full-screen art: " + ("On" if visuals else "Off"), "VOLUME": volume_value(jack, level),
         "INFO": "Wi-Fi, IP address, version",
@@ -61,6 +73,8 @@ def main_rows(band, speaker, count, iso, visuals, *, today, today_count, tour, j
     muted = {"tapes": count < 2, "thisday": today_count == 0, "volume": not jack}
     rows = []
     for name, action in MAIN:
+        if values[name] is None:
+            continue
         kind = "back" if action == "back" else ("muted" if muted.get(action) else "item")
         rows.append(RowView(name, values[name], kind))
     return tuple(rows)
@@ -74,6 +88,59 @@ def thisday_rows(shows, names, venues):
     rows = [RowView(name, f"{iso[:4]} \u00b7 {venue or '...'}") for (iso, _, _), name, venue in zip(shows, names, venues)]
     rows.append(RowView("BACK", "", "back"))
     return tuple(rows)
+
+
+# A row of the Favorites list. `key` says which row it is when the list is rebuilt, so the highlight can follow
+# it; `show` is the (band, iso) the row is about, or None.
+Item = namedtuple("Item", "key row show", defaults=(None,))
+COPY_TEXT = {"waiting": "Waiting to save", "full": "Card is full", "streams": "Streams only"}
+
+
+def _short_date(iso):
+    """5/8/1977: the second line has no room for leading zeros."""
+    return f"{int(iso[5:7])}/{int(iso[8:10])}/{iso[:4]}"
+
+
+def _favorite_value(fav):
+    """The date, then the venue of a saved show or how its copy stands."""
+    if fav.state == "saving":
+        rest = f"Saving {fav.pct}%"
+    else:
+        rest = COPY_TEXT.get(fav.state, fav.venue)
+    return f"{_short_date(fav.iso)} \u00b7 {rest}" if rest else _short_date(fav.iso)
+
+
+def favorites_items(this, favs, overrides=None):
+    """The rows of the Favorites list. `this` is the (band, iso) of the show the box is on, or None; `favs` are
+    the saved shows as the copier posts them, newest first."""
+    items = []
+    if len(favs) >= 2:
+        items.append(Item(("random",), RowView("RANDOM FAVORITE", "Surprise me")))
+    if this:
+        band, iso = this
+        saved = any((f.band, f.iso) == this for f in favs)
+        value = f"{_short_date(iso)} \u00b7 {theme.band(band, overrides)[0]}"
+        items.append(Item(("this",), RowView("REMOVE THIS SHOW" if saved else "SAVE THIS SHOW", value), this))
+    items += [Item(("fav", f.band, f.iso),
+                   RowView(theme.band(f.band, overrides)[0], _favorite_value(f), "favorite"), (f.band, f.iso))
+              for f in favs]
+    items.append(Item(("back",), RowView("BACK", "", "back")))
+    return tuple(items)
+
+
+def first_favorite(items):
+    """Where the highlight starts: the first favorite, else the first row."""
+    return next((i for i, item in enumerate(items) if item.key[0] == "fav"), 0)
+
+
+def follow(old, new, sel):
+    """The row of `new` for the highlight that was on row `sel` of `old`: the same row, else the one that moved
+    into its place."""
+    keys = [item.key for item in new]
+    if old[sel].key in keys:
+        return keys.index(old[sel].key)
+    gone_above = sum(item.key not in keys for item in old[:sel])
+    return max(0, min(len(new) - 1, sel - gone_above))
 
 
 def current_band(installed, chosen, overrides=None):

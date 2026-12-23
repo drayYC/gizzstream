@@ -77,7 +77,8 @@ COUNTED = ("play", "stop", "pause", "resume", "jump_to", "seek", "switch")  # co
 # Ambient tour with Travel instead. Boot, Loading, Collecting, Travel, Can't play, Update, Power, Switching and
 # Wi-Fi setup are left out on purpose: a load is already running there, or the box is stopping or not ready.
 TOUR_QUIET = ("dial", "tapes", "bandpick", "notice", "sleep", "menu", "artist", "speaker", "confirm", "info",
-              "thisday", "volume")
+              "thisday", "volume", "favorites")
+LIST_EVERY = 1.0  # seconds between two redraws of the Favorites list for new rows
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,7 @@ class Tape:
     tapes: int = 1
     index: int = 0  # the tape's row among the date's tapes; `shownum` is the artist's number
     mtx: bool = False
+    savable: bool = True  # False: the tape has no record to make a copy from
 
 
 @dataclass
@@ -203,6 +205,10 @@ class Controller:
         self._search, self._searching, self._switch = 0, False, None  # the newest search, whether it runs, the output asked for
         self._info, self._update_final = {}, False  # the Info values read so far; whether Update has its last text
         self._setup = None  # the Wi-Fi setup in progress, or None
+        self.favorites = None  # the saved shows as the app last posted them; None: a box without favorites
+        self._listed = ()  # the Favorites list as drawn: a turn and a press act on what is on the screen
+        self._list_drawn = self._list_due = None  # when new rows last redrew the list, and when held ones may
+        self._confirm_back, self._removing = "menu", None  # the level a question returns to; the show REMOVE is about
         self._post(Boot())
 
     # ------------------------------------------------------------------ what the app reads
@@ -393,6 +399,8 @@ class Controller:
             self._last_post = now
         elif self.state == "dial":
             self._post_dial(settled=self._settled, hot=self._hot)
+        elif self.state == "favorites":
+            self._refresh_list(now)  # the show the box is on is another one now
         elif quiet and self.state in ("playing", "paused", "ambient"):  # the menu closed before the load arrived
             self._close_ambient(now)
             self._enter("playing")
@@ -451,6 +459,8 @@ class Controller:
             logger.info("tour: next show %s %s", iso, self.tape.collection)
             if self.state in TOUR_QUIET:
                 self._tour_quiet(iso, shownum, now)
+                if self.state == "favorites":
+                    self._refresh_list(now)  # no show to save while the next one loads
             else:
                 self._tour_next(iso, shownum, now)
         elif self.tape and self.state in ("playing", "paused", "ambient"):
@@ -589,6 +599,8 @@ class Controller:
         self._step_dial(now)
         self._step_play(now)
         self._step_screens(now)
+        if self.state == "favorites" and self._list_due is not None and now >= self._list_due:
+            self._refresh_list(now)
         if self.loading and self.loading.quiet and now - self.loading.started >= NO_AUDIO:
             self._give_up_tour()
         elif self.loading and self.state in ("travel", "dial") and now - self.loading.started >= NO_AUDIO:
@@ -1471,7 +1483,8 @@ class Controller:
         month_day = (today.month, today.day)
         return menus.main_rows(band, self.speaker, count, iso, self.visuals, today=month_day,
                                today_count=self._today_count(*month_day), tour=self.tour,
-                               jack=self.speaker == "This box", level=self.volume)
+                               jack=self.speaker == "This box", level=self.volume,
+                               favorites=None if self.favorites is None else len(self.favorites))
 
     def _today_count(self, month, day):
         """How many shows (date x band) THIS DAY lists. Remembered per snapshot and day: S10 is drawn on every knob
@@ -1492,6 +1505,8 @@ class Controller:
             return menus.artist_rows(self.installed, self.bands)
         if level == "speaker":
             return menus.speaker_rows(self.rooms, self._searching)
+        if level == "favorites":
+            return tuple(item.row for item in self._listed)
         return menus.confirm_rows(menus.CONFIRMS[self._confirm][3])
 
     def _level_accent(self):
@@ -1510,11 +1525,16 @@ class Controller:
             shown, acc = self.volume, self._level_accent()
             self._post(Static("Volume", lambda: screens.volume(shown, acc)), knob=knob)
             return
+        if level == "favorites" and not knob:
+            self._relist()  # entered or come back to: the rows are those of now
+            self._list_due = None
         rows, sel, acc = self._level_rows(level), self.menus.at(level), self._level_accent()
         if level == "menu":
             request = Static("Menu", lambda: screens.main_menu(rows, sel, acc))
         elif level == "thisday":
             request = Static("Menu", lambda: screens.main_menu(rows, sel, acc, "This day"))
+        elif level == "favorites":
+            request = Static("Menu", lambda: screens.main_menu(rows, sel, acc, "Favorites"))
         elif level == "confirm":
             title, question, note, yes = menus.CONFIRMS[self._confirm]
             request = Static("Confirm", lambda: screens.confirm(title, question, note, yes, sel, acc))
@@ -1522,6 +1542,59 @@ class Controller:
             current = self._artist_current() if level == "artist" else self._speaker_current(rows)
             request = ListMenu(level.title(), rows, sel, acc, current)
         self._post(request, knob=knob)
+
+    def on_favorites(self, rows):
+        """The saved shows, newest first. The first call, an empty one too, is what gives the box favorites."""
+        self.favorites = tuple(rows)
+        if self.state == "favorites":
+            self._refresh_list(self.clock())
+
+    def _box_show(self):
+        """(band, iso) of the show the menu is about: the playing show when it was opened over one, else the
+        Dial's. None with no show there, while another one loads, or when it cannot be saved."""
+        if self.menus.origin in ("playing", "paused", "ambient") and self.tape:
+            if self.loading or not self.tape.savable:
+                return None
+            return self.tape.collection, self.tape.date.isoformat()
+        if not self.model.tape_available():
+            return None
+        iso = self.model.fmtdate()
+        band = self.model.snap.artists[iso][self.model.shownum]
+        return None if (iso, band) in self.model.snap.unsavable else (band, iso)
+
+    def _relist(self):
+        """Rebuilds the Favorites list and keeps the highlight on its row; True when a row changed."""
+        items = menus.favorites_items(self._box_show(), self.favorites, self.bands)
+        if items == self._listed:
+            return False
+        self.menus.sel["favorites"] = menus.follow(self._listed, items, self.menus.at("favorites"))
+        self._listed = items
+        return True
+
+    def _refresh_list(self, now):
+        """Redraws the list for new facts, at most once in LIST_EVERY; what comes sooner is drawn when it is up."""
+        if self._list_drawn is not None and now < self._list_drawn + LIST_EVERY:
+            self._list_due = self._list_drawn + LIST_EVERY
+            return
+        self._list_due = None
+        if self._relist():
+            self._list_drawn = now
+            self._post_level("favorites", knob=True)  # a knob post is never crossfaded
+
+    def _row_favorites(self, e, now):
+        self._listed = menus.favorites_items(self._box_show(), self.favorites, self.bands)
+        self.menus.sel["favorites"] = menus.first_favorite(self._listed)
+        self._list_drawn = None
+        self._enter("favorites")
+        self._post_level("favorites")
+
+    def _favorites_choose(self, e, now):
+        item = self._listed[self.menus.at("favorites")]
+        if item.row.kind == "back":
+            self._menu_back(e, now)
+        elif item.row.text == "REMOVE THIS SHOW":
+            self._removing = item.show  # the question is about this show, whatever changes under it
+            self._confirm_open("remove", back="favorites")
 
     def _speaker_current(self, rows):
         """The text of the row of the output now in use, as that row is written (THIS BOX is upper case)."""
@@ -1537,8 +1610,8 @@ class Controller:
         self._show_state(self.menus.origin, now)
 
     def _menu_back(self, e, now):
-        """Month one level down goes up one level, to S10."""
-        self._return("menu", now)
+        """Month one level down goes up one level: a question to where it was asked, the rest to S10."""
+        self._return(self._confirm_back if self.state == "confirm" else "menu", now)
 
     def _menu_toggle(self, e, now):
         self._toggle(e, now, show=False)
@@ -1715,8 +1788,8 @@ class Controller:
     def _row_back(self, e, now):
         self._menu_close(e, now)
 
-    def _confirm_open(self, what):
-        self._confirm = what
+    def _confirm_open(self, what, back="menu"):
+        self._confirm, self._confirm_back = what, back
         self.menus.sel["confirm"] = 0  # CANCEL is the default
         self._enter("confirm")
         self._post_level("confirm")
@@ -1809,6 +1882,10 @@ class Controller:
             self._menu_back(e, now)
             return
         what = self._confirm
+        if what == "remove":
+            self._emit("fav_remove", *self._removing, counted=False)
+            self._menu_back(e, now)
+            return
         if what not in ("restart", "shutdown", "wifi"):
             return
         self._give_up_tour()
@@ -1870,7 +1947,7 @@ class Controller:
         elif self.state == "bandpick":
             if now - self._touched >= TAPES_IDLE:
                 self._bandpick_close(None, now)
-        elif self.state in ("menu", "artist", "speaker", "confirm", "thisday", "volume"):
+        elif self.state in ("menu", "artist", "speaker", "confirm", "thisday", "volume", "favorites"):
             if now - max(self._touched, self._entered) >= MENU_IDLE:
                 if self.state == "volume":
                     self._volume_ok(None, now)  # the level is saved, and S10 is back
@@ -1937,6 +2014,7 @@ Controller.PRESS = {
     "confirm": {**_MUSIC, **_choosing("_confirm_choose"), "month": "_menu_back", "stop": "_menu_close"},
     "thisday": {**_MUSIC, **_choosing("_thisday_choose"), "month": "_menu_back", "stop": "_menu_close"},
     "volume": {**_MUSIC, **_choosing("_volume_ok"), "month": "_volume_ok", "stop": "_volume_stop"},
+    "favorites": {**_MUSIC, **_choosing("_favorites_choose"), "month": "_menu_back", "stop": "_menu_close"},
     "info": {c: "_info_close" for c in CONTROLS},
     "update": {c: "_update_control" for c in CONTROLS}, "switching": {}, "power": {},
     "setup": {"stop": "_setup_stop"},  # no input exists at boot; from the menu only Stop leaves, and only on the code
@@ -1948,4 +2026,5 @@ Controller.TURN = {"dial": "_dial_turn", "travel": "_to_dial_turn", "playing": "
                    "paused": "_to_dial_turn", "cantplay": "_to_dial_turn", "ambient": "_to_dial_turn",
                    "notice": "_notice_close", "sleep": "_wake", "tapes": "_tapes_turn", "bandpick": "_bandpick_turn", "menu": "_menu_turn",
                    "artist": "_menu_turn", "speaker": "_menu_turn", "confirm": "_menu_turn", "info": "_info_close",
-                   "update": "_update_control", "thisday": "_menu_turn", "volume": "_volume_turn"}
+                   "update": "_update_control", "thisday": "_menu_turn", "volume": "_volume_turn",
+                   "favorites": "_menu_turn"}

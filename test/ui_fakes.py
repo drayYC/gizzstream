@@ -250,14 +250,17 @@ class MenuRig:
     The date `MENU_TWO` has two tapes, the settings are the ones the controller reads, and `run` moves the
     player's position a second at a time. `settings` overrides any of them; `extra` goes to the Controller, so a
     later task passes the seams it adds without a second rig. `today` is the day the controller reads, a date or a
-    function that returns one (a test moves the day between two reads)."""
+    function that returns one (a test moves the day between two reads). `favorites` are the rows the app would
+    post; None is an app with favorites off."""
 
-    def __init__(self, extra=None, today=datetime.date(2026, 5, 8), **settings):
+    def __init__(self, extra=None, today=datetime.date(2026, 5, 8), favorites=(), **settings):
         values = {"seen_dial_hint": True, "visuals": True, "ambient_delay_s": 45, "bands": {}, **settings}
         self.clock, self.renderer, self.pos = AppClock(), RecordingRenderer(), 0.0
         self.ctl = states.Controller(self.renderer, self.clock, menu_lookup, types.SimpleNamespace(**values),
                                      today=today if callable(today) else (lambda: today), tapes_of=menu_tapes_of,
                                      **(extra or {}))
+        if favorites is not None:
+            self.ctl.on_favorites(favorites)
 
     @property
     def last(self):

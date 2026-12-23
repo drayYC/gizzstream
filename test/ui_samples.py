@@ -104,6 +104,7 @@ GD_ACC = band("GratefulDead")[1]
 Row = screens.RowView
 MAIN_ROWS = [Row(*r) for r in [
     ("Artist", "Grateful Dead"), ("Speaker", "Living Room + Kitchen"), ("Random show", "Surprise me"),
+    ("Favorites", "12 shows"),
     ("This day", "Dec 17: 6 shows"), ("Tour mode", "Off: stop at the end"), ("Tapes", "9 for May 8 1977"),
     ("Visuals", "Full-screen art: On"), ("Volume", "Headphone jack: 80"), ("Info", "Wi-Fi, IP address, version"),
     ("Wi-Fi", "Set up a network"), ("Update", "Get the latest version"), ("Restart", "Restart the Time Machine"),
@@ -202,7 +203,7 @@ SCREENS = {
     "S08d-tape-list-stars-0sel": lambda: screens.tape_list(TAPES[:4], 2, GD_ACC, rows=TAPE_ROWS),
     "S10a-menu": lambda: screens.main_menu(MAIN_ROWS, 0, GD_ACC),
     "S10b-menu-scrolled": lambda: screens.main_menu(MAIN_ROWS, 3, GD_ACC),
-    "S10c-menu-end": lambda: screens.main_menu(MAIN_ROWS, 12, GD_ACC),
+    "S10c-menu-end": lambda: screens.main_menu(MAIN_ROWS, 13, GD_ACC),
     "S22a-this-day": lambda: screens.main_menu(THIS_DAY_ROWS, 0, GD_ACC, "This day"),
     "S22b-this-day-scrolled": lambda: screens.main_menu(THIS_DAY_ROWS, 4, GD_ACC, "This day"),
     "S23a-volume": lambda: screens.volume(80, GD_ACC),

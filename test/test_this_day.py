@@ -293,7 +293,7 @@ class TestTourSetting:
 
 
 def rows_of(**over):
-    facts = dict(today=(12, 17), today_count=6, tour=False, jack=True, level=80)
+    facts = dict(today=(12, 17), today_count=6, tour=False, jack=True, level=80, favorites=0)
     facts.update(over)
     return menus.main_rows("Grateful Dead", "This box", 9, "1977-05-08", True, **facts)
 
@@ -324,10 +324,10 @@ class TestValues:
 
 
 class TestMainRows:
-    def test_fourteen_rows_in_the_ruling_order(self):
+    def test_fifteen_rows_in_the_ruling_order(self):
         assert [r.text for r in rows_of()] == [
-            "ARTIST", "SPEAKER", "RANDOM SHOW", "THIS DAY", "TOUR MODE", "TAPES", "VISUALS", "VOLUME", "INFO",
-            "WI-FI", "UPDATE", "RESTART", "SHUT DOWN", "BACK"]
+            "ARTIST", "SPEAKER", "RANDOM SHOW", "FAVORITES", "THIS DAY", "TOUR MODE", "TAPES", "VISUALS",
+            "VOLUME", "INFO", "WI-FI", "UPDATE", "RESTART", "SHUT DOWN", "BACK"]
         assert [name for name, _ in menus.MAIN] == [r.text for r in rows_of()]
 
     def test_values_come_from_the_facts(self):
@@ -417,7 +417,7 @@ from timemachine.ui import states, theme  # noqa: E402
 
 from .ui_fakes import MENU_TWO, MenuRig  # noqa: E402
 
-ROWS = ("ARTIST", "SPEAKER", "RANDOM SHOW", "THIS DAY", "TOUR MODE", "TAPES", "VISUALS", "VOLUME", "INFO", "WI-FI",
+ROWS = ("ARTIST", "SPEAKER", "RANDOM SHOW", "FAVORITES", "THIS DAY", "TOUR MODE", "TAPES", "VISUALS", "VOLUME", "INFO", "WI-FI",
         "UPDATE", "RESTART", "SHUT DOWN", "BACK")
 TOUR_DATES = ("1969-03-05", "1969-03-12", "1969-05-20")
 TOUR_SNAP = adapters.Snapshot(TOUR_DATES, {d: ("GratefulDead",) for d in TOUR_DATES}, {d: 1 for d in TOUR_DATES},
