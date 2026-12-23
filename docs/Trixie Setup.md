@@ -441,7 +441,7 @@ What to expect on `gizz`:
   with no input.
 - Speaker switches live: the music carries on in the new room or on the box's jack at the same
   track, with no restart. Artist still restarts the program.
-- Stop hold, Year hold and Month hold do nothing. Update is a menu row; over SSH, see **Updates**.
+- Stop hold and Month hold do nothing. Year hold saves or removes a favorite show. Update is a menu row; over SSH, see **Updates**.
 - Settings are in `~/.gizzstream/ui.json` (brightness, ambient delay, frame rate). The file is
   optional. See `docs/UI.md`, "The app".
 - To time the screen on the panel, stop the service first, then run the demo:

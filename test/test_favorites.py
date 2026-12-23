@@ -5071,3 +5071,24 @@ def test_r40_the_other_docs_name_the_module_the_threads_and_the_closed_finding()
     entry = next(e for e in log.split("\n### ")[1:] if e.split("\n", 1)[0].endswith(" favorites"))
     for needle in ("finding 43", "artists-fixes", "GZ-D-045", "GZ-D-046", "D-647", "D-651"):
         assert needle in entry, needle
+
+
+@pytest.mark.parametrize("kind", ["gd", "phish", "stream-only"])
+def test_r21__a_save_with_a_corrupt_cached_page_never_asks_the_network(box, cache, store_root, kind):
+    """The home fixture fails the test on any look-up or connection, even one the save swallows."""
+    if kind == "phish":
+        tapes = [Archivary.PhishinTape(str(cache), dict(PHISH_RECORD), None)]
+        band, iso, hint = "Phish", "1997-11-22", "copy"
+    else:
+        tapes = [cached_tape(cache, "gd.one", stream_only=kind == "stream-only")]
+        if kind == "stream-only":
+            tapes.append(cached_tape(cache, "gd77.aud.miller"))
+        band, iso, hint = BAND, ISO, "audience" if kind == "stream-only" else "copy"
+        # no set data and no venue line: the tape's own venue() would read the page
+        assert tapes[0].set_data.n_sets == 0 and not tapes[0].place
+    for tape in tapes:
+        write_page(tape.meta_path, '{"files": [')
+    app = box(*tapes)
+    assert saves(app, "fav_save", band, iso, 0, False)[-1] == ("fav_saved", band, iso, hint)
+    assert saved_entry(app, band, iso).identifier == tapes[0].identifier
+    assert not list(store_root.glob("shows/*/page.json"))  # left to the copier

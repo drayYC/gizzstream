@@ -799,7 +799,7 @@ class App:
                     if loaded:  # another show was loaded since, and `shownum` is 0 for a band that is not chosen
                         shownum = list(dict.fromkeys(t.artist for t in tapes)).index(band)
                     tape = self._pick(iso, shownum, tapes)
-                    venue = tape.venue()
+                    venue = favorites.list_venue(tape)
             hint = self.favorites.save(tape, venue, tapes)
             self._post(("favorites", self.favorites.rows()))
         finally:

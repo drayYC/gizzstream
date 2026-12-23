@@ -73,6 +73,16 @@ def _good_page(kind, page):
     return "total_pages" in page and isinstance(data, dict) and isinstance(data.get("tracks"), list)
 
 
+def list_venue(tape):
+    """`tape.venue()` for a save, which must not wait for the network."""
+    # With no set data and no `place`, venue() of an archive.org tape reads the cached page, and fetches it
+    # with no time-out when that page is corrupt.
+    if (isinstance(tape, Archivary.GDTape) and not tape.meta_loaded and tape.set_data.n_sets == 0
+            and read_page("gd", tape.meta_path) is None):
+        return tape.place
+    return tape.venue()
+
+
 def build_tape(kind, record, band, venue, dbpath, page_path=None):
     """A new tape of its own for a favorite, from what was saved; it makes no network call and reads no tracks.
 
