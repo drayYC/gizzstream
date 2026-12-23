@@ -758,6 +758,12 @@ class BaseTape(abc.ABC):
         self._tracks = []
         self._remove_from_archive = False
 
+        # Used by favorites; None unless set.
+        self.raw = None  # the id record the tape was made from (archive.org and phish.in)
+        self.page = None  # an item page to read in place of the cache; a tape with one never writes the cache
+        self.saved = None  # the track files that are on the card
+        self.box = None  # the track files the box serves to a room
+
     def __str__(self):
         return self.__repr__()
 
@@ -1357,6 +1363,7 @@ class PhishinTape(BaseTape):
 
     def __init__(self, dbpath, raw_json, set_data):
         super().__init__(dbpath, raw_json, set_data)
+        self.raw = raw_json
         attribs = ["date", "id", "duration", "incomplete", "sbd", "venue_name", "venue_location"]
         for k, v in raw_json.items():
             if k in attribs:
@@ -1389,11 +1396,11 @@ class PhishinTape(BaseTape):
     def get_metadata(self, only_if_cached=False):
         if self.meta_loaded:
             return
-        if only_if_cached and not os.path.exists(self.meta_path):
+        if only_if_cached and self.page is None and not os.path.exists(self.meta_path):
             return
         self._tracks = []
         try:  # I used to check if file exists, but it may also be corrupt, so this is safer.
-            page_meta = json.load(open(self.meta_path, "r"))
+            page_meta = self.page if self.page is not None else json.load(open(self.meta_path, "r"))
         except Exception:
             parms = self.parms.copy()
             parms["page"] = 1
@@ -1426,8 +1433,9 @@ class PhishinTape(BaseTape):
                 current_set = set_name
             self._tracks.append(PhishinTrack(track_data, self.identifier))
 
-        os.makedirs(os.path.dirname(self.meta_path), exist_ok=True)
-        json.dump(page_meta, open(self.meta_path, "w"), indent=2)
+        if self.page is None:
+            os.makedirs(os.path.dirname(self.meta_path), exist_ok=True)
+            json.dump(page_meta, open(self.meta_path, "w"), indent=2)
         self.meta_loaded = True
         # return page_meta
         for track in self._tracks:
@@ -2311,6 +2319,7 @@ class GDTape(BaseTape):
 
     def __init__(self, dbpath, raw_json, set_data, collection_list):
         super().__init__(dbpath, raw_json, set_data)
+        self.raw = raw_json
         self.meta_loaded = False
         self.venue_name = None
         self.coverage = None
@@ -2445,11 +2454,11 @@ class GDTape(BaseTape):
     def get_metadata(self, only_if_cached=False):
         if self.meta_loaded:
             return
-        if only_if_cached and not os.path.exists(self.meta_path):  # we don't have it cached, so return.
+        if only_if_cached and self.page is None and not os.path.exists(self.meta_path):  # not cached, so return.
             return
         self._tracks = []
         try:  # I used to check if file exists, but it may also be corrupt, so this is safer.
-            page_meta = json.load(open(self.meta_path, "r"))
+            page_meta = self.page if self.page is not None else json.load(open(self.meta_path, "r"))
         except Exception:
             r = requests.get(self.url_metadata)
             logger.debug("url is {}".format(r.url))
@@ -2524,7 +2533,10 @@ class GDTape(BaseTape):
             # logger.warn(f"Failed to read venue, city, state from metadata. {self.meta_path}")
             pass
 
-        self.write_metadata(page_meta)
+        if self.page is None:
+            self.write_metadata(page_meta)
+        else:
+            self.meta_loaded = True
 
         for track in self._tracks:
             if not isinstance(track.title, (str, bytes)):

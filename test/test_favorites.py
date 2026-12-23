@@ -15,6 +15,7 @@ import http.server
 import ipaddress
 import json
 import socketserver
+import subprocess
 import sys
 import threading
 import types
@@ -24,7 +25,7 @@ from pathlib import Path
 import pytest
 import requests
 
-from timemachine import Archivary, config
+from timemachine import Archivary, config, favorites, showdata
 
 from .ui_fakes import AppClock
 
@@ -428,3 +429,293 @@ def test_r38_only_the_copy_first_tapes_track_numbers_changed_in_the_golden_lists
             t["track"] = None
     text = json.dumps(data, sort_keys=True, separators=(",", ":"))
     assert hashlib.sha256(text.encode()).hexdigest() == GOLDEN_DIGEST
+
+
+# --- building a tape from a saved page -------------------------------------------------
+
+PAGE_PATHS = sorted(PAGES.glob("meta-*.json")) + sorted((FIXTURES / "artists_fixes").glob("meta-*.json"))
+GD_PAGES = [p for p in PAGE_PATHS if p.stem != "meta-phish"]
+PHISH_RECORD = {
+    "id": 42, "identifier": 42, "date": "1997-11-22", "duration": 2400000, "incomplete": False, "sbd": True,
+    "venue_name": "Hampton Coliseum", "venue_location": "Hampton, VA",
+}
+
+
+def gd_record(identifier="gd2001-02-03.test", date="2001-02-03", collection=("GratefulDead",), **more):
+    return {"date": date, "identifier": identifier, "collection": list(collection), "format": [],
+            "addeddate": "2020-01-01T00:00:00Z", **more}
+
+
+def write_page(path, page):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(page if isinstance(page, str) else json.dumps(page))
+    return path
+
+
+def everything(tape):
+    return [(t.title, t.track, getattr(t, "original", None), t.files) for t in tape.tracks()]
+
+
+def archive_tape(cache, record, page, band="GratefulDead"):
+    """A tape as the archive makes it: venue line set from its date's records, page in the item cache."""
+    tape = Archivary.GDTape(str(cache), dict(record), Archivary.GDSetBreaks([band]), [band])
+    Archivary.GDArchive.date_order(None, [tape], sort_within=False)
+    write_page(tape.meta_path, page)
+    return tape
+
+
+@pytest.mark.parametrize("lossless", [False, True])
+@pytest.mark.parametrize("path", GD_PAGES, ids=lambda p: p.stem[5:])
+def test_r28_a_built_tape_has_the_tracks_and_venue_of_the_archives_own(tmp_path, path, lossless):
+    config.optd["PLAY_LOSSLESS"] = lossless
+    page = json.loads(path.read_text(encoding="utf-8"))
+    date = "1977-05-08" if "gd1977-05-08" in path.stem else "2001-02-03"  # the first has set data, so set breaks
+    record = gd_record(path.stem[5:], date, venue=page["metadata"].get("venue", ""))
+    theirs = archive_tape(tmp_path / "theirs", record, page)
+    saved = write_page(tmp_path / "saved" / "page.json", page)
+    before = saved.read_bytes()
+
+    tape = favorites.build_tape("gd", record, "GratefulDead", theirs.venue(), str(tmp_path / "ours"), str(saved))
+    assert tape.page == page and tape.raw == record and tape.saved is None and tape.box is None
+    assert tape.venue() == theirs.venue()  # read before any track, as the loader of a favorite may
+    assert (tape.identifier, tape.artist, tape.kind) == (theirs.identifier, theirs.artist, theirs.kind)
+    assert everything(tape) == everything(theirs)
+    assert tape.venue(len(tape.tracks())) == theirs.venue(len(theirs.tracks()))
+    assert saved.read_bytes() == before and not (tmp_path / "ours").exists()
+
+
+@pytest.mark.parametrize("cached", [None, "", '{"files": [{"na'], ids=["missing", "empty", "cut"])
+def test_r28_a_good_saved_page_needs_neither_the_item_cache_nor_the_network(tmp_path, cached):
+    record = gd_record()
+    saved = write_page(tmp_path / "page.json", page_of("flac"))
+    tape = favorites.build_tape("gd", record, "GratefulDead", "Test Hall", str(tmp_path / "cache"), str(saved))
+    if cached is not None:
+        write_page(tape.meta_path, cached)
+    assert [t.title for t in tape.tracks()] == TITLES and tape.venue() == "Test Hall"
+    if cached is None:
+        assert not Path(tape.meta_path).exists()
+    else:
+        assert Path(tape.meta_path).read_text() == cached
+
+
+BAD_PAGES = {"missing": None, "empty": "", "cut": '{"files": [{"na', "not-a-page": "[]", "no-files": "{}",
+             "not-text": b"\xff\xfe\x00"}
+
+
+@pytest.mark.parametrize("bad", BAD_PAGES)
+def test_r28_a_bad_saved_page_gives_way_to_the_item_cache(tmp_path, bad):
+    saved = tmp_path / "page.json"
+    if isinstance(BAD_PAGES[bad], bytes):
+        saved.write_bytes(BAD_PAGES[bad])
+    elif BAD_PAGES[bad] is not None:
+        saved.write_text(BAD_PAGES[bad])
+    theirs = archive_tape(tmp_path / "cache", gd_record(), page_of("flac"))
+    before = Path(theirs.meta_path).read_bytes()
+    tape = favorites.build_tape("gd", gd_record(), "GratefulDead", "", str(tmp_path / "cache"), str(saved))
+    assert tape.page == page_of("flac")
+    assert [t.title for t in tape.tracks()] == TITLES
+    assert Path(theirs.meta_path).read_bytes() == before
+
+
+def test_r28_with_no_page_anywhere_the_tracks_come_from_the_network(tmp_path, fake_archive):
+    fake_archive.serve_item("gd2001-02-03.test", page_of("flac"))
+    tape = favorites.build_tape("gd", gd_record(), "GratefulDead", "", str(tmp_path / "cache"))
+    assert tape.page is None and fake_archive.requests == []  # building asks for nothing
+    tape.url_metadata = fake_archive.url("gd2001-02-03.test")
+    assert [t.title for t in tape.tracks()] == TITLES
+    assert len(fake_archive.requests) == 1 and Path(tape.meta_path).exists()
+
+
+def test_r28_with_no_venue_line_the_saved_page_gives_it_before_any_track_is_read(tmp_path):
+    saved = write_page(tmp_path / "page.json", page_of("flac"))
+    tape = favorites.build_tape("gd", gd_record(), "GratefulDead", "", str(tmp_path / "cache"), str(saved))
+    assert tape.venue() == "Test Hall, Ithaca, NY" and not (tmp_path / "cache").exists()
+
+
+def test_r28_a_band_that_is_not_chosen_builds_as_itself(tmp_path):
+    record = gd_record("kg2001-02-03", collection=("KingGizzard", "stream_only"))
+    saved = write_page(tmp_path / "page.json", page_of("flac"))
+    tape = favorites.build_tape("gd", record, "KingGizzard", "The Hall", str(tmp_path / "cache"), str(saved))
+    assert tape.artist == "KingGizzard" and tape.stream_only() and tape.venue() == "The Hall"
+    assert [t.title for t in tape.tracks()] == TITLES
+
+
+def test_r28_a_phish_tape_is_built_from_its_saved_page(tmp_path):
+    page = page_of("phish")
+    theirs = Archivary.PhishinTape(str(tmp_path / "theirs"), dict(PHISH_RECORD), None)
+    write_page(theirs.meta_path, page)
+    saved = write_page(tmp_path / "page.json", page)
+    tape = favorites.build_tape("phishin", PHISH_RECORD, "Phish", theirs.venue(), str(tmp_path / "ours"), str(saved))
+    assert tape.raw == theirs.raw == PHISH_RECORD and tape.saved is None and tape.box is None
+    assert theirs.page is None and tape.page == page
+    assert (tape.identifier, tape.artist, tape.venue()) == ("phishin_42", "Phish", theirs.venue())
+    assert everything(tape) == everything(theirs) and tape.meta_loaded
+    assert not (tmp_path / "ours").exists()
+
+
+@pytest.mark.parametrize("bad", ['{"total_pages": 1, "data": {', '{"data": {"tracks": []}}', '{"total_pages": 1}'])
+def test_r28_a_bad_saved_phish_page_gives_way_to_the_item_cache(tmp_path, bad):
+    saved = write_page(tmp_path / "page.json", bad)
+    theirs = Archivary.PhishinTape(str(tmp_path / "cache"), dict(PHISH_RECORD), None)
+    write_page(theirs.meta_path, page_of("phish"))
+    tape = favorites.build_tape("phishin", PHISH_RECORD, "Phish", "", str(tmp_path / "cache"), str(saved))
+    assert tape.page == page_of("phish") and len(tape.tracks()) == 6
+
+
+def test_r28_a_record_of_an_unknown_kind_is_refused(tmp_path):
+    with pytest.raises(ValueError):
+        favorites.build_tape("plex", gd_record(), "GratefulDead", "", str(tmp_path))
+
+
+def test_r28_importing_favorites_starts_no_thread_and_makes_no_folder(home):
+    code = "import threading, timemachine.favorites; print(threading.active_count())"
+    root = Path(__file__).resolve().parent.parent
+    done = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "1" and list(home.iterdir()) == []
+
+
+# --- what is copied --------------------------------------------------------------------
+
+
+def planned(tmp_path, page, identifier="item", collection=("GratefulDead",)):
+    record = gd_record(identifier, collection=collection)
+    saved = write_page(tmp_path / identifier / "page.json", page)
+    tape = favorites.build_tape("gd", record, "GratefulDead", "", str(tmp_path / "cache"), str(saved))
+    return tape, favorites.copy_plan(tape)
+
+
+def without(page, *names):
+    return listed(page, [f for f in page["files"] if f["name"] not in names])
+
+
+@pytest.mark.parametrize("lossless", [False, True])
+def test_r20_the_mp3_is_copied_when_a_track_has_mp3_and_ogg(tmp_path, lossless):
+    config.optd["PLAY_LOSSLESS"] = lossless
+    _, plan = planned(tmp_path, page_of("flac"))
+    assert [(f.name, f.card, f.size, f.length) for f in plan] == [
+        (f"flac-t0{n}.mp3", f"00{n}.mp3", 2000, 3) for n in range(1, 5)]
+    assert plan[0].url == "https://archive.org/download/item/flac-t01.mp3"
+
+
+@pytest.mark.parametrize("length, seconds", [("06:01", 361), ("1:02:03", 3723), ("361.93", 361), (None, None),
+                                             ("", None), ("abc", None), ("nan", None), ("1:2:3:4", None)])
+def test_r20_a_length_is_kept_in_whole_seconds(tmp_path, length, seconds):
+    page = page_of("mp3")
+    for f in page["files"]:
+        if length is None:
+            f.pop("length", None)
+        else:
+            f["length"] = length
+    assert planned(tmp_path, page)[1][0].length == seconds
+
+
+def test_r20_a_track_with_ogg_only_is_copied_as_ogg(tmp_path):
+    _, plan = planned(tmp_path, without(page_of("flac"), "flac-t02.mp3"))
+    assert [f.card for f in plan] == ["001.mp3", "002.ogg", "003.mp3", "004.mp3"]
+    assert plan[1].name == "flac-t02.ogg"
+
+
+def derived_flac(f):
+    """A FLAC copy made from a FLAC original: the track it is in can play it, and it is no card copy."""
+    return {**f, "name": f["name"].replace(".flac", "_24.flac"), "source": "derivative", "original": f["name"]}
+
+
+def flac_files(page):
+    return [f for f in page["files"] if f["format"] == "Flac"]
+
+
+def test_r20_a_tape_with_flac_only_has_nothing_to_copy(tmp_path):
+    config.optd["PLAY_LOSSLESS"] = True
+    page = page_of("flac")
+    tape, plan = planned(tmp_path, listed(page, flac_files(page) + [derived_flac(f) for f in flac_files(page)]))
+    assert len(tape.tracks()) == 4 and plan == ()
+
+
+def test_r20_a_mixed_show_leaves_out_the_track_with_no_web_copy_and_numbers_the_rest_by_place(tmp_path):
+    config.optd["PLAY_LOSSLESS"] = True
+    page = without(page_of("flac"), "flac-t02.mp3", "flac-t02.ogg", "flac-t03.mp3")
+    second = flac_files(page)[1]  # a copy of it, listed beside it, gives the track that has FLAC only
+    page["files"].insert(page["files"].index(second) + 1, derived_flac(second))
+    tape, plan = planned(tmp_path, page)
+    assert len(tape.tracks()) == 4
+    assert [(f.name, f.card) for f in plan] == [
+        ("flac-t01.mp3", "001.mp3"), ("flac-t03.ogg", "002.ogg"), ("flac-t04.mp3", "003.mp3")]
+
+
+def test_r20_a_set_break_gives_no_file(tmp_path):
+    name = "meta-gd1977-05-08.sbd.cantor.sacks.266.shnf.json"
+    page = json.loads((FIXTURES / "artists_fixes" / name).read_text(encoding="utf-8"))
+    saved = write_page(tmp_path / "page.json", page)
+    record = gd_record("gd77", "1977-05-08")
+    tape = favorites.build_tape("gd", record, "GratefulDead", "", str(tmp_path / "cache"), str(saved))
+    breaks = [t for t in tape.tracks() if t.title.endswith("Break")]
+    plan = favorites.copy_plan(tape)
+    assert breaks and len(plan) == len(tape.tracks()) - len(breaks) == 25
+    assert all(f.url.startswith("https://archive.org/download/gd77/") for f in plan)
+
+
+def phish_plan(tmp_path, page):
+    saved = write_page(tmp_path / "page.json", page)
+    tape = favorites.build_tape("phishin", PHISH_RECORD, "Phish", "", str(tmp_path / "cache"), str(saved))
+    return favorites.copy_plan(tape)
+
+
+def test_r20_a_phish_show_copies_the_pages_mp3_addresses(tmp_path):
+    plan = phish_plan(tmp_path, page_of("phish"))
+    assert [f.url for f in plan] == [t["mp3"] for t in page_of("phish")["data"]["tracks"]]
+    assert [f.name for f in plan] == ["1.mp3", "2.mp3", "3.mp3", "four a.mp3"]
+    assert [f.card for f in plan] == ["001.mp3", "002.mp3", "003.mp3", "004.mp3"]
+    assert {(f.size, f.length) for f in plan} == {(None, None)}  # the page's `size` is a duration
+
+
+def test_r20_a_phish_address_that_is_not_https_stays_in_the_plan_to_be_refused(tmp_path):
+    page = page_of("phish")
+    for track, address in zip(page["data"]["tracks"], ["file:///etc/passwd", "http://phish.in/a.mp3", None, 7]):
+        track["mp3"] = address
+    assert [f.url for f in phish_plan(tmp_path, page)] == ["file:///etc/passwd", "http://phish.in/a.mp3"]
+
+
+# --- stream-only: the tapes that can be copied instead ----------------------------------
+
+
+def shelf(set_data, *specs):
+    """Tapes of one date in the box's order, from (identifier, band, stream_only) triples."""
+    return [Archivary.GDTape("unused", gd_record(i, collection=(band,) + (("stream_only",) if only else ())),
+                             set_data, [band]) for i, band, only in specs]
+
+
+def test_r27_a_stream_only_tape_is_never_copied_and_its_page_is_not_read(tmp_path):
+    record = gd_record("sbd", collection=("GratefulDead", "stream_only"))
+    tape = favorites.build_tape("gd", record, "GratefulDead", "", str(tmp_path / "cache"))
+    assert favorites.copy_plan(tape) == () and not tape.meta_loaded
+
+
+@pytest.mark.parametrize("others", [0, 1, 2])
+def test_r27_the_candidates_are_the_bands_other_tapes_that_may_be_downloaded(set_data, others):
+    specs = [("gd.sbd", "GratefulDead", True), ("gd.sbd2", "GratefulDead", True), ("kg.aud", "KingGizzard", False)]
+    specs += [(f"gd.aud{n}", "GratefulDead", False) for n in range(others)]
+    tapes = shelf(set_data, *specs)
+    found = favorites.offline_candidates(tapes[0], tapes)
+    assert [t.identifier for t in found] == [f"gd.aud{n}" for n in range(others)]
+
+
+def test_r27_candidates_keep_the_boxs_order_once_each_up_to_five(set_data):
+    specs = [(f"gd{n}.aud", "GratefulDead", False) for n in (7, 1, 5, 2, 9, 3)]
+    tapes = shelf(set_data, ("gd.sbd", "GratefulDead", True), *specs)
+    listed_twice = tapes[:2] + tapes[1:]
+    found = favorites.offline_candidates(tapes[0], listed_twice)
+    assert [t.identifier for t in found] == ["gd7.aud", "gd1.aud", "gd5.aud", "gd2.aud", "gd9.aud"]
+    assert favorites.MAX_CANDIDATES == 5
+
+
+def test_r27_a_candidate_says_whether_it_is_an_audience_or_a_matrix_tape(set_data):
+    tapes = shelf(set_data, ("gd.sbd", "GratefulDead", True), ("gd1977.aud.x", "GratefulDead", False),
+                  ("gd1977.mtx.x", "GratefulDead", False))
+    assert [t.kind for t in favorites.offline_candidates(tapes[0], tapes)] == [showdata.AUD, showdata.MATRIX]
+
+
+def test_r27_a_tape_that_may_be_downloaded_needs_no_candidate(set_data):
+    tapes = shelf(set_data, ("gd.aud", "GratefulDead", False), ("gd.aud2", "GratefulDead", False))
+    assert favorites.offline_candidates(tapes[0], tapes) == ()
