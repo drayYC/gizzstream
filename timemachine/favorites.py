@@ -30,7 +30,7 @@ from typing import NamedTuple, Optional
 
 import requests
 
-from timemachine import Archivary
+from timemachine import Archivary, showdata
 
 logger = logging.getLogger(__name__)
 
@@ -1522,3 +1522,69 @@ class FileServer:
                     break
                 conn.sendall(piece)  # a call for each piece: a socket's time-out covers a whole sendall
                 left -= len(piece)
+
+
+def _offline_hint(entry):
+    """What the notice of a save says of the copy: "copy", "audience", "another" or "streams"."""
+    if not entry.stream_only:
+        return "copy"
+    if not entry.candidates:
+        return "streams"
+    first = entry.candidates[0]
+    kind = showdata.classify(str(first.get("identifier", "")), str(first.get("source") or ""))
+    return "audience" if kind == showdata.AUD else "another"
+
+
+class Favorites:
+    """The one object the app holds: the store on the card, its copier and the box's file server.
+
+    `copier(store, post)` and `server(store)` make the last two; neither starts a thread when it is made.
+    `attach` must come before any other call but `stop`. `start` is for the thread that loads, the other
+    calls for the thread that drives the players: they read and write the card and never use the network.
+    """
+
+    def __init__(self, root, dbpath, *, clock=time.time, copier=Copier, server=FileServer):
+        self.store = Store(root, dbpath, clock=clock)
+        self.server = server(self.store)
+        self._make_copier = copier
+        self._copier = None
+
+    def attach(self, post):
+        """`post` takes the copier's ("favorites", rows), from its thread."""
+        self._copier = self._make_copier(self.store, post)
+
+    def start(self):
+        """Read the card; the rows to show first. Never raises."""
+        self.store.start()
+        return self.store.rows()
+
+    def start_copying(self):
+        """Start the copier's thread; nothing after `stop`."""
+        self._copier.start()
+
+    def rows(self):
+        return self.store.rows()
+
+    def save(self, tape, venue, date_tapes):
+        """`Store.save` with the candidates among `date_tapes`; the hint for the notice, "failed" when unsaved."""
+        entry = self.store.save(tape, venue, offline_candidates(tape, date_tapes))
+        if entry is None:
+            return "failed"
+        self._copier.wake()
+        return _offline_hint(entry)
+
+    def remove(self, band, iso):
+        """Mark the favorite removed. Deletes nothing: call `held` after it."""
+        self.store.remove(band, iso)
+
+    def held(self, keys):
+        """`keys` are the (band, iso) of every tape a player may still read, favorite or not."""
+        self.store.held(keys)
+        self.server.held(keys)
+        self._copier.wake()
+
+    def stop(self, timeout=2.0):
+        """End the copier and the server, waiting at most `timeout` seconds for the copier."""
+        if self._copier is not None:
+            self._copier.stop(timeout)
+        self.server.stop()

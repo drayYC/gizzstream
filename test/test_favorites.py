@@ -22,6 +22,7 @@ import ipaddress
 import json
 import logging
 import os
+import queue
 import random
 import shutil
 import socket
@@ -38,7 +39,9 @@ import pytest
 import requests
 from PIL import Image, ImageDraw
 
+import timemachine
 from timemachine import Archivary, GD, config, favorites, showdata, sonos
+from timemachine.ui import app as app_mod
 from timemachine.ui import adapters, menus, prebuild, screens, theme
 from timemachine.ui import states as ui_states
 from timemachine.ui.anim import RandomTrip, Travel
@@ -46,6 +49,7 @@ from timemachine.ui.input import InputModel
 
 from . import ui_samples
 from .test_sonos import Headers, Speaker, World, poll
+from .test_ui_app import RecordingRenderer, drain, make_app
 from .ui_fakes import AppClock, MenuRig
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -4168,3 +4172,310 @@ def test_r15_the_tape_list_has_no_playing_row_for_a_tape_that_is_not_in_it(tape,
     rig.turn("month", -1)
     rig.press("select")
     assert rig.ctl.state == "travel" and ("play", MENU_ISO, 0, 0) in rig.commands()
+
+
+# --- the app's half: save, remove, boot and stop ---------------------------------------
+
+SECOND_BAND = "BillyStrings"
+
+
+class AppArchive:
+    """What the app reads of the archive: the tapes of each date."""
+
+    def __init__(self, *tapes):
+        self.tape_dates = {}
+        for tape in tapes:
+            self.tape_dates.setdefault(tape.date, []).append(tape)
+        self.dates = sorted(self.tape_dates)
+        self.collection_list = list(dict.fromkeys(t.artist for t in tapes))
+
+    def year_list(self):
+        return sorted({int(d[:4]) for d in self.dates})
+
+
+def fav_app(store_root, cache, fake, tapes=(), made=None, **over):
+    """An App on fakes whose favorites copy from the fake archive only. `made` collects its copiers."""
+
+    def copier(store, post):
+        one = favorites.Copier(store, post, scheme="http", host="127.0.0.1", archive=fake.base, phish=fake.base,
+                               free=lambda: RESERVE + 10 ** 9)
+        if made is not None:
+            made.append(one)
+        return one
+
+    archive = AppArchive(*tapes)
+    over.setdefault("favorites", favorites.Favorites(str(store_root), str(cache), copier=copier))
+    over.setdefault("load_archive", lambda progress: archive)
+    over.setdefault("board", types.SimpleNamespace(setup_knobs=lambda bounds: None))
+    over.setdefault("make_input", lambda *args: types.SimpleNamespace(events=queue.Queue(), close=lambda: None))
+    app = make_app(RecordingRenderer(), time.monotonic, **over)
+    app._archive = archive
+    return app
+
+
+@pytest.fixture
+def box(store_root, cache, fake_archive):
+    """`box(*tapes)` is a fav_app, its store read; the copiers never start. Stopped after the test."""
+    apps = []
+
+    def make(*tapes, **over):
+        app = fav_app(store_root, cache, fake_archive, tapes, **over)
+        app.favorites.start()
+        apps.append(app)
+        return app
+
+    yield make
+    for app in apps:
+        app.stop(timeout=2.0)
+
+
+def saves(app, *command):
+    """Run one command as ui-player does; the messages it posted."""
+    drain(app)
+    app.execute(command)
+    return drain(app)
+
+
+def saved_entry(app, band=BAND, iso=ISO):
+    return app.favorites.store.find(band, iso)
+
+
+def loaded_show(app, tape, venue="Loaded Hall"):
+    app._tape, app._playing = tape, (tape.identifier, venue, tape.date)
+
+
+def two_tapes(cache):
+    return cached_tape(cache, "gd.one"), cached_tape(cache, "gd.two")
+
+
+def test_r1__the_loaded_tape_is_saved_not_the_one_the_date_starts(box, cache):
+    first, second = two_tapes(cache)
+    app = box(first, second)
+    loaded_show(app, second)
+    posted = saves(app, "fav_save", BAND, ISO, 0, True)
+    entry = saved_entry(app)
+    assert (entry.identifier, entry.venue) == ("gd.two", "Loaded Hall")
+    assert [m[0] for m in posted] == ["favorites", "fav_saved"]  # the heart is right before the notice
+    assert posted[0][1] == app.favorites.rows() and posted[1] == ("fav_saved", BAND, ISO, "copy")
+
+
+def test_r1__a_show_that_is_not_marked_loaded_saves_what_select_starts(box, cache):
+    first, second = two_tapes(cache)
+    app = box(first, second)
+    loaded_show(app, second)  # stopped or ended: the Dial says it is not the loaded one
+    saves(app, "fav_save", BAND, ISO, 0, False)
+    assert saved_entry(app).identifier == "gd.one"
+
+
+def test_r1__the_second_band_of_a_date_is_saved_from_the_dial(box, cache):
+    other = cached_tape(cache, "billy.one", band=SECOND_BAND)
+    app = box(cached_tape(cache), other)
+    saves(app, "fav_save", SECOND_BAND, ISO, 1, False)
+    assert [r.band for r in app.favorites.rows()] == [SECOND_BAND]
+
+
+@pytest.mark.parametrize("now_loaded", ["another date", "the other band", "nothing"])
+def test_r1__a_show_loaded_by_then_leaves_the_band_the_screen_showed(box, cache, now_loaded):
+    mine = cached_tape(cache, "gd.one")
+    other = cached_tape(cache, "billy.one", band=SECOND_BAND)
+    later = cached_tape(cache, "gd.later", "2001-02-04")
+    app = box(other, mine, later)  # the date's first band is not the one asked for
+    if now_loaded != "nothing":
+        loaded_show(app, later if now_loaded == "another date" else other)
+    posted = saves(app, "fav_save", BAND, ISO, 0, True)
+    assert saved_entry(app).identifier == "gd.one" and posted[-1] == ("fav_saved", BAND, ISO, "copy")
+    assert len(app.favorites.rows()) == 1
+
+
+def test_r1__two_quick_saves_give_one_entry_and_a_remove_after_a_save_wins(box, cache, store_root):
+    app = box(cached_tape(cache))
+    for _ in range(2):
+        assert saves(app, "fav_save", BAND, ISO, 0, False)[-1] == ("fav_saved", BAND, ISO, "copy")
+    assert len(index_of(store_root)["entries"]) == 1
+    app.execute(("fav_save", BAND, ISO, 0, False))
+    posted = saves(app, "fav_remove", BAND, ISO)
+    assert posted == [("favorites", ())] and saved_entry(app) is None
+    assert index_of(store_root)["entries"] == [] and not folder_of(store_root).exists()
+
+
+def test_r1__removing_the_loaded_show_keeps_its_folder(box, cache, store_root):
+    tape = cached_tape(cache)
+    app = box(tape)
+    loaded_show(app, tape)
+    app.execute(("fav_save", BAND, ISO, 0, True))
+    assert saves(app, "fav_remove", BAND, ISO) == [("favorites", ())]
+    assert folder_of(store_root).is_dir() and [e["removed"] for e in index_of(store_root)["entries"]] == [True]
+
+
+def stream_case(cache, *candidates):
+    """A stream-only tape first on its date, then tapes by these identifiers."""
+    stream = cached_tape(cache, "gd.sbd.stream", stream_only=True)
+    return [stream] + [cached_tape(cache, name) for name in candidates]
+
+
+@pytest.mark.parametrize("candidates,hint", [
+    ((), "streams"),
+    (("gd77.aud.miller", "gd77.sbd.miller"), "audience"),
+    (("gd77.mtx.miller", "gd77.aud.miller"), "another"),
+], ids=["no-copy-at-all", "audience-first", "matrix-first"])
+def test_r4__the_hint_of_a_stream_only_show(box, cache, candidates, hint):
+    app = box(*stream_case(cache, *candidates))
+    assert saves(app, "fav_save", BAND, ISO, 0, False)[-1] == ("fav_saved", BAND, ISO, hint)
+    entry = saved_entry(app)
+    assert entry.identifier == "gd.sbd.stream" and len(entry.candidates) == len(candidates)
+
+
+@pytest.mark.parametrize("why", ["no tape on the date", "the card cannot be written", "the band is gone"])
+def test_r4__a_save_that_cannot_be_made_still_answers(box, cache, monkeypatch, why, caplog):
+    app = box(cached_tape(cache))
+    band, iso, loaded = BAND, ISO, False
+    if why == "no tape on the date":
+        iso = "1999-09-09"
+    elif why == "the band is gone":
+        band, loaded = SECOND_BAND, True
+    else:
+        def full(*args):
+            raise OSError(errno.ENOSPC, "no room")
+
+        monkeypatch.setattr(favorites.os, "replace", full)
+    posted = saves(app, "fav_save", band, iso, 0, loaded)
+    assert posted[-1] == ("fav_saved", band, iso, "failed") and app.favorites.rows() == ()
+
+
+@pytest.mark.parametrize("card", ["empty", "one saved"])
+def test_r41__the_rows_are_posted_before_loaded(store_root, cache, fake_archive, card):
+    tape = cached_tape(cache)
+    if card == "one saved":
+        before = favorites.Store(str(store_root), str(cache))
+        before.start()
+        assert before.save(tape, "Test Hall")
+    order, made = [], []
+    app = fav_app(store_root, cache, fake_archive, [tape], made=made)
+    post = app._post
+    app._post = lambda message: (order.append((message[0], made[0]._thread is not None)), post(message))
+    try:
+        app._load()
+        posted = drain(app)
+        kinds = [m[0] for m in posted]
+        assert kinds.index("favorites") < kinds.index("loaded")
+        assert len(posted[kinds.index("favorites")][1]) == (card == "one saved")
+        assert ("loaded", False) in order  # the copier starts only after the Dial has what it needs
+        assert made[0]._thread.name == "fav-copier"
+    finally:
+        app.stop(timeout=2.0)
+
+
+@pytest.mark.parametrize("broken", ["the folder is inside a file", "the index is a folder"])
+def test_r41__a_store_that_cannot_be_read_leaves_the_box_working(store_root, cache, fake_archive, broken, caplog):
+    if broken == "the folder is inside a file":
+        write_page(store_root.parent / "plain", "x")
+        store_root = store_root.parent / "plain" / "favorites"
+    else:
+        (store_root / "index.json").mkdir(parents=True)
+    app = fav_app(store_root, cache, fake_archive, [cached_tape(cache)])
+    try:
+        with caplog.at_level(logging.INFO, logger=favorites.logger.name):
+            app._load()
+        posted = drain(app)
+        assert [m for m in posted if m[0] == "favorites"] == [("favorites", ())]
+        assert "loaded" in [m[0] for m in posted]
+        lines = [r.getMessage() for r in caplog.records if r.name == favorites.logger.name]
+        assert len(lines) == 1 and str(store_root) not in lines[0] and "http" not in lines[0]
+        assert saves(app, "fav_save", BAND, ISO, 0, False)[-1] == ("fav_saved", BAND, ISO, "failed")
+    finally:
+        app.stop(timeout=2.0)
+
+
+def until(check, seconds=5.0):
+    """True once `check()` is; for what another thread does."""
+    end = time.monotonic() + seconds
+    pause = threading.Event()
+    while not check():
+        if time.monotonic() > end:
+            return False
+        pause.wait(0.005)
+    return True
+
+
+def box_threads():
+    return sorted(t.name for t in threading.enumerate() if t.name.startswith(("ui-", "fav-copier", "fav-server")))
+
+
+def test_r41__a_started_app_saves_copies_and_removes(store_root, cache, fake_archive):
+    fake_archive.serve_item("gd.one", page_of("flac"))
+    app = fav_app(store_root, cache, fake_archive, [cached_tape(cache)],
+                  make_player=lambda post: (types.SimpleNamespace(), ""))
+    try:
+        app.start()
+        assert app.ready.wait(10) and until(lambda: app.controller.favorites == ())
+        app.work.put(("fav_save", BAND, ISO, 0, False))
+        assert until(lambda: [r.state for r in app.controller.favorites] == ["saved"])
+        app.work.put(("fav_remove", BAND, ISO))
+        assert until(lambda: app.controller.favorites == ())
+        assert until(lambda: not folder_of(store_root).exists())
+    finally:
+        app.stop(timeout=2.0)
+
+
+def test_r21__no_copier_server_or_ui_thread_is_left_after_stop(store_root, cache, fake_archive):
+    for name in mp3s():
+        fake_archive.file(*name.split("/", 1), b"x" * SIZE)
+    hold = threading.Event()
+    fake_archive.file("gd.one", "flac-t02.mp3", b"x" * SIZE, hold=hold)  # the copy is waiting on the network
+    app = fav_app(store_root, cache, fake_archive, [cached_tape(cache)],
+                  make_player=lambda post: (types.SimpleNamespace(), ""))
+    try:
+        app.start()
+        assert app.ready.wait(10)
+        app.work.put(("fav_save", BAND, ISO, 0, False))
+        second = "/download/gd.one/flac-t02.mp3"
+        assert until(lambda: second in [path for _, path, _ in fake_archive.requests])
+        assert app.favorites.server.box_files(saved_entry(app), "127.0.0.1")
+        assert {"fav-copier", "fav-server"} <= set(box_threads())
+        app.stop(timeout=2.0)
+        assert until(lambda: box_threads() == [], 2.0), box_threads()
+    finally:
+        hold.set()
+        app.stop(timeout=2.0)
+
+
+def test_r42__without_favorites_the_boot_adds_no_message_and_no_thread(store_root, cache, fake_archive):
+    app = fav_app(store_root, cache, fake_archive, [cached_tape(cache)], favorites=None)
+    before = box_threads()
+    app._load()
+    assert "favorites" not in [m[0] for m in drain(app)] and box_threads() == before
+    app.stop(timeout=2.0)
+    assert app.controller.favorites is None and not store_root.exists()
+
+
+def test_r42__main_gives_the_app_the_favorites_of_this_box(monkeypatch, store_root):
+    seen = {}
+
+    class Made(Exception):
+        pass
+
+    def build(*args, **kwargs):
+        seen.update(kwargs)
+        raise Made
+
+    class Handle:
+        def __init__(self, *args, **kwargs):
+            self.rotation = 90
+
+    board = type("Controls", (), {"Time_Machine_Board": lambda **kw: None})
+    monkeypatch.setitem(sys.modules, "timemachine.controls", board)
+    monkeypatch.setattr(timemachine, "controls", board, raising=False)
+    monkeypatch.setattr("timemachine.ui.display.Display", Handle)
+    monkeypatch.setattr("timemachine.ui.render.Renderer", Handle)
+    monkeypatch.setitem(config.optd, "COLLECTIONS", ["GratefulDead"])
+    monkeypatch.setattr(config, "UPDATE_COLLECTIONS", False, raising=False)
+    monkeypatch.setattr(app_mod.ui_settings, "apply", lambda settings: None)
+    monkeypatch.setattr(app_mod.ui_settings, "load", lambda known: app_mod.ui_settings.Settings())
+    monkeypatch.setattr(app_mod.theme, "set_listed", lambda listed: None)
+    monkeypatch.setattr(app_mod, "Builder", lambda rotation: Handle())
+    monkeypatch.setattr(app_mod, "App", build)
+    with pytest.raises(Made):
+        app_mod.main(types.SimpleNamespace())
+    real = seen["favorites"]
+    assert isinstance(real, favorites.Favorites)
+    assert (real.store.root, real.store.dbpath) == (str(store_root), config.DB_PATH) and not store_root.exists()

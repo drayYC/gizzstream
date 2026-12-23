@@ -29,6 +29,7 @@ import time
 
 from timemachine import artists
 from timemachine import config  # noqa: F401  (config before utils, as everywhere)
+from timemachine import favorites
 from timemachine import showdata
 from timemachine import updater as release
 from timemachine.ui import adapters, menus, theme
@@ -192,6 +193,7 @@ class App:
     `saved_room()` is the saved Sonos room's name ("" when there is none: `make_player` is then called at once) and
     `find_player(name, post)` searches once and returns the room's player or None; `refresh_ids(archive, lock, ready,
     wait)` downloads the show lists again and returns the folders it swapped in (None: no refresh).
+    `favorites` is a `timemachine.favorites.Favorites`; None turns favorites off, with no thread and no folder.
     """
 
     def __init__(self, renderer, clock, settings, *, board, builder, get_ip, load_archive, make_player,
@@ -200,7 +202,7 @@ class App:
                  rollback_notice=release.take_rollback_notice, restart=exec_self, run=run_argv,
                  info_readers=None, info_limit=INFO_LIMIT, follow=release.follow_update, sleep=time.sleep,
                  find_rooms=None, make_room=None, make_jack=None, make_wifi=None, saved_room=None, find_player=None,
-                 refresh_ids=None):
+                 refresh_ids=None, favorites=None):
         self.renderer, self.clock, self.settings = renderer, clock, settings
         self.board, self.builder = board, builder
         self._get_ip, self._load_archive, self._make_player = get_ip, load_archive, make_player
@@ -259,6 +261,9 @@ class App:
                                      pre_for=self.pre_for, artists_of=self.artists_of, pre_ahead=self.pre_ahead,
                                      tape_rows=self.tape_rows, warm_for=self.warm_scene,
                                      facts_known=lambda iso: iso in self._facts)
+        self.favorites = favorites
+        if favorites is not None:
+            favorites.attach(self._post)
 
     # ------------------------------------------------------------------ what the controller reads (any thread, no lock)
 
@@ -393,6 +398,10 @@ class App:
             c.on_snapshot(snap)
         elif kind == "playing":
             c.on_playing(*a)
+        elif kind == "favorites":
+            c.on_favorites(*a)
+        elif kind == "fav_saved":
+            c.on_fav_saved(*a)
         elif kind == "player_error":
             c.on_player_error()
         elif kind == "no_wifi":
@@ -540,7 +549,11 @@ class App:
             years = snap.years or (0,)
             self.board.setup_knobs([(1, 12), (1, 31), (0, max(years) - min(years))])
             source = self._make_input(self.board, self.controller.label_for, lambda: self.controller.screen)
+            if self.favorites is not None:
+                self._post(("favorites", self.favorites.start()))  # before "loaded": the Dial opens with its hearts
             self._post(("loaded", model, date, snap, source))
+            if self.favorites is not None:
+                self.favorites.start_copying()  # before the updater, whose first run can take minutes
             self._start_updater(archive)
             self._start_refresh(archive)
         except Exception as e:
@@ -731,6 +744,36 @@ class App:
         if len(artists) > 1:
             return next(t for t in tapes if t.artist == artists[shownum % len(artists)])
         return tapes[shownum % len(tapes)]
+
+    def _do_fav_save(self, band, iso, shownum, loaded):
+        """Save the loaded tape when `loaded` and it is still this show's, else the one Select would start.
+        ("fav_saved", ...) is posted however this ends, as the screen waits for it."""
+        hint = "failed"
+        try:
+            with self.archive_lock:  # not held for the write: that is the card's time, not the archive's
+                tapes = list(self._archive.tape_dates.get(iso, ()))
+                tape = self._tape if loaded else None
+                if tape is not None and (tape.artist, tape.date) == (band, iso):
+                    venue = self._playing[1]
+                else:
+                    if loaded:  # another show was loaded since, and `shownum` is 0 for a band that is not chosen
+                        shownum = list(dict.fromkeys(t.artist for t in tapes)).index(band)
+                    tape = self._pick(iso, shownum, tapes)
+                    venue = tape.venue()
+            hint = self.favorites.save(tape, venue, tapes)
+            self._post(("favorites", self.favorites.rows()))
+        finally:
+            self._post(("fav_saved", band, iso, hint))
+
+    def _do_fav_remove(self, band, iso):
+        self.favorites.remove(band, iso)
+        self.favorites.held(self._held_shows())
+        # Posted here: the copier posts only what differs from its own last post
+        self._post(("favorites", self.favorites.rows()))
+
+    def _held_shows(self):
+        """(band, date) of every tape a player may still read; its files must stay on the card."""
+        return () if self._tape is None else ((self._tape.artist, self._tape.date),)
 
     def _set_saved_volume(self):
         volume = self._saved.volume
@@ -1136,6 +1179,8 @@ class App:
         for thread in self._threads + [self._refresh_thread]:
             if thread is not None:
                 thread.join(timeout)
+        if self.favorites is not None:
+            self.favorites.stop(timeout)  # after the joins, so that no save or start of copying follows it
         if self.input is not None:
             self.input.close()
         self.builder.stop(timeout)
@@ -1252,7 +1297,9 @@ def main(parms):
               get_ip=adapters.get_ip, load_archive=default_archive, make_player=default_player,
               make_updater=default_updater, collections=collections, update_now=bool(config.UPDATE_COLLECTIONS),
               make_wifi=wifi_setup.make, saved_room=default_saved_room, find_player=default_find_player,
-              refresh_ids=default_refresh)
+              refresh_ids=default_refresh,
+              favorites=favorites.Favorites(os.path.join(os.path.expanduser("~"), ".gizzstream", "favorites"),
+                                            config.DB_PATH))
     made.append(app)
     renderer.start()
     app.start()
