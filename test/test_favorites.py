@@ -10,6 +10,7 @@ The harness, for every test here:
 - `make_tape(page, identifier)`: a real, unloaded GDTape. With `page` it is in the item cache; with None
   the tape fetches it from `tape.url_metadata` (set that to the fake's address).
 """
+import ast
 import dataclasses
 import datetime
 import errno
@@ -21,6 +22,7 @@ import ipaddress
 import json
 import logging
 import os
+import random
 import shutil
 import socket
 import socketserver
@@ -39,6 +41,8 @@ from PIL import Image, ImageDraw
 from timemachine import Archivary, GD, config, favorites, showdata, sonos
 from timemachine.ui import adapters, menus, prebuild, screens, theme
 from timemachine.ui import states as ui_states
+from timemachine.ui.anim import RandomTrip, Travel
+from timemachine.ui.input import InputModel
 
 from . import ui_samples
 from .test_sonos import Headers, Speaker, World, poll
@@ -3384,3 +3388,783 @@ def test_r11_another_question_still_returns_to_the_menu():
     rig.press("select")
     rig.press("month")
     assert rig.ctl.state == "menu"
+
+
+# --- the controller: YEAR, the notice, the list's picks and a band that is not chosen --------
+
+PLAYING_ORIGINS = ("playing", "paused", "stopped", "ended")
+ROW_SAME = favorites.FavRow(PHISH, MENU_ISO, "The Phish Hall", "saved", 0)  # a band not chosen, on the Dial's date
+SAVE_LABEL, REMOVE_LABEL = "HOLD: SAVE SHOW", "HOLD: REMOVE SHOW"
+
+
+def two_bands():
+    dates = (MENU_ISO, OTHER_ISO)
+    return adapters.Snapshot(dates, {MENU_ISO: (GD_BAND, PHISH), OTHER_ISO: (GD_BAND,)}, {MENU_ISO: 2, OTHER_ISO: 1},
+                             (1969, 1977))
+
+
+def a_tape(band=GD_BAND, iso=MENU_ISO, **kw):
+    kw.setdefault("titles", ("One", "Two", "Three"))
+    return ui_states.Tape(band, datetime.date.fromisoformat(iso), venue="The Hall", **kw)
+
+
+def screen_rig(origin, rows=(), **kw):
+    """`fav_rig`, with the two other shapes of the Paused screen."""
+    rig = fav_rig("playing" if origin in ("stopped", "ended") else origin, rows=rows, **kw)
+    if origin == "stopped":
+        rig.press("stop")
+    if origin == "ended":
+        rig.ctl.on_ended()
+    if origin == "dial":
+        rig.ctl._post_dial()  # `go_to` moves the date without drawing it
+    rig.commands()
+    return rig
+
+
+def to_show(rig, row):
+    """Turn the list's highlight onto the favorite `row`."""
+    keys = [item.key for item in rig.ctl._listed]
+    want = keys.index(("fav", row.band, row.iso))
+    for _ in range(len(keys)):
+        at = rig.ctl.menus.at("favorites")
+        if at != want:
+            rig.turn("month", 1 if at < want else -1)
+    assert rig.ctl.menus.at("favorites") == want
+
+
+def pick(rig, row):
+    """Menu > Favorites > `row`, Select."""
+    if rig.ctl.state != "favorites":
+        open_list(rig)
+    to_show(rig, row)
+    rig.press("select")
+
+
+def land(rig, tape):
+    rig.ctl.on_playing(tape)
+    rig.ctl.call_done("play")
+
+
+def foreign_rig(dial=OTHER_ISO, rows=(ROW_SAME,), **kw):
+    """Playing a band that is not chosen, picked from the list while the Dial is on `dial`."""
+    rig = fav_rig(rows=rows, **kw)
+    rig.go_to(dial)
+    pick(rig, ROW_SAME)
+    land(rig, a_tape(PHISH, foreign=True, index=-1))
+    rig.ctl.on_position(0.0, 200.0, rig.clock())
+    assert rig.ctl.state == "playing"
+    rig.commands()
+    return rig
+
+
+def dial_date(rig):
+    return rig.ctl.model.fmtdate()
+
+
+def to_the_dial(rig, iso=MENU_ISO):
+    rig.turn("day", 1)
+    rig.go_to(iso)
+    rig.ctl._post_dial()
+
+
+def hold_year(rig):
+    rig.hold("year")
+
+
+@pytest.mark.parametrize("origin", PLAYING_ORIGINS)
+def test_r1_the_hold_on_a_playing_screen_saves_the_loaded_tape(origin):
+    rig = screen_rig(origin)
+    hold_year(rig)
+    assert rig.commands() == [("fav_save", GD_BAND, MENU_ISO, 0, True)]
+
+
+@pytest.mark.parametrize("origin", PLAYING_ORIGINS + ("ambient",))
+def test_r1_save_this_show_on_a_playing_screen_saves_the_loaded_tape(origin):
+    rig = open_list(screen_rig(origin))
+    to_row(rig, "favorites", "SAVE THIS SHOW")
+    rig.press("select")
+    assert rig.commands() == [("fav_save", GD_BAND, MENU_ISO, 0, True)]
+    assert rig.ctl.state == "favorites"
+
+
+def save_from_the_dial(rig, how):
+    if how == "hold":
+        hold_year(rig)
+    else:
+        open_list(rig)
+        to_row(rig, "favorites", "SAVE THIS SHOW")
+        rig.press("select")
+
+
+@pytest.mark.parametrize("how", ["hold", "row"])
+@pytest.mark.parametrize("after, loaded", [("playing", True), ("paused", True), ("stopped", False), ("ended", False)])
+def test_r1_from_the_dial_the_loaded_tape_is_saved_only_while_it_plays_or_is_paused(how, after, loaded):
+    rig = screen_rig(after)
+    to_the_dial(rig)
+    rig.commands()
+    save_from_the_dial(rig, how)
+    assert rig.commands() == [("fav_save", GD_BAND, MENU_ISO, 0, loaded)]
+
+
+@pytest.mark.parametrize("how", ["hold", "row"])
+def test_r1_another_date_on_the_dial_saves_what_select_would_start(how):
+    rig = screen_rig("playing")
+    to_the_dial(rig, OTHER_ISO)
+    rig.commands()
+    save_from_the_dial(rig, how)
+    assert rig.commands() == [("fav_save", GD_BAND, OTHER_ISO, 0, False)]
+
+
+@pytest.mark.parametrize("how", ["hold", "row"])
+def test_r1_band_2_of_2_is_saved_while_band_1_of_that_date_plays(how):
+    rig = screen_rig("playing")
+    rig.ctl.on_snapshot(two_bands())  # the second band of the date arrives while the first plays
+    to_the_dial(rig)
+    rig.press("day")  # the other band of the date
+    rig.commands()
+    save_from_the_dial(rig, how)
+    assert rig.commands() == [("fav_save", PHISH, MENU_ISO, 1, False)]
+
+
+def test_r1_a_foreign_show_is_saved_under_its_own_band():
+    rig = foreign_rig(rows=(ROW_SAME,))
+    rig.ctl.on_favorites(())
+    hold_year(rig)
+    assert rig.commands() == [("fav_save", PHISH, MENU_ISO, 0, True)]
+    to_the_dial(rig)  # the Dial on that date is about the chosen band, not about the show that plays
+    rig.commands()
+    hold_year(rig)
+    assert rig.commands() == [("fav_save", GD_BAND, MENU_ISO, 0, False)]
+
+
+def test_r1_a_drawn_row_whose_show_is_no_longer_loaded_saves_what_select_would_start():
+    rig = open_list(screen_rig("playing", rows=(ROW_GD,)))
+    to_row(rig, "favorites", "SAVE THIS SHOW")
+    rig.ctl.tape = a_tape(GD_BAND, OTHER_ISO)  # the list is not redrawn yet
+    rig.press("select")
+    assert rig.commands() == [("fav_save", GD_BAND, MENU_ISO, 0, False)]
+
+
+@pytest.mark.parametrize("state", ["dial"] + list(PLAYING_ORIGINS))
+@pytest.mark.parametrize("rows, label", [((), SAVE_LABEL), ((ROW_HERE,), REMOVE_LABEL), ((ROW_SAME,), SAVE_LABEL)])
+def test_r2_the_year_label_on_every_screen_that_has_one(state, rows, label):
+    assert screen_rig(state, rows=rows).ctl.label_for("year") == label
+
+
+def test_r2_the_label_follows_the_band_the_dial_shows():
+    rig = fav_rig(rows=(ROW_SAME,), snapshot=two_bands())
+    rig.ctl._post_dial()
+    assert rig.ctl.label_for("year") == SAVE_LABEL
+    rig.press("day")
+    assert rig.ctl.label_for("year") == REMOVE_LABEL
+
+
+@pytest.mark.parametrize("state", ["dial", "playing", "paused"])
+def test_r2_no_label_and_no_action_without_favorites(state):
+    rig = screen_rig(state, rows=None)
+    assert rig.ctl.label_for("year") is None
+    hold_year(rig)
+    assert rig.commands() == [] and rig.ctl.state == state
+
+
+def test_r2_no_label_and_no_action_on_an_empty_date():
+    rig = fav_rig()
+    rig.go_to(EMPTY_ISO)
+    rig.ctl._post_dial()
+    assert rig.ctl.label_for("year") is None
+    hold_year(rig)
+    assert rig.commands() == [] and rig.ctl.state == "dial"
+
+
+def test_r2_no_label_for_a_plex_or_local_tape():
+    rig = fav_rig(snapshot=fav_snapshot(unsavable=frozenset({(MENU_ISO, GD_BAND)})))
+    rig.ctl._post_dial()
+    assert rig.ctl.label_for("year") is None
+    hold_year(rig)
+    assert rig.commands() == []
+    rig = screen_rig("playing")
+    rig.ctl.tape = dataclasses.replace(rig.ctl.tape, savable=False)
+    rig.press("play_pause")
+    assert rig.ctl.label_for("year") is None
+    rig.commands()
+    hold_year(rig)
+    assert rig.commands() == []
+
+
+def test_r2_no_label_while_a_load_runs_and_it_comes_back_when_the_load_is_given_up():
+    rig = screen_rig("playing", tour=True)
+    rig.press("month")
+    rig.ctl.on_ended()  # tour mode: the next show loads under the menu
+    assert rig.ctl.loading is not None
+    rig.press("stop")
+    assert rig.ctl.state == "paused" and rig.ctl.label_for("year") is None
+    rig.commands()
+    hold_year(rig)
+    assert rig.commands() == []
+    rig.ctl.on_player_error()
+    assert rig.ctl.label_for("year") == SAVE_LABEL
+
+
+@pytest.mark.parametrize("control", ["month", "tapes"])
+def test_r2_no_label_on_any_other_screen(control):
+    rig = screen_rig("playing")
+    if control == "month":
+        rig.press("month")
+    else:
+        rig.hold("day")  # screen off
+    assert rig.ctl.label_for("year") is None
+
+
+def test_r2_new_rows_change_the_label_with_no_screen_change():
+    rig = screen_rig("playing")
+    rig.ctl.on_favorites((ROW_HERE,))
+    assert rig.ctl.label_for("year") == REMOVE_LABEL
+
+
+def test_r2_the_hold_reads_the_favorite_state_again_when_it_fires():
+    rig = screen_rig("playing")
+    rig.ctl.favorites = (ROW_HERE,)  # saved since the label was made
+    assert rig.ctl.label_for("year") == SAVE_LABEL
+    hold_year(rig)
+    assert rig.ctl.state == "confirm" and rig.commands() == []
+
+
+def test_r2_no_other_hold_changes():
+    assert screen_rig("playing", rows=None).ctl._labels == {
+        k: v for k, v in screen_rig("playing").ctl._labels.items() if k != "year"}
+
+
+def year_events(rig, seconds):
+    """YEAR held for `seconds` through the input model, with the controller taking each event as it comes."""
+    model = InputModel(rig.ctl.label_for, lambda: rig.ctl.screen)
+    seen = []
+
+    def feed(events):
+        for event in events:
+            seen.append(event.kind)
+            rig.ctl.handle(event)
+
+    start = rig.clock()
+    feed(model.press("year", start))
+    step = 0.05
+    while rig.clock() - start < seconds - 1e-9:
+        rig.clock.advance(step)
+        feed(model.tick(rig.clock()))
+    feed(model.release("year", rig.clock()))
+    return seen
+
+
+def on_this_day_rig(rows):
+    rig = fav_rig(rows=rows, today=datetime.date(2026, 5, 8))
+    rig.go_to(MENU_ISO)
+    rig.ctl._post_dial()
+    return rig
+
+
+def test_r3_a_short_press_of_year_acts_on_release_and_does_what_it_did():
+    rig = on_this_day_rig(())
+    assert year_events(rig, 0.2) == ["tap"]
+    assert dial_date(rig) == OTHER_ISO and rig.commands() == []
+
+
+@pytest.mark.parametrize("seconds", [1.0, 5.0])
+def test_r3_a_hold_of_year_gives_one_action_and_its_release_nothing(seconds):
+    rig = on_this_day_rig(())
+    kinds = year_events(rig, seconds)
+    assert kinds.count("hold") == 1 and "tap" not in kinds and "press" not in kinds
+    assert dial_date(rig) == MENU_ISO and rig.commands() == [("fav_save", GD_BAND, MENU_ISO, 0, False)]
+
+
+def test_r3_a_long_hold_over_a_favorite_asks_once_and_the_release_does_not_answer():
+    rig = on_this_day_rig((ROW_HERE,))
+    year_events(rig, 3.0)
+    assert rig.ctl.state == "confirm" and rig.commands() == []
+
+
+def test_r3_without_a_label_year_acts_on_the_press():
+    rig = on_this_day_rig(None)
+    assert year_events(rig, 1.0) == ["press"]
+    assert dial_date(rig) == OTHER_ISO
+
+
+@pytest.mark.parametrize("state", ["playing", "paused"])
+def test_r3_a_short_press_of_year_on_a_playing_screen_does_nothing(state):
+    rig = screen_rig(state)
+    assert year_events(rig, 0.2) == ["tap"]
+    assert rig.ctl.state == state and rig.commands() == []
+
+
+HINTS = [("copy", "Copying it to this box."), ("audience", "Copying an audience tape for offline."),
+         ("another", "Copying another tape for offline."), ("streams", "This one streams only.")]
+
+
+def saved_from(origin):
+    """A rig on `origin` with a save just asked for, its answer not in yet."""
+    if origin == "favorites":
+        rig = open_list(screen_rig("playing"))
+        to_row(rig, "favorites", "SAVE THIS SHOW")
+        rig.press("select")
+    else:
+        rig = screen_rig(origin)
+        hold_year(rig)
+    rig.commands()
+    return rig
+
+
+def notice_drawn(rig, message, hint):
+    want = screens.notice("Favorites", message, hint, theme.band(GD_BAND)[1])
+    return rig.ctl.state == "notice" and rig.last.draw().tobytes() == want.tobytes()
+
+
+@pytest.mark.parametrize("origin", ["dial", "playing", "paused", "stopped", "favorites"])
+@pytest.mark.parametrize("kind, hint", HINTS)
+def test_r4_the_notice_names_how_the_copy_will_go_and_returns_after_2_s(origin, kind, hint):
+    rig = saved_from(origin)
+    before = rig.ctl.state
+    rig.ctl.on_fav_saved(GD_BAND, MENU_ISO, kind)
+    assert notice_drawn(rig, "Favorite added", hint)
+    rig.after(1.9)
+    assert rig.ctl.state == "notice"
+    rig.after(0.2)
+    assert rig.ctl.state == before and rig.commands() == []
+
+
+def test_r4_a_save_that_failed_says_so():
+    rig = saved_from("playing")
+    rig.ctl.on_fav_saved(GD_BAND, MENU_ISO, "failed")
+    assert notice_drawn(rig, "Couldn't add it", None)
+
+
+@pytest.mark.parametrize("control", ["select", "play_pause", "stop", "ffwd", "rewind", "month", "day", "year", "turn"])
+def test_r4_any_control_closes_the_notice_and_does_nothing_else(control):
+    rig = saved_from("playing")
+    rig.ctl.on_fav_saved(GD_BAND, MENU_ISO, "copy")
+    rig.turn("day", 1) if control == "turn" else rig.press(control)
+    assert rig.ctl.state == "playing" and rig.commands() == [] and dial_date(rig) == MENU_ISO
+
+
+@pytest.mark.parametrize("origin", ["playing", "favorites"])
+def test_r4_a_show_that_ends_under_the_notice_is_drawn_ended(origin):
+    rig = saved_from(origin)
+    rig.ctl.on_fav_saved(GD_BAND, MENU_ISO, "copy")
+    rig.ctl.on_ended()
+    rig.after(2.1)
+    if origin == "favorites":
+        assert rig.ctl.state == "favorites"
+        rig.press("stop")
+    assert rig.ctl.state == "paused" and rig.ctl.play_state == "ended"
+
+
+def test_r4_tour_mode_goes_on_under_the_notice():
+    rig = screen_rig("playing", tour=True)
+    hold_year(rig)
+    rig.ctl.on_fav_saved(GD_BAND, MENU_ISO, "copy")
+    rig.commands()
+    rig.ctl.on_ended()
+    assert rig.ctl.state == "notice" and rig.commands() == [("play", OTHER_ISO, 0)]
+
+
+@pytest.mark.parametrize("leave", ["month", "play_pause", None])
+def test_r4_no_notice_once_the_screen_is_another_one_or_none_was_asked_for(leave):
+    rig = saved_from("playing") if leave else screen_rig("playing")
+    if leave:
+        rig.press(leave)
+    state = rig.ctl.state
+    rig.ctl.on_fav_saved(GD_BAND, MENU_ISO, "copy")
+    assert rig.ctl.state == state
+
+
+def test_r4_one_save_gets_one_notice():
+    rig = saved_from("playing")
+    rig.ctl.on_fav_saved(GD_BAND, MENU_ISO, "copy")
+    rig.after(2.1)
+    rig.ctl.on_fav_saved(GD_BAND, MENU_ISO, "copy")
+    assert rig.ctl.state == "playing"
+
+
+def drawn_view(rig):
+    request = rig.last
+    return getattr(request, "show", None) or request.view
+
+
+@pytest.mark.parametrize("state", ["dial", "playing", "paused", "stopped"])
+def test_r9_the_heart_comes_and_goes_with_the_rows_in_one_picture(state):
+    rig = screen_rig(state)
+    before = len(rig.renderer.posts)
+    rig.ctl.on_favorites((ROW_HERE,))
+    assert len(rig.renderer.posts) == before + 1 and drawn_view(rig).fav is True
+    rig.ctl.on_favorites((ROW_HERE, ROW_PHISH))  # the heart of this screen does not change
+    assert len(rig.renderer.posts) == before + 1
+    rig.ctl.on_favorites(())
+    assert len(rig.renderer.posts) == before + 2 and drawn_view(rig).fav is False
+
+
+@pytest.mark.parametrize("state", ["menu", "tapes", "notice", "travel", "ambient", "sleep"])
+def test_r9_a_screen_with_no_heart_gets_no_picture_for_new_rows(state):
+    rig = screen_rig("playing")
+    if state == "menu":
+        rig.press("month")
+    elif state == "tapes":
+        rig.ctl.tapes_of = lambda iso: ("a", "b")
+        rig.ctl._enter("playing")
+        rig.hold("select")
+    elif state == "notice":
+        rig.ctl.show_notice("T", "m", None, 10.0)
+    elif state == "travel":
+        to_the_dial(rig, OTHER_ISO)
+        rig.press("select")
+    elif state == "ambient":
+        rig.run(50)
+    else:
+        rig.hold("day")
+    assert rig.ctl.state == state
+    before = len(rig.renderer.posts)
+    rig.ctl.on_favorites((ROW_HERE,))
+    assert len(rig.renderer.posts) == before
+
+
+def lit_dot(rig):
+    """The row of the list that the last picture marks."""
+    rows, sel = list_rows(rig), rig.ctl.menus.at("favorites")
+    acc = theme.band(GD_BAND)[1]
+    want = rig.last.draw().tobytes()
+    return [i for i in [None, *range(len(rows))]
+            if screens.main_menu(rows, sel, acc, "Favorites", current=i).tobytes() == want]
+
+
+@pytest.mark.parametrize("origin", PLAYING_ORIGINS)
+def test_r7_the_dot_is_on_the_loaded_show(origin):
+    rig = open_list(screen_rig(origin, rows=(ROW_GD, ROW_HERE)))
+    assert lit_dot(rig) == [3]
+
+
+def test_r7_no_dot_with_nothing_loaded_and_it_follows_a_show_that_lands_under_the_list():
+    rig = open_list(fav_rig(rows=(ROW_GD, ROW_HERE)))
+    assert rig.ctl._dot is None and None in lit_dot(rig) and 3 not in lit_dot(rig)
+    # the loaded show's row is under the highlight at first, where no dot can be seen: the new one is below it
+    rig = open_list(screen_rig("playing", rows=(ROW_HERE, ROW_GD)))
+    rig.after(2.0)
+    rig.ctl.loading = ui_states.Loading(OTHER_ISO, 0, rig.clock(), None, True)
+    rig.ctl.on_playing(a_tape(GD_BAND, OTHER_ISO))
+    assert lit_dot(rig) == [next(i for i, item in enumerate(rig.ctl._listed)
+                                 if item.key == ("fav", GD_BAND, OTHER_ISO))]
+
+
+def test_r10_select_on_a_favorite_of_the_chosen_band_dials_it_and_loads_it_with_its_band():
+    rig = fav_rig(rows=(ROW_GD,))
+    pick(rig, ROW_GD)
+    assert rig.ctl.state == "travel" and dial_date(rig) == OTHER_ISO
+    assert rig.commands() == [("play", OTHER_ISO, 0, None, GD_BAND)]
+    assert isinstance(rig.last, Travel) and rig.ctl.loading.band == GD_BAND
+
+
+def test_r10_a_favorite_of_the_second_band_of_a_date_dials_that_band():
+    rig = fav_rig(rows=(ROW_SAME,), snapshot=two_bands())
+    pick(rig, ROW_SAME)
+    assert rig.commands() == [("play", MENU_ISO, 1, None, PHISH)] and rig.ctl.model.shownum == 1
+    land(rig, a_tape(PHISH, shownum=1))
+    assert rig.ctl.state == "playing"
+
+
+@pytest.mark.parametrize("origin", ["playing", "paused"])
+def test_r10_select_on_the_loaded_show_returns_to_it(origin):
+    rig = open_list(screen_rig(origin, rows=(ROW_HERE,)))
+    to_show(rig, ROW_HERE)
+    rig.press("select")
+    assert rig.ctl.state == origin and rig.commands() == []
+
+
+@pytest.mark.parametrize("origin", ["stopped", "ended"])
+def test_r10_select_on_a_stopped_favorite_loads_it_again(origin):
+    rig = open_list(screen_rig(origin, rows=(ROW_HERE,)))
+    to_show(rig, ROW_HERE)
+    rig.press("select")
+    assert rig.ctl.state == "travel" and rig.commands() == [("play", MENU_ISO, 0, None, GD_BAND)]
+
+
+@pytest.mark.parametrize("state", ["playing", "stopped"])
+def test_r10_random_favorite_takes_the_trip_and_never_picks_the_loaded_one(state):
+    for seed in range(12):
+        rig = open_list(screen_rig(state, rows=(ROW_HERE, ROW_GD), extra={"rng": random.Random(seed)}))
+        to_row(rig, "favorites", "RANDOM FAVORITE")
+        rig.press("select")
+        assert isinstance(rig.last, RandomTrip) and rig.ctl.state == "travel"
+        assert rig.commands() == [("play", OTHER_ISO, 0, None, GD_BAND)]
+
+
+def test_r10_random_favorite_of_a_band_not_chosen_leaves_the_dial():
+    rig = open_list(fav_rig(rows=(ROW_PHISH, ROW_SAME), extra={"rng": random.Random(1)}))
+    to_row(rig, "favorites", "RANDOM FAVORITE")
+    rig.press("select")
+    (command,) = rig.commands()
+    assert command[0] == "play" and command[4] == PHISH and dial_date(rig) == MENU_ISO
+
+
+@pytest.mark.parametrize("state", ["dial", "playing", "paused", "stopped", "ended"])
+def test_r11_the_hold_on_a_favorite_asks_about_it(state):
+    rig = screen_rig(state, rows=(ROW_HERE,))
+    hold_year(rig)
+    assert rig.ctl.state == "confirm" and rig.commands() == []
+    want = screens.confirm("Favorites", "Remove it?", "Deletes the copy on this box.", "Remove", 0,
+                           theme.band(GD_BAND)[1])
+    assert rig.last.draw().tobytes() == want.tobytes()
+
+
+@pytest.mark.parametrize("state", ["dial", "playing", "paused", "ended"])
+@pytest.mark.parametrize("control, sel, commands", [
+    ("select", 0, []), ("month", 0, []), ("month", 1, []), ("select", 1, [("fav_remove", GD_BAND, MENU_ISO)]),
+    ("year", 1, [("fav_remove", GD_BAND, MENU_ISO)]), ("stop", 1, []), ("idle", 1, []),
+])
+def test_r11_every_exit_of_the_question_from_the_hold_returns_to_its_screen(state, control, sel, commands):
+    rig = screen_rig(state, rows=(ROW_HERE,))
+    rig.ctl.tour = True  # set after the show ended: tour mode would have gone on to the next one
+    play_state = rig.ctl.play_state
+    hold_year(rig)
+    if sel:
+        rig.turn("month", 1)
+    rig.after(31) if control == "idle" else rig.press(control)
+    assert rig.ctl.state == {"ended": "paused"}.get(state, state)
+    assert [c for c in rig.commands() if c[0] != "save"] == commands  # the 30 s wait passes the periodic save
+    assert (rig.ctl.play_state, rig.ctl.tour) == (play_state, True)
+
+
+def test_r11_the_question_from_the_hold_keeps_its_show():
+    rig = screen_rig("playing", rows=(ROW_HERE, ROW_GD))
+    hold_year(rig)
+    rig.ctl.loading = ui_states.Loading(OTHER_ISO, 0, rig.clock(), None, True)
+    rig.ctl.on_playing(a_tape(GD_BAND, OTHER_ISO))
+    rig.ctl.on_favorites((ROW_GD,))
+    rig.commands()
+    rig.turn("month", 1)
+    rig.press("select")
+    assert rig.commands() == [("fav_remove", GD_BAND, MENU_ISO)]
+
+
+def arriving_report(rig, row_of_load):
+    """The reports of the two shows of one date: the chosen band's and the other one's."""
+    return {"foreign": a_tape(PHISH, foreign=True, index=-1), "chosen": a_tape(GD_BAND)}[row_of_load]
+
+
+@pytest.mark.parametrize("first", ["foreign", "chosen"])
+def test_r12_a_late_report_of_one_show_never_lands_on_the_other_of_its_date(first):
+    rig = fav_rig(rows=(ROW_SAME,))
+    start = {"foreign": lambda: pick(rig, ROW_SAME), "chosen": lambda: rig.press("select")}
+    second = "chosen" if first == "foreign" else "foreign"
+    start[first]()
+    rig.press("stop")  # cancel
+    start[second]()
+    rig.ctl.on_playing(arriving_report(rig, first))
+    assert rig.ctl.state == "travel" and rig.ctl.tape is None
+    rig.ctl.on_playing(arriving_report(rig, second))
+    assert rig.ctl.state == "playing" and rig.ctl.tape.collection == (PHISH if second == "foreign" else GD_BAND)
+
+
+def test_r12_a_second_pick_of_the_loading_show_is_told_apart_by_its_band():
+    rig = fav_rig(rows=(ROW_SAME,))
+    rig.ctl.loading = ui_states.Loading(MENU_ISO, 0, rig.clock(), None, True)  # tour mode loads the chosen band
+    rig.ctl._start_travel(MENU_ISO, 0, rig.clock(), band=PHISH)
+    assert rig.commands() == [("cancel_play",), ("play", MENU_ISO, 0, None, PHISH)]
+    rig.ctl.loading = ui_states.Loading(MENU_ISO, 0, rig.clock(), None, True)
+    rig.ctl._start_travel(MENU_ISO, 0, rig.clock(), band=GD_BAND)  # the same show, so that play is the one
+    assert rig.commands() == []
+
+
+def test_r12_retry_keeps_the_band():
+    rig = fav_rig(rows=(ROW_SAME,))
+    pick(rig, ROW_SAME)
+    rig.ctl.on_player_error()
+    rig.commands()
+    rig.press("select")
+    assert rig.commands() == [("play", MENU_ISO, 0, None, PHISH)] and rig.ctl.loading.band == PHISH
+
+
+def test_r12_no_wifi_retries_keep_the_band():
+    rig = fav_rig(rows=(ROW_SAME,))
+    pick(rig, ROW_SAME)
+    rig.ctl.on_no_wifi()
+    rig.ctl.call_done("play")
+    rig.commands()
+    rig.after(11)
+    assert rig.commands() == [("play", MENU_ISO, 0, None, PHISH)]
+
+
+# The functions of states.py that set the Dial's date, and how often: a new call needs a rule about a show of a
+# band that is not chosen, and a test below. `_dial_to_show` holds that rule for the calls that follow the loaded
+# show; `_leave_cant_play` and `_play_favorite` for a load. The rest dial what the owner picked on the Dial's side.
+SET_DATE_CALLS = {"on_loaded": 1, "_dial_to_show": 1, "_tour_next": 1, "_tapes_choose": 1, "_bandpick_choose": 1,
+                  "_hold_play": 1, "_thisday_choose": 1, "_leave_cant_play": 1, "_dial_day": 1, "_dial_year": 1,
+                  "_play_favorite": 1}
+
+
+def test_r13_every_place_that_sets_the_dials_date_is_known():
+    found = {}
+    for node in ast.walk(ast.parse(inspect.getsource(ui_states))):
+        if isinstance(node, ast.FunctionDef):
+            calls = [n for n in ast.walk(node) if isinstance(n, ast.Attribute) and n.attr == "set_date"]
+            if calls:
+                found[node.name] = len(calls)
+    assert found == SET_DATE_CALLS
+
+
+def test_r13_the_landing_of_a_show_not_chosen_leaves_the_dial():
+    assert dial_date(foreign_rig()) == OTHER_ISO
+
+
+def test_r13_a_quiet_landing_leaves_the_dial():
+    rig = fav_rig(rows=(ROW_SAME,))
+    rig.go_to(OTHER_ISO)
+    rig.press("month")
+    rig.ctl.menus.origin = "paused"  # the Dial is not the screen under this menu
+    rig.ctl.loading = ui_states.Loading(MENU_ISO, 0, rig.clock(), None, True, PHISH)
+    rig.ctl.on_playing(a_tape(PHISH, foreign=True))
+    assert rig.ctl.tape.foreign and dial_date(rig) == OTHER_ISO
+
+
+@pytest.mark.parametrize("how", ["select", "row", "idle"])
+def test_r13_back_to_playing_leaves_the_dial(how):
+    rig = foreign_rig(dial=MENU_ISO)
+    to_the_dial(rig, OTHER_ISO)
+    if how == "idle":
+        rig.after(31)
+    elif how == "row":
+        open_list(rig)
+        to_show(rig, ROW_SAME)
+        rig.press("select")
+    else:
+        rig.ctl._back_to_playing(rig.clock())
+    assert rig.ctl.state == "playing" and dial_date(rig) == OTHER_ISO
+
+
+@pytest.mark.parametrize("state", ["playing", "paused", "ambient"])
+def test_r13_a_date_knob_opens_the_dial_where_it_was(state):
+    rig = foreign_rig()
+    if state == "paused":
+        rig.press("play_pause")
+    if state == "ambient":
+        rig.run(50)
+    assert rig.ctl.state == state
+    rig.turn("day", -1)  # no day before it has a show: the date stays
+    want = adapters.DateModel(fav_snapshot())
+    want.set_date(datetime.date.fromisoformat(OTHER_ISO))
+    want.turn("d", -1)
+    assert rig.ctl.state == "dial" and dial_date(rig) == want.fmtdate() != MENU_ISO
+
+
+def test_r13_leaving_couldnt_play_leaves_the_dial():
+    for control in ("stop", "month"):
+        rig = fav_rig(rows=(ROW_SAME,))
+        rig.go_to(OTHER_ISO)
+        pick(rig, ROW_SAME)
+        rig.ctl.on_player_error()
+        rig.press(control)
+        assert dial_date(rig) == OTHER_ISO
+
+
+def test_r13_the_footer_shows_the_show_that_plays():
+    rig = foreign_rig()
+    to_the_dial(rig, OTHER_ISO)
+    assert rig.last.options["now_playing"].collection == PHISH
+
+
+def test_r13_select_on_the_same_date_starts_the_chosen_bands_show():
+    rig = foreign_rig(dial=MENU_ISO)
+    to_the_dial(rig)
+    rig.commands()
+    rig.press("select")
+    assert rig.ctl.state == "travel" and rig.commands() == [("play", MENU_ISO, 0)]
+
+
+def test_r13_the_band_pick_on_the_same_date_starts_the_chosen_bands_show():
+    rig = foreign_rig(dial=MENU_ISO, snapshot=fav_snapshot())
+    rig.ctl.on_snapshot(dataclasses.replace(fav_snapshot(), artists={MENU_ISO: (GD_BAND, "Third"), OTHER_ISO: (GD_BAND,)}))
+    to_the_dial(rig)
+    rig.press("select")
+    assert rig.ctl.state == "bandpick"
+    rig.commands()
+    rig.press("select")
+    assert rig.ctl.state == "travel" and rig.commands() == [("play", MENU_ISO, 0)]
+
+
+@pytest.mark.parametrize("pause", [False, True])
+def test_r14_tapes_is_not_offered_for_a_show_not_chosen(pause):
+    rig = foreign_rig(dial=MENU_ISO)
+    rig.ctl.tapes_of = lambda iso: ("a", "b")
+    rig.press("play_pause")
+    if not pause:
+        rig.press("play_pause")
+    assert rig.ctl.label_for("select") is None
+    rig.hold("select")
+    assert rig.ctl.state in ("playing", "paused")
+    rig.press("month")
+    row = next(r for r in rig.ctl._level_rows("menu") if r.text == "TAPES")
+    assert (row.value, row.kind) == ("Not for this favorite", "muted")
+
+
+def test_r14_the_dials_tapes_stay_when_the_menu_opens_from_the_dial():
+    rig = foreign_rig(dial=MENU_ISO)
+    rig.ctl.tapes_of = lambda iso: ("a", "b")
+    rig.ctl.model.snap = dataclasses.replace(fav_snapshot(), tapes={MENU_ISO: 2, OTHER_ISO: 1})
+    to_the_dial(rig)
+    rig.press("month")
+    row = next(r for r in rig.ctl._level_rows("menu") if r.text == "TAPES")
+    assert row.kind == "item"
+
+
+def test_r14_tour_mode_ends_a_show_not_chosen():
+    rig = foreign_rig(tour=True)
+    rig.ctl.on_ended()
+    assert rig.ctl.state == "paused" and rig.ctl.play_state == "ended" and rig.commands() == []
+    rig = fav_rig(rows=(ROW_SAME,), tour=True, snapshot=two_bands())
+    pick(rig, ROW_SAME)
+    land(rig, a_tape(PHISH, foreign=True))  # left the lists, though the Dial still knows the band
+    rig.commands()
+    rig.ctl.on_ended()
+    assert rig.ctl.play_state == "ended" and rig.commands() == []
+
+
+def test_r14_travel_shows_the_favorites_own_band_and_venue():
+    rig = fav_rig(rows=(ROW_SAME,))
+    pick(rig, ROW_SAME)
+    show = rig.last.show
+    assert (show.collection, show.venue, show.tapes) == (PHISH, "The Phish Hall", 1)
+
+
+@pytest.mark.parametrize("control", ["ffwd", "rewind"])
+def test_r14_seek_and_pause_work_on_a_show_not_chosen(control):
+    rig = foreign_rig()
+    rig.hold(control)
+    rig.press("play_pause")
+    assert [c[0] for c in rig.commands()] == ["seek", "pause"]
+
+
+def test_r15_a_favorite_of_a_chosen_band_keeps_tapes_and_tour():
+    rig = fav_rig(rows=(ROW_HERE,), tour=True)
+    rig.ctl.tapes_of = lambda iso: ("a", "b")
+    pick(rig, ROW_HERE)
+    land(rig, a_tape())
+    rig.commands()
+    assert rig.ctl.label_for("select") == "HOLD: PICK A TAPE"
+    rig.ctl.on_ended()
+    assert rig.commands() == [("play", OTHER_ISO, 0)]
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+@pytest.mark.parametrize("tape", ["gone from the lists", "another band"])
+def test_r15_the_tape_list_has_no_playing_row_for_a_tape_that_is_not_in_it(tape, stopped):
+    rig = screen_rig("playing")
+    rig.ctl.tapes_of = lambda iso: ("a", "b")
+    rig.ctl.tape = (a_tape(index=-1) if tape == "gone from the lists" else a_tape(PHISH, foreign=True, index=1))
+    if stopped:
+        rig.press("stop")
+    if tape == "another band":  # its own screens offer no list: the Dial on that date does
+        to_the_dial(rig)
+    else:
+        rig.ctl._enter(rig.ctl.state)
+    rig.commands()
+    rig.hold("select")
+    assert rig.ctl.state == "tapes" and (rig.ctl._tapes.sel, rig.ctl._tapes.playing) == (0, None)
+    rig.turn("month", 1)
+    assert rig.ctl._tapes.sel == 1
+    rig.turn("month", -1)
+    rig.press("select")
+    assert rig.ctl.state == "travel" and ("play", MENU_ISO, 0, 0) in rig.commands()

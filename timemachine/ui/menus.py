@@ -57,14 +57,16 @@ def favorites_value(count):
     return f"{count} show" + ("" if count == 1 else "s")
 
 
-def main_rows(band, speaker, count, iso, visuals, *, today, today_count, tour, jack, level, favorites=None):
+def main_rows(band, speaker, count, iso, visuals, *, today, today_count, tour, jack, level, favorites=None,
+              foreign=False):
     """The rows of S10 with their values. `today` is (month, day). `favorites` is how many shows are saved, or
-    None for a box without favorites, which has no FAVORITES row. TAPES is muted with fewer than two
+    None for a box without favorites, which has no FAVORITES row. `foreign` is True when the menu is about a
+    favorite of a band that is not chosen, which has no tapes to pick. TAPES is muted then and with fewer than two
     tapes on the date, THIS DAY with no show on today's date, VOLUME when the output is not the headphone jack."""
     values = {
         "ARTIST": band, "SPEAKER": speaker, "RANDOM SHOW": "Surprise me",
         "FAVORITES": None if favorites is None else favorites_value(favorites), "THIS DAY": this_day_value(*today, today_count),
-        "TOUR MODE": tour_value(tour), "TAPES": tapes_value(count, iso),
+        "TOUR MODE": tour_value(tour), "TAPES": "Not for this favorite" if foreign else tapes_value(count, iso),
         "VISUALS": "Full-screen art: " + ("On" if visuals else "Off"), "VOLUME": volume_value(jack, level),
         "INFO": "Wi-Fi, IP address, version",
         "WI-FI": "Set up a network", "UPDATE": "Get the latest version", "RESTART": "Restart the Time Machine",

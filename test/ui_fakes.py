@@ -19,7 +19,7 @@ from timemachine.ui import adapters, states
 from timemachine.ui.input import BUTTONS, KNOBS, GpioInput, InputEvent
 
 T0 = 1000.0
-HOLDS = ("select", "play_pause", "day", "ffwd", "rewind")  # the controls with a hold on the test screen
+HOLDS = ("select", "play_pause", "day", "ffwd", "rewind", "year")  # the controls with a hold on the test screen
 LIMIT = 10  # seconds a test waits for another thread
 BUTTON_ATTRS = {"select": "select", "play_pause": "play_pause", "stop": "stop", "ffwd": "ffwd",
                 "rewind": "rewind", "month": "m_button", "day": "d_button", "year": "y_button"}
