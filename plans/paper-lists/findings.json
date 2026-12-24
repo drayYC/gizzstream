@@ -1,0 +1,218 @@
+{
+  "feature": "paper-lists",
+  "reviews": [
+    { "review": "spec", "round": 1, "verdict": "CHANGES-REQUESTED" },
+    { "review": "spec", "round": 2, "verdict": "PASS" },
+    { "review": "code", "round": 1, "verdict": "PASS" },
+    { "review": "tests", "round": 1, "verdict": "PASS" },
+    { "review": "tests", "round": 2, "verdict": "PASS" }
+  ],
+  "findings": [
+    {
+      "id": "spec-1.1",
+      "review": "spec",
+      "severity": "BLOCKER",
+      "confidence": "high",
+      "where": "test/test_paper_stage.py:3687",
+      "text": "Confidence 90. test_r20_a_menu_opened_over_the_rose_and_closed_brings_it_back_at_once_with_no_record asserts `not part.opens` after the menu closes. Today the menu drops the scene, and the returning Ambient makes a new ArtPart with opens False. Under spec 4.4 (table row 'Rose', and R24 'the same object') the old ArtPart is kept. It was made by an Opening (states.py:1303), so `_to_art` only updates it (paper.py:1001-1003) and opens stays True. The test fails on a build that follows the spec. It is not among the five of 4.12, V2 forbids editing it and V1 forbids a failure. Fix: add it to the table in 4.12 (claim: the same rose comes back, not opening again; brief fork row 49 allows this), to MAY_CHANGE in V1 (1 case) and V2, and to PLAN T3.",
+      "status": "fixed",
+      "note": "Settled the other way round, as the brief asks: the new code brings the rose back open, the older test stays unedited (AMENDMENTS 1 and 2).",
+      "rereview": "done"
+    },
+    {
+      "id": "spec-1.2",
+      "review": "spec",
+      "severity": "MAJOR",
+      "confidence": "high",
+      "where": "plans/paper-lists/PLAN.md:40",
+      "text": "Confidence 95. test_r27_the_docs_table_of_requests_is_the_code_s (test/test_paper_stage.py:3356-3367) requires the table in docs/UI.md to equal paper.KINDS. T3 adds ListMenu to KINDS, and later tasks add Boot, Collecting and ShutDown, but the docs are written only in T9. The test is in the Core set, so T3 to T8 cannot leave their named sets green as PLAN.md:64 requires, and it is not a test they may edit. Fix: each task that adds a KINDS entry (T3, T5, T6, T7) also adds its row to that table, with docs/UI.md in its Files column.",
+      "status": "fixed",
+      "rereview": "done"
+    },
+    {
+      "id": "spec-1.3",
+      "review": "spec",
+      "severity": "MAJOR",
+      "confidence": "high",
+      "where": "plans/paper-lists/spec.md:152",
+      "text": "Confidence 85. SELECT on Can't play would no longer start the flight again. CantPlay becomes a cover, so the flight that timed out is kept as `under` ('didnt-load' is not in the list that lets it go). `_retry` (states.py:925-928) posts a Travel to the same show. 4.4 then sets part = under, and `_to_flight` returns early because the flight on is already to that show (paper.py:936-937). The user sees a 20 s old flight resume, with no departure, unlike build 2 and today. test_paper_stage.py:3120 asserts `job.cancelled` ('the next paper screen is what ends the old flight'). r12 is one of the tests that may change, so the engineer could delete that claim and V1 would pass. Fix: add 'didnt-load' to the messages that let `under` go (spec.md:152-153). The Dial afterwards is then fresh, which agrees with B15. Keep the job.cancelled claim in r12.",
+      "status": "fixed",
+      "rereview": "done"
+    },
+    {
+      "id": "spec-1.4",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "plans/paper-lists/validation/v2-only-allowed-files-change.py:41",
+      "text": "Confidence 75. The brief (BRIEF.md:47) allows one last resort: replace single lines in papermoon/ and list them in ALLOWED_LINES of test_paper_engine.py. Spec section 7 and V2 (lines 288-289) refuse both files, and the brief wins over the spec. I found nothing that needs the fork. Fix: either name this narrowing on the approval card as a default taken, or let V2 accept a changed papermoon file only together with a changed test/test_paper_engine.py whose sole difference is ALLOWED_LINES.",
+      "status": "fixed"
+    },
+    {
+      "id": "spec-1.5",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "plans/paper-lists/validation/plan.json:94",
+      "text": "Confidence 70. The brief gives H4 no pass sentence (BRIEF.md:213), so the pinned pass_when is new wording of ours, and spec section 8 does not list it among the defaults. It is an acceptable sentence, but the owner should see it before it is pinned. Fix: list it on the approval card, as an item for the owner and not one for the architect to settle.",
+      "status": "fixed"
+    },
+    {
+      "id": "spec-2.1",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "plans/paper-lists/spec.md:162",
+      "text": "The Rose row covers only an Ambient 'of its show' and a Spin. An Ambient of another show can reach a kept rose: the menu is opened over Ambient, a TOUR MODE quiet load finishes under it, and closing the menu posts Ambient for the new show (states.py:1071-1074). Built as build 2's _to_art (paper.py:1001-1002), it only updates the Playing part under the rose, which may keep the old show's picture for up to STAGE_LATE. That is the case amendment 7 fixed for the Playing row, and R24 says the new show comes. Fix: add to the row 'An Ambient of another show: the new show at once, as in row Playing; the kept rose is let go and the new one comes as a cut when it is made.'",
+      "status": "fixed"
+    },
+    {
+      "id": "spec-2.2",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "plans/paper-lists/spec.md:148",
+      "text": "The bullet says build 2's ordinary _to_... method handles a screen message 'as if there had been no cover', with 'One exception' (the Dial). The fixed table and lines 165-167 need more: another show replaces the kept Playing at once, a kept rose gets opens False and a new since, and a Spin over a closing rose shows Playing at once (build 2 only sets part.then, paper.py:961-963). Fix: replace 'One exception: ...' with 'Exceptions: the table below, and a Dial message whose under is not a Dial ...'.",
+      "status": "fixed"
+    },
+    {
+      "id": "code-1.1",
+      "review": "code",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_lists.py:278",
+      "text": "Confidence 90. test_r1_todays_requests_carry_no_data calls walk(paper=False) without `every`, so rest_of_walk never runs and its requests are not checked: Collecting, Wi-Fi setup at boot, the remove question from a hold, the other update texts and the random-show hold. A future `data=` that bypasses `_data` on one of those paths would break the rule for today's look and still pass. No such call exists now. Fix: pass a list as `every` and check the Static, ListMenu and Boot requests of every rig.",
+      "status": "fixed"
+    },
+    {
+      "id": "code-1.2",
+      "review": "code",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "timemachine/ui/anim.py:506",
+      "text": "Seen by the reviewer in point 1, raised by the orchestrator. repr(RandomTrip) now names `favorite` in today's look too. No code prints it. Fix: repr=False, as the `data` fields have it.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.1",
+      "review": "tests",
+      "severity": "MAJOR",
+      "confidence": "high",
+      "where": "test/test_paper_lists.py:327",
+      "text": "Confidence 85. No test ties an event to the message kind it says. Swapping the values of rollback and nowifi in SAID_NOTICES (states.py:71), or looking and loading (states.py:258 and 328), would pass, and the box would say the update was undone when the Wi-Fi is lost. Fix: one test that drives each event through the Controller and asserts data.kind after it.",
+      "status": "fixed",
+      "rereview": "done"
+    },
+    {
+      "id": "tests-1.2",
+      "review": "tests",
+      "severity": "MAJOR",
+      "confidence": "high",
+      "where": "test/test_paper_lists.py:1254",
+      "text": "Confidence 85. The test named for 'the time away is no step' never checks it. Deleting self._drawn = None in DialPart.back (paper.py:341) would pass, and the Dial would take one step of 20 s on return. Fix: spy on part.dialer.frame and assert that the first dt it gets is 0.0.",
+      "status": "fixed",
+      "rereview": "done"
+    },
+    {
+      "id": "tests-1.3",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_lists.py:1224",
+      "text": "Confidence 80. 'No Night is made' is asserted only for Nights of another date. A PlayingPart.back that builds a new Night for the same show would pass. Fix: assert views == [], or leave out only a Night that is legitimate.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.4",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_lists.py:3600",
+      "text": "Confidence 90. 'No word is halved' is asserted only for an unreadable venue. Cutting a long venue line inside a word, or dropping the town first, would pass. Fix: assert the town and whole words of the venue in the second line.",
+      "status": "fixed",
+      "note": "The stronger test showed a fault in the code: a hall too long by itself was cut inside a word. Fixed in 8b5dbd7 too."
+    },
+    {
+      "id": "tests-1.5",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_lists.py:3224",
+      "text": "Confidence 90. R12 asks for end to end, but 40 clicks stop at row 40 of 61 tapes and of 42 favorites. Fix: click rows + 3 times in each direction.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.6",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "test/test_paper_lists.py:1172",
+      "text": "Confidence 75. Only the number of looks made is bounded, not that the row wears its look in that same picture. Fix: assert after that step that the look of the highlighted row is among the ones made.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.7",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "timemachine/ui/paper_lists.py:206",
+      "text": "Confidence 75. The fav-added clause of _name has no test that fails without it. Fix: assert that an empty hint is not written as 'Speaker'.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.8",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "test/test_paper_lists.py:2060",
+      "text": "Confidence 75. 'A save is the postmark' also passes when the save is ignored. Fix: also assert part._saving is not None and not part._saving.failed.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.9",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "test/test_paper_lists.py:3357",
+      "text": "Confidence 75. held() counts only instances of timemachine.ui classes, so a list or dict that keeps one picture per opening passes R32. Fix: also bound the growth of allocated memory with tracemalloc.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.10",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "test/test_paper_lists.py:286",
+      "text": "Confidence 70. R1 says that no paper module is loaded in a walk through all levels and messages of today's look; the only check goes from Dial to Playing. Fix: a subprocess test that runs the walk and then looks at sys.modules.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.11",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "test/test_paper_lists.py:3782",
+      "text": "Confidence 70. After a wake without a request the test asserts only that the part covers and the panel is not black. Fix: assert the same kind as before the sleep, and the picture of a fresh stage given the same request for the same time.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.12",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "test/test_paper_lists.py:3268",
+      "text": "Confidence 70. No test posts This day again with venues newly read while it is open. A highlight that restarts its roll would pass. Fix: post the data without and then with venues at the same row and assert that the band stays.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.13",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "test/test_paper_lists.py:1991",
+      "text": "Confidence 55. INFO holds a Wi-Fi name and a hardware address that may be real. Both were in test/ui_samples.py and tools/papermoon/samples.py before this build, and the reference S12 is drawn from them.",
+      "status": "open",
+      "note": "Left for the owner: tools/ and test/reference/ may not change in this build. See REPORT.md."
+    }
+  ]
+}

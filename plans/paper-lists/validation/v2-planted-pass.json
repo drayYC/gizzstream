@@ -1,0 +1,92 @@
+{
+ "about": "Planted pass of V2, laid over the files of the merge base: the two new files, and in the older ones the kind of change that sections 3 and 4 of the spec ask for. It shows that V2 lets them through; the build's real text will differ.",
+ "files": {
+  "timemachine/ui/paper_lists.py": "\"\"\"The paper look's lists and messages: what draws a request's data.\"\"\"\n",
+  "test/test_paper_lists.py": "\"\"\"The tests of the paper look's lists and messages.\"\"\"\n",
+  "timemachine/ui/anim.py": [
+   [
+    "    about: object = field(default=None, compare=False, repr=False)",
+    "    data: object = field(default=None, compare=False, repr=False)\n    about: object = field(default=None, compare=False, repr=False)"
+   ],
+   [
+    "    collection: object = None\n    name = \"Boot\"\n",
+    "    collection: object = None\n    data: object = field(default=None, compare=False, repr=False)\n    name = \"Boot\"\n"
+   ],
+   [
+    "    current: object = None\n    name = \"ListMenu\"\n",
+    "    current: object = None\n    data: object = field(default=None, compare=False, repr=False)\n    name = \"ListMenu\"\n"
+   ]
+  ],
+  "timemachine/ui/menus.py": [
+   [
+    "\"thisday\", \"volume\", \"favorites\")",
+    "\"thisday\", \"volume\", \"favorites\", \"settings\")\nPAPER_MENU = {\"menu\": ((\"Random show\", \"random\"),), \"settings\": ((\"Visuals\", \"visuals\"),)}"
+   ]
+  ],
+  "timemachine/ui/states.py": [
+   [
+    "TOUR_QUIET = (\"dial\", ",
+    "TOUR_QUIET = (\"settings\", \"dial\", "
+   ],
+   [
+    "warm_for=None, facts_known=None):",
+    "warm_for=None, facts_known=None, paper=False):"
+   ],
+   [
+    "        self._dial_wait = None  # (iso, deadline)",
+    "        self._paper = paper\n        self._dial_wait = None  # (iso, deadline)"
+   ],
+   [
+    "    def _post_level(self, level, knob=False):\n",
+    "    def _data(self, make):\n        \"\"\"What the paper look writes; None in today's look.\"\"\"\n        return make() if self._paper else None\n\n    def _post_level(self, level, knob=False):\n"
+   ],
+   [
+    "request = Static(\"Menu\", lambda: screens.main_menu(rows, sel, acc))\n",
+    "request = Static(\"Menu\", lambda: screens.main_menu(rows, sel, acc), data=self._data(lambda: rows))\n"
+   ]
+  ],
+  "timemachine/ui/paper.py": [
+   [
+    "KINDS = {anim.Dial: \"dial\", ",
+    "KINDS = {anim.ListMenu: \"list\", anim.Dial: \"dial\", "
+   ]
+  ],
+  "timemachine/ui/app.py": [
+   [
+    "                                     facts_known=lambda iso: iso in self._facts)\n",
+    "                                     facts_known=lambda iso: iso in self._facts, paper=self._paper)\n"
+   ],
+   [
+    "        if isinstance(request, Boot):\n            self._post((\"shown\", request))\n",
+    "        request = getattr(request, \"request\", request)\n        if isinstance(request, Boot):\n            self._post((\"shown\", request))\n"
+   ]
+  ],
+  "test/test_paper_stage.py": [
+   [
+    "def test_r1_both_looks_post_the_same_requests():\n",
+    "def test_r1_both_looks_post_the_same_requests():\n    left_out = (\"data\",)\n    assert left_out\n"
+   ],
+   [
+    "def test_r19_a_save_asked_from_a_menu_is_todays_notice_and_from_a_screen_left_is_none(then, unslept):",
+    "def test_r19_a_save_asked_from_a_menu_is_the_paper_message_and_from_a_screen_left_is_none(then, unslept):"
+   ],
+   [
+    "        assert type(notice) is Static and notice.about == states.SAVED_HINTS[\"copy\"]\n",
+    "        assert isinstance(notice, paper.Screen)\n"
+   ]
+  ],
+  "docs/UI.md": [
+   [
+    "## The menus\n",
+    "## The menus\n\nThe paper look has a menu of ten rows and a Settings level.\n"
+   ]
+  ],
+  "agents/IMPLEMENTATION.md": [
+   [
+    "## Change log\n",
+    "## Change log\n\n### paper-lists\n\nThe lists and messages of the paper look.\n"
+   ]
+  ],
+  "plans/paper-lists/REPORT.md": "# Report: paper-lists\n"
+ }
+}
