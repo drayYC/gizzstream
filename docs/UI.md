@@ -1078,7 +1078,7 @@ new version fails to start, the box rolls back and shows `Rolled back` once.
 
 **Where it stands.** With `look` set to `paper`, the Dial, the flight to a show, the landing, Playing and one
 full-screen picture, the rose, are drawn in the paper look, and so are the lists, the questions, the messages (with
-the boot screen and the words of Wi-Fi setup), Volume and Info. The Wi-Fi code, Collecting shows, and the two screens
+the boot screen and the words of Wi-Fi setup), Volume and Info, the Wi-Fi code and Collecting shows. The two screens
 for Shut down and Restart keep today's look. The default stays `now`. The owner has not checked the paper look on a
 real box.
 
@@ -1109,8 +1109,9 @@ real box.
 | `Closing` | closing | `Spin` |
 | `ListMenu` | list | |
 | `Boot` | message | |
+| `Collecting` | collecting | |
 | `Static` whose `data` is a list or a question | list | |
-| `Static` whose `data` is a message, Volume or Info | message, volume, info | |
+| `Static` whose `data` is a message, Volume, Info or the Wi-Fi code | message, volume, info, code | |
 | `Static` with `about` set, after one of the screens above the lists | saving | |
 | any other | none: the renderer gets it as it is | as it is |
 
@@ -1121,6 +1122,11 @@ posted: a rose comes back open, without its record.
 starting, loading, a change of band, and "This show didn't load". In a message the moon says what happens: fallen
 (still after 6.25 s), up, or at work with the bus on its way. A new status under the same title goes on where the old
 one had got to. The words are `paper_lists.SAYS`.
+
+**The Wi-Fi code and Collecting shows** lie over the screen too, and the renderer cuts to them without a crossfade. The
+code is the matrix as it is, on a white card at 3 px a square (up to 33 squares); no hold bar is laid over it. It takes
+turns with its words every 6 s. Collecting shows has a moon for each band to load. One more is lit at most every
+0.15 s, never past the band the loader has reached, and no screen is kept under it.
 
 **Names.** A paper screen keeps the name of the request it came from (GZ-D-052), so the healthy-start mark, the
 slow-scene guard and `stats()` work as before.

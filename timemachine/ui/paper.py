@@ -17,7 +17,8 @@ import types
 import numpy as np
 
 from timemachine.ui import anim
-from timemachine.ui.paper_lists import home, InfoPart, ListPart, MessagePart, Part, PlainPart, SAYS, VolumePart
+from timemachine.ui.paper_lists import (CodePart, CollectingPart, home, InfoPart, ListPart, MessagePart, Part,
+                                        PlainPart, SAYS, VolumePart)
 from timemachine.ui.papermoon import adapter, core, favorites, messages, motion, record, trip
 from timemachine.ui.papermoon.night import layer
 from timemachine.ui.papermoon.playing import playing
@@ -33,9 +34,12 @@ MINUTE = 60.0  # seconds between two lines in the log about how fast the picture
 # What each request is to the scene. A Static is a saving notice only in some places: see `Front._kind`.
 KINDS = {anim.Dial: "dial", anim.Travel: "flight", anim.RandomTrip: "flight", anim.Landing: "landing",
          anim.Spin: "playing", anim.Opening: "art", anim.Ambient: "art", anim.Closing: "closing", anim.ListMenu: "list",
-         anim.Boot: "message"}
+         anim.Boot: "message", anim.Collecting: "collecting"}
 # the kinds laid over a screen, which is kept under them and comes back
-COVERS = ("list", "message", "volume", "info")
+COVERS = ("list", "message", "volume", "info", "code", "collecting")
+# The pictures the renderer must not fade into from another one: a phone has to read the code, and Collecting has
+# its own way in
+CUT_TO = ("code", "collecting")
 # The messages after which the screen under them can not come back. "didnt-load" is one because its flight has
 # failed: SELECT asks for the same show again, and a kept flight would pass for that journey and start none
 LETS_GO = ("starting", "looking", "loading", "switching", "didnt-load")
@@ -75,9 +79,14 @@ def _said(data):
     """The kind of a request by what it says, or None: the renderer gets one that says nothing as it is."""
     if not isinstance(data, anim.Said):
         return None
-    if data.kind in ("volume", "info"):
+    if data.kind in ("volume", "info", "code"):
         return data.kind
     return "message" if data.kind in SAYS else None
+
+
+def _told(kind):
+    """The fields of a `Screen` of `kind` that differ from its own: what the renderer is told of the picture."""
+    return {"crossfades": False} if kind in CUT_TO else {}
 
 
 def view_of(show):
@@ -232,6 +241,7 @@ class Screen:
     message: object
     name: str
     after: object = None
+    crossfades: bool = True  # the renderer may fade into it from a picture that is not one of these
 
     def start(self, shared):
         self.scene.take(self.message)
@@ -240,6 +250,8 @@ class Screen:
     bar_rows = 24  # the hold bar is a strip of paper, higher than today's bar
 
     def hold_bar(self, blend, text, frac):
+        if self.message is not None and self.message.kind == "code":
+            return self.scene.bare(blend)  # no strip ever lies over the Wi-Fi code
         return self.scene.held(blend, text, frac)
 
 
@@ -989,6 +1001,13 @@ class Scene:
     def _to_info(self, message):
         self._cover(message, InfoPart)
 
+    def _to_code(self, message):
+        self._cover(message, CodePart)
+
+    def _to_collecting(self, message):
+        self._cover(message, CollectingPart)
+        self._let_go()  # the shows are still being loaded: there is no screen to come back to
+
     def _go_plain(self, message):
         """Today's picture takes the place of a list that failed; what is under stays. Called while the fault is
         being handled, so that the line in the log has its traceback."""
@@ -1126,13 +1145,19 @@ class Scene:
         """The picture on show under the hold bar, as the panel takes it. `blend`: what the renderer shows when
         that is not the scene's own last picture, as between two looks. A hold may come right after a drop or a
         failure, so the picture and the Night may be old, or not there at all."""
+        return core.to565(trip.hold(self._on_show(blend), self._backdrop(), text, frac))
+
+    def bare(self, blend):
+        """The picture on show under a hold that draws no bar, as the panel takes it."""
+        return core.to565(self._on_show(blend))
+
+    def _on_show(self, blend):
+        """A float picture to draw on: `blend` if there is one, else the scene's last."""
         if blend is not None:
-            under = np.array(blend, np.float32)
-        elif self.picture is not None:
-            under = self.picture.copy()  # the next picture may be made from it, so the bar is drawn on a copy
-        else:
-            under = np.zeros((core.H, core.W, 3), np.float32)
-        return core.to565(trip.hold(under, self._backdrop(), text, frac))
+            return np.array(blend, np.float32)
+        if self.picture is not None:
+            return self.picture.copy()  # the next picture may be made from it, so nothing is drawn on it itself
+        return np.zeros((core.H, core.W, 3), np.float32)
 
     def draw(self):
         """One picture of what is on, as the panel takes it, and the part it is of. None for the picture: the part's
@@ -1254,7 +1279,7 @@ class Front:
         message = Message(kind, request, name, self._clock(), venue)
         self.scene.put(message, drop=self._asleep)  # asleep, nothing takes: only the newest is kept
         after = AFTER.get(type(request))
-        return Screen(self.scene, message, name, after and Screen(self.scene, None, after))
+        return Screen(self.scene, message, name, after and Screen(self.scene, None, after), **_told(kind))
 
     def _kind(self, request):
         if type(request) is anim.Static:  # one class for many screens: told apart by what it says

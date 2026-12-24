@@ -1,5 +1,5 @@
-"""What the paper look lays over a screen: its lists, questions, messages, Volume and Info, drawn by `papermoon`
-from the data of a request.
+"""What the paper look lays over a screen: its lists, questions, messages, Volume, Info, the Wi-Fi code and
+Collecting shows, drawn by `papermoon` from the data of a request.
 
 A cover is a part that takes the place of a screen for a while. The scene keeps that screen and puts it back, so a
 cover draws from its own message and touches nothing of what is under it. All of it runs on `ui-renderer`.
@@ -12,6 +12,8 @@ import math
 
 import numpy as np
 
+from .anim import COLLECT_STEP
+from .menus import band_look
 from .papermoon import adapter, letters, lists, messages, motion, places
 
 NOWHERE = "On the road"  # a saved show whose venue says nothing
@@ -365,6 +367,78 @@ class VolumePart(StillPart):
 
     def picture(self, now):
         return messages.volume(self.night, self._level)
+
+
+class CodePart(StillPart):
+    """The Wi-Fi code, on the box's own night. A phone has to read it, so nothing is ever laid over it."""
+
+    kind = "code"
+
+    def __init__(self, night, message):
+        super().__init__(home(), message)
+
+    def post(self, message):
+        matrix, self._foot = message.request.data.names
+        self._grid = [list(row) for row in matrix]  # the package takes a list of rows of numbers
+
+    def picture(self, now):
+        return messages.qr(self.night, self._grid, self._foot)
+
+
+class CollectingPart(Part):
+    """Collecting shows: a moon for each band to load, lit when its shows are in. The walk to the band the loader has
+    reached is the part's own, a moon at a time and never past it, so a post in the middle of it goes on from what
+    is lit."""
+
+    kind = "collecting"
+    covers = True
+
+    def __init__(self, night, message):
+        self._looks = {}  # the Night of each band, for its moon
+        self._bands = None
+        self._lit = None
+        self._moved = -math.inf
+        self._since = None
+        self.post(message)
+
+    def takes(self, message):
+        return message.kind == self.kind
+
+    def post(self, message):
+        request = message.request
+        given = tuple(request.collections)
+        # the loader's order names a band where it has got that far; it is never longer than the row of moons
+        bands = tuple(request.order)[:len(given)] + given[len(request.order):]
+        if bands != self._bands:
+            # a Night of its own, and a new one for other bands: the package keeps the moons it drew by how many
+            # are lit, not by which bands they are
+            self.night, self._bands = home(), bands
+            for code in bands:
+                if code not in self._looks:
+                    self._looks[code] = _dressed(band_look(code))
+        self._count = request.count or 0
+        self._target = max(0, min(request.done, len(bands) - 1))
+        if self._lit is None:
+            self._lit = self._target
+
+    def picture(self, now):
+        if self._since is None:
+            self._since = now
+        self._lit = min(self._lit, self._target)
+        if self._lit < self._target and now - self._moved >= COLLECT_STEP - 1e-9:
+            self._lit, self._moved = self._lit + 1, now
+        self.still = not self._bands  # with no band there is no moon to turn
+        self.moving = not self.still
+        looks = [self._looks[code] for code in self._bands]
+        return messages.collecting(self.night, self._count, self._loading(), looks, self._lit, now - self._since)
+
+    def _loading(self):
+        """The name of the band whose moon turns, cut at a word where the foot of the screen is too short for it."""
+        if not self._bands:
+            return ""
+        code = self._bands[self._lit]
+        name = band_look(code)[1]
+        return fitted(name if readable(name) else code, lambda t: letters.TEXT.width(t, 6.2) <= 92)
 
 
 class InfoPart(StillPart):

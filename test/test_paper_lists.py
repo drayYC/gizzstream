@@ -6,6 +6,7 @@ thread and no sleep. A rig is in today's look unless it is made by `paper_rig`.
 import dataclasses
 import datetime
 import importlib
+import json
 import logging
 import pathlib
 import pkgutil
@@ -25,16 +26,17 @@ from timemachine.ui import render as render_mod
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import (Ambient, Boot, Closing, ListData, ListMenu, Opening, RandomTrip, Row, Said, Spin,
                                  Static)
-from timemachine.ui.papermoon import core, lists, places
+from timemachine.ui.papermoon import adapter, core, lists, places
 from timemachine.ui.papermoon import favorites as moon_favorites
+from timemachine.wifi import qr as wifi_qr
 
 from . import ui_samples
 from .test_favorites import EMPTY_ISO, ROW_GD, ROW_HERE, ROW_KG, fav_rig
 from .test_paper_engine import (BAR_ROWS, BAR_TEXT, Stepped, dithered, levels,
                                 no_ui_thread_left)  # noqa: F401  the guard runs for every test here
-from .test_paper_stage import (BAND, DESIGN, FIRST, Paper, ScenesReady, box_on_dial, boxes_of, give, landed_box, look,
-                               made, on_panel, open_rose, pick, playing_desk, posted, recorded, right_show, rose_on,
-                               same, shows, unslept)  # noqa: F401  `unslept` is a fixture
+from .test_paper_stage import (BAND, DESIGN, FIRST, Box, Paper, ScenesReady, box_on_dial, boxes_of, give, landed_box,
+                               look, made, on_panel, open_rose, pick, playing_desk, posted, recorded, right_show,
+                               rose_on, same, shows, unslept)  # noqa: F401  `unslept` is a fixture
 from .test_ui_app import make_app, open_dial
 from .ui_fakes import MENU_TWO, AppClock, MenuRig, RecordingRenderer, menu_snapshot
 
@@ -2054,3 +2056,253 @@ def test_r28_a_message_that_fails_logs_one_line_and_the_next_post_draws(where, m
     stage.run(8.0)
     shows(stage.g, drawn_message(stage.scene.part.night, "Lost the Wi-Fi",
                                  small="Trying again. The music comes back on its own."))
+
+
+# --- the Wi-Fi code ------------------------------------------------------------------------------------------------
+
+
+SSIDS = ("TimeMachine-AB12", "TimeMachine-AB12-Back-Room-12345")  # 16 letters and 32
+BY_PHONE, BY_STOP = "Scan with your phone", "Press STOP to go back"
+
+
+def joining(ssid):
+    """The code of `ssid` as the Wi-Fi worker sends it."""
+    return wifi_qr.matrix(wifi_qr.join_text(ssid))
+
+
+def code_request(matrix, foot=BY_PHONE):
+    said = Said("code", (tuple(tuple(row) for row in matrix), foot))
+    return Static("Setup", lambda: screens.setup_qr(matrix), data=said)
+
+
+def drawn_code(matrix, foot=BY_PHONE):
+    """The panel's picture of the code, as `papermoon` draws it on the box's own night."""
+    return core.to565(papermoon.messages.qr(paper_lists.home(), [list(row) for row in matrix], foot))
+
+
+def words_from(monkeypatch):
+    """The title and the time of every picture of a message from now on."""
+    seen, real = [], paper_lists.messages.message
+
+    def message(night, title, small, keys, moon, t):
+        seen.append((title, t))
+        return real(night, title, small, keys, moon, t)
+
+    monkeypatch.setattr(paper_lists.messages, "message", message)
+    return seen
+
+
+def setup_shows(box, title):
+    """The message titled `title` is on the panel."""
+    assert box.scene.part.kind == "message" and box.scene.part._words[0] == title
+    shows(box.g, core.to565(box.scene.picture))
+
+
+@pytest.mark.parametrize("origin", ("boot", "menu"))
+def test_r17_every_setup_view_is_drawn_and_the_code_and_its_words_take_turns(origin, monkeypatch, unslept):
+    if origin == "menu":
+        box = box_on_dial()
+        rig = SimpleNamespace(ctl=box.app.controller, press=box.press)
+        confirmed(rig, "wifi")
+        box.run()
+        setup_shows(box, "Wi-Fi setup")  # "Starting"
+    else:
+        box = Box()
+        box.run()
+    ctl, rows, foot = box.app.controller, joining(SSIDS[0]), BY_STOP if origin == "menu" else BY_PHONE
+    seen = words_from(monkeypatch)
+
+    def report(*event, seconds=0.3):
+        ctl.on_wifi(*event)
+        box.run(seconds)
+
+    report("setup", SSIDS[0], rows, origin)
+    assert box.scene.part.kind == "code"
+    shows(box.g, drawn_code(rows, foot))
+    for _ in range(2):
+        del seen[:]
+        box.run(states.SETUP_SWAP)
+        setup_shows(box, "Join this Wi-Fi")
+        assert seen[0] == ("Join this Wi-Fi", 0.0)
+        box.run(states.SETUP_SWAP)
+        assert box.scene.part.kind == "code"
+        shows(box.g, drawn_code(rows, foot))
+    report("phone")
+    setup_shows(box, "Pick your Wi-Fi")
+    report("joining", "Home")
+    setup_shows(box, "Joining your Wi-Fi")
+    report("failed", "Home")
+    setup_shows(box, "Couldn't join the Wi-Fi")
+    box.run(states.REFUSED_SECONDS)
+    shows(box.g, drawn_code(rows, foot))  # a failed join leads back to the code
+    report("trying")
+    setup_shows(box, "Trying saved Wi-Fi")
+    report("joined", "Home")
+    setup_shows(box, "Joined your Wi-Fi")
+    assert not box.g.problems
+
+
+def test_r17_stop_on_the_code_and_a_refusal_are_drawn(unslept):
+    box = box_on_dial()
+    ctl = box.app.controller
+    confirmed(SimpleNamespace(ctl=ctl, press=box.press), "wifi")
+    ctl.on_wifi("setup", SSIDS[0], joining(SSIDS[0]), "menu")
+    box.run()
+    box.press("stop")
+    box.run()
+    setup_shows(box, "Reconnecting")
+    ctl.on_wifi("refused", "menu", "cable")
+    box.run()
+    setup_shows(box, "Couldn't start Wi-Fi setup")
+    assert not box.g.problems
+
+
+def test_r17_a_post_while_the_code_is_up_loses_nothing():
+    first, second = joining(SSIDS[0]), joining("TimeMachine-CD34")
+    stage = on_stage(code_request(first))
+    under = stage.scene.under
+    assert under.kind == "playing"
+    stage.front.post(code_request(second, BY_STOP))
+    stage.run(0.3)
+    shows(stage.g, drawn_code(second, BY_STOP))
+    assert stage.scene.under is under
+    stage.front.post(Spin(G))
+    stage.run(0.3)
+    assert stage.scene.part is under and stage.scene.under is None
+    assert not stage.g.problems
+
+
+@pytest.mark.parametrize("ssid", SSIDS, ids=("16", "32"))
+def test_r18_every_square_of_the_code_is_exact_on_the_panel_from_the_first_picture_to_the_last(ssid):
+    assert len(ssid) in (16, 32)
+    matrix = joining(ssid)
+    n = len(matrix)
+    assert n == 29
+    stage = on_stage()
+    stage.front.post(Static("Before", lambda: screens.notice("", "Before", "")))  # one of today's pictures
+    stage.run(0.3)
+    stage.front.post(code_request(matrix))
+    stage.g.renderer.step()
+    first = stage.g.panel.picture.copy()
+
+    side = n * 3 + 24
+    x0, y0 = 6, (128 - 14 - side) // 2 + 1
+    want = np.full((side, side), 0xFFFF)  # the card: four white squares on each side of the code
+    for r, row in enumerate(matrix):
+        for c, dark in enumerate(row):
+            if dark:
+                want[12 + 3 * r:15 + 3 * r, 12 + 3 * c:15 + 3 * c] = 0x0000
+    assert np.array_equal(first[y0:y0 + side, x0:x0 + side], want)
+    shows(stage.g, drawn_code(matrix))
+    stage.run(states.SETUP_SWAP - 0.1)
+    assert np.array_equal(stage.g.panel.picture, first)
+    stage.g.renderer.hold(BAR_TEXT)
+    stage.g.run(1.0)
+    assert np.array_equal(stage.g.panel.picture, first)  # no strip over the code
+    stage.g.renderer.release()
+    stage.g.run(0.3)
+    assert np.array_equal(stage.g.panel.picture, first) and not stage.g.problems
+
+
+@pytest.mark.parametrize("name, foot", (("S21a-setup-qr", BY_PHONE), ("S21c-setup-qr-menu", BY_STOP)))
+def test_r18_the_code_equals_the_design(name, foot, monkeypatch):
+    monkeypatch.setattr(paper_lists, "home", DESIGN.home)  # the design's box says a date, the app's none
+    stage = on_stage(code_request(json.loads((DESIGN.DATA / "qr.json").read_text()), foot), under=None)
+    on_panel(stage.g.panel.picture, name)
+
+
+# --- Collecting shows ----------------------------------------------------------------------------------------------
+
+
+def collecting_drawn(monkeypatch, clock):
+    """(time, lit moons, count, band named, number of moons) of every picture of Collecting from now on."""
+    seen, real = [], paper_lists.messages.collecting
+
+    def collecting(night, count, band, looks, done, t=0.0):
+        seen.append((clock(), done, count, band, len(looks)))
+        return real(night, count, band, looks, done, t)
+
+    monkeypatch.setattr(paper_lists.messages, "collecting", collecting)
+    return seen
+
+
+def test_r20_a_moon_more_every_015_s_and_never_past_the_loader(monkeypatch):
+    stage = on_stage()
+    seen = collecting_drawn(monkeypatch, stage.g.clock)
+    stage.front.post(anim.Collecting(CODES, 0, None))
+    stage.run(0.2)
+    assert stage.scene.under is None  # the screen before is of no use to it
+    assert (seen[0][1], seen[0][2]) == (0, 0)  # no count yet reads 0
+    stage.front.post(anim.Collecting(CODES, 5, 100))
+    stage.run(0.4)
+    half = seen[-1][1]
+    assert 0 < half < 5
+    stage.front.post(anim.Collecting(CODES, 7, 200))  # in the middle of the walk
+    stage.run(2.0)
+    lit = [s[1] for s in seen]
+    steps = [(t, done) for (t, done, *_), before in zip(seen[1:], lit) if done != before]
+    assert [done for _, done in steps] == [1, 2, 3, 4, 5, 6, 7]
+    assert min(b - a for (a, _), (b, _) in zip(steps, steps[1:])) >= anim.COLLECT_STEP - 1e-6
+    assert seen[-1][1:] == (7, 200, theme.band(CODES[7])[0], len(CODES))
+    assert stage.scene.part.moving and not stage.g.problems
+
+
+@pytest.mark.parametrize("order", ((), ("Phish",), ("Phish", "Ween", "GratefulDead", "Osees", "Goose")),
+                         ids=("none", "shorter", "longer"))
+def test_r20_the_order_of_the_loader_names_the_moons(order, monkeypatch):
+    collections = ("GratefulDead", "Phish", "Ween")
+    stage = on_stage()
+    seen = collecting_drawn(monkeypatch, stage.g.clock)
+    stage.front.post(anim.Collecting(collections, 9, 3, order))
+    stage.run(0.3)
+    bands = order[:3] + collections[len(order[:3]):]
+    assert seen[-1][1:] == (2, 3, theme.band(bands[2])[0], 3)
+    assert stage.scene.part._bands == bands and not stage.g.problems
+
+
+def test_r20_an_order_that_grows_changes_the_moons_that_are_drawn():
+    stage = on_stage()
+    stage.front.post(anim.Collecting(CODES[:4], 2, 1, (CODES[0],)))
+    stage.run(0.3)
+    night = stage.scene.part.night
+    looks = dict(stage.scene.part._looks)
+    stage.front.post(anim.Collecting(CODES[:4], 2, 1, (CODES[0], CODES[1])))  # the same bands
+    stage.run(0.3)
+    assert stage.scene.part.night is night
+    stage.front.post(anim.Collecting(CODES[:4], 2, 1, (CODES[0], CODES[5])))
+    stage.run(0.3)
+    assert stage.scene.part.night is not night
+    assert all(stage.scene.part._looks[code] is look for code, look in looks.items())
+
+
+def test_r20_the_box_collects_in_the_paper_look_under_todays_name(unslept):
+    box = Box()
+    box.run()
+    box.app.controller.on_collecting(CODES[:3], 1, 40)
+    box.run(0.5)
+    assert box.scene.part.kind == "collecting" and box.shown[-1].name == "Collecting"
+    assert not box.shown[-1].crossfades
+    shows(box.g, core.to565(box.scene.picture))
+    assert not box.g.problems
+
+
+@pytest.mark.parametrize("name, count, done", (("S03b-collecting-many", 48210, 12),
+                                               ("S03c-collecting-many-start", 1203, 0)))
+def test_r20_collecting_equals_the_design(name, count, done, monkeypatch):
+    nights = {code: night for (code, _, _), night in zip(DESIGN.BANDS, DESIGN.band_nights())}
+    monkeypatch.setattr(paper_lists, "home", DESIGN.home)  # the design says names and years of its own
+    monkeypatch.setattr(paper_lists, "_dressed", lambda look: nights[look[0]])
+    part = paper_lists.CollectingPart(None, SimpleNamespace(request=anim.Collecting(CODES, done, count)))
+    part.picture(0.0)
+    on_panel(core.to565(part.picture(0.5)), name)
+
+
+def test_r20_the_eight_bands_of_the_design_as_the_app_has_them():
+    # the design's S03 names a band the loader is not at, so this is the package's picture of what the app says
+    eight = ("GratefulDead", "Phish", "KingGizzardAndTheLizardWizard", "BillyStrings", "Ween", "JerryGarciaBand",
+             "WidespreadPanic", "Osees")
+    part = paper_lists.CollectingPart(None, SimpleNamespace(request=anim.Collecting(eight, 6, 23412)))
+    looks = [adapter.stage(adapter.face(theme.band(c)[0], c, theme.year_range(c))) for c in eight]
+    part.picture(0.0)
+    want = papermoon.messages.collecting(paper_lists.home(), 23412, theme.band(eight[6])[0], looks, 6, 0.5)
+    assert np.array_equal(core.to565(part.picture(0.5)), core.to565(want))
