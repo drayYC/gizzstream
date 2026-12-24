@@ -7,7 +7,7 @@ cache of `records` and the font cache of `theme`. Time and rotation are argument
 The pictures are checked against the reference PNGs of the design in test/reference/ui/. See docs/UI.md.
 """
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -62,6 +62,9 @@ class ShowView:
     offline: bool = False
     tapes: int | None = 1  # tapes of this date; over 1 is shown on the Dial
     year_text: str | None = None  # a year range such as "1977–79", in place of the year
+    # Out of comparisons: two views that differ only here are the same picture, so neither is worth a post
+    kind: str = field(default="", compare=False)  # the recording's kind as `showdata` names it; "" when unknown
+    saved: bool = field(default=False, compare=False)  # the sound is read from the card
     mtx: bool = False
     bands: int = 1  # bands with a show on this date; 2 or more is shown on the Dial in place of the tape count
     fav: bool = False  # the show is a favorite: a heart follows the band's name

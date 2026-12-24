@@ -439,7 +439,8 @@ class App:
         elif kind == "rooms":
             c.on_rooms(*a)
         elif kind == "switched":
-            c.on_switched(*a)
+            # Read here, not sent: the message has a fixed shape. ui-player sets `_source` before it posts.
+            c.on_switched(*a, saved=self._source == "the card")
         elif kind == "output":
             c.on_output(*a)
         elif kind == "rolled_back":
@@ -773,7 +774,7 @@ class App:
         shown = Tape(tape.artist, datetime.date.fromisoformat(iso),
                      shownum if foreign else artists.index(tape.artist), venue, titles, kind == showdata.SBD, flac, room,
                      1 if foreign else max(1, len(tapes)), -1 if foreign else index, kind == showdata.MATRIX, foreign,
-                     getattr(tape, "raw", 0) is not None)
+                     getattr(tape, "raw", 0) is not None, kind, self._source == "the card")
         if started is False:  # only False: a player that returns nothing has started
             self._late = (made, shown)
             return

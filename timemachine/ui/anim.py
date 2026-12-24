@@ -135,6 +135,8 @@ class Static:
 
     name: str
     draw: object
+    # What a save notice says, for a look that draws it itself: the words inside `draw` cannot be read back
+    about: object = field(default=None, compare=False, repr=False)
     after = None
 
     def start(self, shared):

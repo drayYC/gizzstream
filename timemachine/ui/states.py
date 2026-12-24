@@ -15,7 +15,7 @@ import datetime
 import logging
 import random
 from collections import namedtuple
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from . import menus, scenes, screens, theme, viz
 from .anim import (Ambient, Boot, Closing, Collecting, Dial, Landing, ListMenu, Opening, RandomTrip, ShutDown, Spin,
@@ -106,6 +106,9 @@ class Tape:
     # Dial. Set for the length of the load, so a later change of bands does not move it.
     foreign: bool = False
     savable: bool = True  # False: the tape has no record to make a copy from
+    # Out of comparisons, as in `ShowView`
+    kind: str = field(default="", compare=False)
+    saved: bool = field(default=False, compare=False)
 
 
 @dataclass
@@ -935,7 +938,8 @@ class Controller:
         title = t.titles[self.track] if 0 <= self.track < len(t.titles) else ""
         return ShowView(t.collection, (t.date.month, t.date.day, t.date.year), t.venue, title, self.track + 1,
                         max(1, len(t.titles)), frac if frac is not None else 0.0, t.sbd, t.flac, t.room,
-                        self.offline, t.tapes, mtx=t.mtx, fav=self._is_favorite(t.collection, t.date.isoformat()))
+                        self.offline, t.tapes, mtx=t.mtx, kind=t.kind, saved=t.saved,
+                        fav=self._is_favorite(t.collection, t.date.isoformat()))
 
     def _shown_pos(self, now):
         if self.play_state == "play" and not self.offline and self._known:
@@ -1232,10 +1236,12 @@ class Controller:
         if self._save_from.pop((band, iso), None) != self.state:
             return
         if hint == "failed":
-            message, line = "Couldn't add it", None
+            message, line, about = "Couldn't add it", None, "failed"
         else:
             message, line = "Favorite added", SAVED_HINTS.get(hint)
-        self.show_notice("Favorites", message, line, SAVED_SECONDS, color=theme.band(band, self.bands)[1], kind="fav")
+            about = line or ""
+        self.show_notice("Favorites", message, line, SAVED_SECONDS, color=theme.band(band, self.bands)[1], kind="fav",
+                         about=about)
 
     def _play_favorite(self, band, iso, now, years=None):
         """Travel to a favorite. The Dial goes to its date when its band is chosen."""
@@ -1404,14 +1410,14 @@ class Controller:
         seconds, title, message, hint = NOTICES[kind]
         self.show_notice(title, message.format(room=room), hint, seconds, left, kind=kind)
 
-    def show_notice(self, title, message, hint, seconds, left=None, color=None, kind="text"):
+    def show_notice(self, title, message, hint, seconds, left=None, color=None, kind="text", about=None):
         """A notice with its own text, for `seconds` (None: until a control), then back to `left`: a screen
         name or a menu level. Any control closes it."""
         now = self.clock()
         self._notice = Notice(kind, left or self.state, None if seconds is None else now + seconds)
         self._enter("notice")
         args = (title, message, hint) if color is None else (title, message, hint, color)
-        self._post(Static("Notice", lambda: screens.notice(*args)))
+        self._post(Static("Notice", lambda: screens.notice(*args), about=about))
 
     def _return(self, left, now):
         """Back to what a notice, the tape list or a menu level came from: a menu level, or a screen."""
@@ -1994,12 +2000,15 @@ class Controller:
         self._enter("switching")
         self._post(ListMenu("Speaker", shown, sel, acc, self._speaker_current(shown)))
 
-    def on_switched(self, ok, output, previous, titles=(), track=None):
+    def on_switched(self, ok, output, previous, titles=(), track=None, saved=None):
         """The switch came back. Done: the notice names the room (or this box), then the screen the menu came from.
         Failed: the old output plays on, and the notice leads back to S16 so another row can be tried.
         `titles` is the new player's own track list and `track` the place in it; they replace the screen's even when
-        the screen has moved on, because the player has changed whichever screen this report finds."""
+        the screen has moved on, because the player has changed whichever screen this report finds. The same goes
+        for `saved`, whether the new player reads the card; None when the caller does not say."""
         self._end_told = False  # the player restarted, whichever screen this report finds
+        if ok and self.tape and saved is not None:
+            self.tape = replace(self.tape, saved=saved)
         if ok and self.tape and titles:
             self.tape = replace(self.tape, titles=titles)
             if track is not None:
