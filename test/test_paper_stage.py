@@ -26,7 +26,7 @@ from timemachine.ui.screens import ShowView
 from . import ui_samples
 from .test_paper_engine import (BAR_TEXT, Packed, Stepped, dithered, levels, load_file, noise, panel_takes_nothing,
                                 plain, shows, under_bar)
-from .test_ui_app import make_app, open_dial, select
+from .test_ui_app import FLOW_TITLES, FlowRig, make_app, open_dial, select
 from .test_ui_menus import TH_HOME, sp_go, sp_open, sp_world, th_press
 from .ui_fakes import AppClock, MenuRig, RecordingRenderer
 
@@ -1150,3 +1150,323 @@ def test_r7_a_venue_that_is_known_is_there_on_the_first_picture():
         stage.run(0.01)
     assert at_once.scene.part.dialer.s.v.venue == "Venue of 1969-03-05"
     shows(at_once.g, settled.g.panel.picture)
+
+
+# --- Playing -------------------------------------------------------------------------------------------------------
+
+
+class HandBuilder:
+    """`ui-prebuild` as the test steps it: a job is made when the test says so."""
+
+    def __init__(self):
+        self.jobs = []
+
+    def queue(self, job):
+        self.jobs.append(job)
+
+    def step(self):
+        for job in self.jobs:
+            if job.missing():
+                try:
+                    job.build(0, {})
+                except Exception:
+                    pass  # the builder logs it and goes on
+                job.finished.set()
+
+
+def playing_desk():
+    desk = Desk()
+    desk.scene.builder = HandBuilder()
+    return desk
+
+
+def look(desk, after=0.0):
+    """The picture `after` seconds from the one before."""
+    desk.now += after
+    desk.scene.draw()
+    return desk.scene.picture
+
+
+def made(monkeypatch):
+    """The views a Night is made for, from now on."""
+    nights, real = [], paper.adapter.Night
+    monkeypatch.setattr(paper.adapter, "Night", lambda view: (nights.append(view), real(view))[1])
+    return nights
+
+
+def on_panel(packed, name):
+    reference = Image.open(pathlib.Path(__file__).parent / "reference" / "papermoon" / "screens" / f"{name}.png")
+    difference = ui_samples.compare(reference.convert("RGB"), levels(packed))
+    assert difference.ok, f"{name}: {difference}"
+
+
+GIZZ = dataclasses.replace(ui_samples.KG, date=(8, 16, 2024), flac=False)
+PHISH = dataclasses.replace(ui_samples.PH, flac=False)
+HEART = dataclasses.replace(GIZZ, date=(9, 14, 2024), fav=True)
+ONE_FILE = dataclasses.replace(
+    ui_samples.GD, date=(5, 10, 2024), venue="Northside Tavern, Atlanta, GA", n=1, N=1, sbd=False, kind="aud", tapes=1,
+    track="Tribute: A Celebration of The Allman Brothers Band Live at Northside Tavern / Atlanta, GA on 2024-05-10")
+
+
+def references():
+    """name -> (the Spin, the seconds the record has turned, the seconds Playing has been up; None: until the
+    sign's last line)."""
+    gd = ui_samples.GD
+    offline = dataclasses.replace(ui_samples.WSP, offline=True)
+    return {
+        "S06a-playing": (Spin(gd), 4, 0),
+        "S06b-playing-sonos": (Spin(GIZZ), 4, None),
+        "S06c-playing-generic": (Spin(PHISH), 4, 0),
+        "S06d-playing-noband": (Spin(ui_samples.OSEES), 4, 0),
+        "S06e-seek": (Spin(GIZZ, seek=(30.0, 761.0, 1082.0)), 4, 0),  # the strip at .70 of the song
+        "S06f-offline": (Spin(offline), 4, 0),
+        "S07a-paused": (Spin(GIZZ, state="pause"), 4, 0),
+        "S07b-stopped": (Spin(gd, state="stop"), 4, 0),
+        "S07c-ended": (Spin(PHISH, state="ended"), 4, 0),
+        "S25a-playing-heart": (Spin(HEART), 4, 0),
+        "M20-playing-flac": (Spin(dataclasses.replace(GIZZ, room="Living Room", flac=True)), 4, None),
+        "M21-playing-saved": (Spin(dataclasses.replace(gd, saved=True, fav=True)), 4, None),
+        "M22-playing-sixty": (Spin(dataclasses.replace(gd, n=31, N=62)), 4, 0),
+        "M23-playing-one-file": (Spin(ONE_FILE), 5, 0),  # the sign's first line over the name's second page
+    }
+
+
+def stand_at(desk, turned, up):
+    """Set the two clocks of what is on to `turned` and `up` seconds ago."""
+    scene = desk.scene
+    at = desk.now if scene.part.stood is None else scene.part.stood
+    if up is None:
+        lines = len(scene.part.night.turns)
+        up = paper.motion.FIRST + (lines - 2) * paper.motion.NEXT + 1 if lines > 1 else 0
+    scene.t0, scene.up = at - turned, at - up
+
+
+@pytest.mark.parametrize("name", references())
+def test_r15_a_posted_playing_is_its_reference_on_the_panel(name):
+    request, turned, up = references()[name]
+    desk = playing_desk()
+    desk.post(request)
+    stand_at(desk, turned, up)
+    if name == "M23-playing-one-file":  # its song has been on longer than Playing: no post says that
+        desk.scene.part._song_after = -paper.motion.PAGE
+    packed, _ = desk.scene.draw()
+    on_panel(packed, name)
+
+
+@pytest.mark.parametrize("name, show, text", [
+    ("S06g-hold", ui_samples.GD, "Random show"),
+    ("S25j-hold-remove", HEART, "Remove show"),
+    ("M18-hold-screen-off", GIZZ, "Screen off"),
+])
+def test_r21_the_hold_bar_over_playing_is_its_reference(name, show, text):
+    desk = playing_desk()
+    desk.post(Spin(show))
+    stand_at(desk, 4, 0)
+    before = look(desk).copy()
+    screen = paper.Screen(desk.scene, None, "Spin")
+    barred = screen.hold_bar(None, text, 0.6)
+    on_panel(barred, name)
+    assert screen.bar_rows == 24 and (barred.shape, barred.dtype) == ((128, 160), np.uint16)
+    same(desk.scene.picture, before)  # the next picture may be made from it
+    assert np.array_equal(barred[24:], core.to565(before)[24:])
+    blend = Image.new("RGB", (160, 128), (40, 90, 10))
+    under = screen.hold_bar(blend, text, 0.6)
+    assert np.array_equal(under[24:], core.to565(np.array(blend, np.float32))[24:])
+
+
+def test_r21_a_still_playing_gets_the_24_row_bar_from_the_renderer():
+    stage = Paper()
+    stage.front.post(Spin(ui_samples.GD, state="pause"))
+    stage.run(1.0)
+    still = stage.g.panel.picture.copy()
+    stage.g.renderer.hold("Random show")
+    stage.run(0.7)
+    shows(stage.g, stage.scene.held(None, "Random show", 1.0))
+    assert (stage.g.panel.picture[17:24] != still[17:24]).any()
+    stage.g.renderer.release()
+    stage.run(0.1)
+    shows(stage.g, still)
+    assert not stage.g.problems
+
+
+def test_r21_a_hold_with_nothing_on_is_still_drawn():
+    desk = playing_desk()
+    assert desk.scene.held(None, "Screen off", 0.5).shape == (128, 160)  # nothing was ever drawn
+    desk.post(Spin(ui_samples.GD))
+    look(desk)
+    desk.scene.drop()
+    assert np.array_equal(desk.scene.held(None, "Screen off", 0.5)[24:], core.to565(desk.scene.picture)[24:])
+
+
+def test_r16_a_paused_playing_comes_to_rest_and_nothing_is_drawn_or_due_after():
+    stage = Paper()
+    stage.front.post(Spin(ui_samples.GD))
+    stage.run(1.0)
+    stage.front.post(Spin(ui_samples.GD, state="pause"))
+    stage.run(1.0)
+    assert stage.scene.part.still and stage.g.renderer.step() is None
+    pushed = stage.g.panel.picture.copy()
+    frames = stage.g.renderer.stats()["animations"]["Spin"]["frames"]
+    stage.run(60.0)
+    assert stage.g.renderer.stats()["animations"]["Spin"]["frames"] == frames
+    shows(stage.g, pushed)
+
+
+def test_r16_play_goes_on_from_where_the_record_stood():
+    desk = playing_desk()
+    desk.post(Spin(ui_samples.GD))
+    look(desk, 2.0)
+    desk.post(Spin(ui_samples.GD, state="pause"))
+    part = desk.scene.part
+    lamps, pictures = [], []
+    for _ in range(12):
+        pictures.append(look(desk, 0.05))
+        lamps.append(part._lit(desk.now))
+    assert lamps[0] > lamps[4] and lamps[-1] == 0.38 and max(lamps) == lamps[0] and part.still
+    assert look(desk, 100.0) is pictures[-1]  # not drawn again
+    desk.post(Spin(ui_samples.GD))
+    assert desk.now - desk.scene.t0 == pytest.approx(2.0)
+    lamps = [(look(desk, 0.05), part._lit(desk.now))[1] for _ in range(12)]
+    assert lamps == sorted(lamps) and lamps[-1] == 1.0 and not part.still
+
+
+def test_r15_every_state_is_reached_by_what_the_controller_posts():
+    rig = FlowRig().start_show()
+    desk = playing_desk()
+
+    def heard():
+        assert isinstance(rig.last, Spin)
+        desk.now = rig.clock()
+        desk.post(rig.last)
+        part = desk.scene.part
+        look(desk)
+        return paper._row(part.night.v, part.state, part.seek)
+
+    rig.clock.advance(2)
+    rig.ctl.on_position(2.0, 200.0, rig.clock())
+    rig.ctl.step()  # the landing is over: Playing is posted
+    assert heard() == (1.0, None, None, None, None) and not desk.scene.part.still
+    rig.clock.advance(8)
+    rig.ctl.on_position(20.0, 200.0, rig.clock())
+    rig.hold("ffwd")
+    assert heard() == (1.0, "+30 sec", "0:50 of 3:20", None, 0.25)
+    rig.ctl.call_done("seek")  # the player is free again, so a standing position counts
+    rig.after(2)
+    rig.ctl.on_position(52.0, 200.0, rig.clock())
+    assert heard()[1:3] == (None, None)
+    rig.after(5)  # the position has not moved
+    assert rig.last.show.offline and heard()[1] == "Offline. Waiting." and not desk.scene.part.still
+    rig.ctl.on_position(53.0, 200.0, rig.clock())
+    rig.after(2)
+    assert heard()[1] is None
+    rig.press("play_pause")
+    assert heard() == (0.38, "Paused", None, None, None)
+    rig.press("stop")
+    assert heard() == (0.0, "Stopped", "PLAY starts over", 1, 0.0)
+    rig.press("play_pause")
+    assert heard()[:2] == (1.0, None)
+    rig.ctl.on_ended()
+    assert heard() == (0.0, "The end", "PLAY to hear it again", len(FLOW_TITLES), 1.0)
+    look(desk, 1.0)
+    assert desk.scene.part.still
+
+
+def test_r15_a_seek_with_no_length_known_says_the_place_alone():
+    assert paper._row(paper.view_of(ui_samples.GD), "play", (-15.0, 65.4, None)) == (1.0, "-15 sec", "1:05", None, None)
+
+
+def test_r16_progress_and_skips_make_no_night(monkeypatch):
+    desk = playing_desk()
+    desk.post(Spin(ui_samples.GD))
+    look(desk)
+    night, nights = desk.scene.part.night, made(monkeypatch)
+    for i in range(1000):
+        desk.post(Spin(dataclasses.replace(ui_samples.GD, frac=i / 1000)))
+    for n in range(1, 23):
+        desk.post(Spin(dataclasses.replace(ui_samples.GD, n=n, track=f"Song {n}", frac=0, fav=n % 2 == 0)))
+    look(desk, 1 / 30)
+    assert not nights and not desk.scene.builder.jobs and desk.scene.part.night is night
+    assert (night.v.n, night.v.track, night.v.kept) == (22, "Song 22", True)
+
+
+def test_r16_a_new_song_starts_at_its_first_page():
+    desk = playing_desk()
+    desk.post(Spin(ONE_FILE))
+    look(desk, 7.0)
+    assert paper.motion.page(desk.now - desk.scene.up - desk.scene.part._song_after) == 1
+    desk.post(Spin(dataclasses.replace(ONE_FILE, track="Another")))
+    assert paper.motion.page(desk.now - desk.scene.up - desk.scene.part._song_after) == 0
+
+
+def test_r17_another_show_takes_over_when_its_stage_is_made():
+    desk = playing_desk()
+    desk.post(Spin(ui_samples.GD))
+    old = look(desk, 1.0).copy()
+    night, up = desk.scene.part.night, desk.scene.up
+    desk.post(Spin(PHISH))
+    assert [job.kind for job in desk.scene.builder.jobs] == ["stage"]
+    assert look(desk).shape == old.shape and desk.scene.part.night is night and desk.scene.up == up
+    desk.scene.builder.step()
+    look(desk, 0.1)
+    assert desk.scene.part.night is desk.scene.builder.jobs[0].result is desk.scene.kept_night
+    assert desk.scene.t0 == desk.scene.up == desk.now
+
+
+@pytest.mark.parametrize("fails", (False, True), ids=("late", "failed"))
+def test_r17_a_stage_that_is_late_or_fails_is_made_on_the_spot(monkeypatch, fails):
+    desk = playing_desk()
+    desk.post(Spin(ui_samples.GD))
+    look(desk)
+    if fails:
+        monkeypatch.setattr(paper, "_made_stage", lambda view: 1 / 0)
+    desk.post(Spin(PHISH))
+    nights = made(monkeypatch)
+    if fails:
+        desk.scene.builder.step()
+        look(desk, 0.05)
+    else:
+        look(desk, 0.99)
+        assert not nights
+        desk.post(Spin(ui_samples.OSEES))  # a newer one does not start the second over
+        look(desk, 0.02)
+        assert [job.cancelled for job in desk.scene.builder.jobs] == [True, True]
+    want = "Phish" if fails else "Osees"
+    assert [view.code for view in nights] == [want] and desk.scene.part.night.v.code == want
+    assert desk.scene.up == desk.now
+
+
+def test_r17_another_speaker_keeps_the_show_where_it_is():
+    desk = playing_desk()
+    desk.post(Spin(GIZZ))
+    look(desk, 2.0)
+    night, clocks = desk.scene.part.night, (desk.scene.t0, desk.scene.up)
+    desk.post(Spin(dataclasses.replace(GIZZ, room="Office", n=4)))
+    assert desk.scene.part.night is night and (night.v.n, night.v.room) == (4, GIZZ.room)
+    desk.scene.builder.step()
+    look(desk, 0.1)
+    assert desk.scene.part.night is not night and desk.scene.part.night.v.room == "Office"
+    assert (desk.scene.t0, desk.scene.up) == clocks
+
+
+def test_r17_a_stage_no_longer_wanted_is_not_made():
+    desk = playing_desk()
+    desk.post(Spin(ui_samples.GD))
+    desk.post(Spin(PHISH))
+    desk.post(Spin(ui_samples.GD))
+    desk.post(Spin(PHISH))
+    desk.scene.drop()
+    assert [job.cancelled for job in desk.scene.builder.jobs] == [True, True]
+
+
+def test_r25_playing_comes_back_on_the_night_it_had(monkeypatch):
+    desk = playing_desk()
+    desk.post(Spin(ui_samples.GD))
+    look(desk)
+    night = desk.scene.part.night
+    desk.scene.drop()
+    nights = made(monkeypatch)
+    desk.post(Spin(dataclasses.replace(ui_samples.GD, n=13)))
+    assert not nights and desk.scene.part.night is night and night.v.n == 13
+    desk.scene.drop()
+    desk.post(Spin(PHISH))  # with nothing on there is nothing to show while a job runs
+    assert [view.code for view in nights] == ["Phish"] and not desk.scene.builder.jobs

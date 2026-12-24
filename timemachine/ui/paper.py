@@ -8,12 +8,16 @@ two threads share, apart from the one reference `scene.night`.
 """
 import collections
 import dataclasses
+import functools
 import logging
 import math
 import threading
 
+import numpy as np
+
 from timemachine.ui import anim
-from timemachine.ui.papermoon import adapter, core, motion
+from timemachine.ui.papermoon import adapter, core, motion, trip
+from timemachine.ui.papermoon.playing import playing
 from timemachine.ui.text import KIND_NAMES, clean_track
 from timemachine.ui.theme import band
 
@@ -33,6 +37,14 @@ HINT = ("Turn MONTH, DAY and YEAR", "Press SELECT to play")  # on the Dial until
 # The app says SELECT found nothing to play by posting the Dial four times, the lamp off in the first and third,
 # within this many seconds. The lamp's two tries are one move of the drawing, so only the first post starts it.
 BLINK_SPAN = 0.45
+
+LAMPS = {"pause": 0.38, "stop": 0.0, "ended": 0.0}  # how bright the lamp of Playing is; in any other state, 1
+# The sign and the words in place of the song, while the music stands
+STANDING = {"pause": ("Paused", None), "stop": ("Stopped", "PLAY starts over"),
+            "ended": ("The end", "PLAY to hear it again")}
+STAGE = ("code", "band", "date", "venue", "kind", "room", "flac", "saved", "part")  # what `adapter.same_stage` compares
+STAGE_LATE = 1.0  # seconds the stage on show stays at most while the next one is made aside
+SETTLED = -math.inf  # since when a lamp or a sign that did not have to move has been as it is
 
 _DROP = object()  # in the queue: forget what is on before taking what follows
 
@@ -61,6 +73,37 @@ def _days_and_counts(request):
 
 def _new_dialer(view, days, counts):
     return motion.Dialer(adapter.Posted(view, days, counts), view.date)
+
+
+def _on_stage(view, night):
+    """The Night for `view`: `night` itself when its stage can stay, else one made now."""
+    if night is not None and night.v.N != view.N:
+        night.shelf = core.Shelf(32)  # what `papermoon` kept of the strip is not keyed by the number of songs
+    return adapter.stage(view, night)
+
+
+def _made_stage(view):
+    night = adapter.stage(view)
+    playing(night, 0.0)  # its town, its sign and its words are drawn with it, off the renderer's thread
+    return night
+
+
+def _minutes(seconds):
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
+def _row(view, state, seek):
+    """What Playing shows in `state`: (the lamp, the notice on the sign, words in place of the song, the song's
+    number and the place in it for the strip). None: what the show itself says."""
+    lamp = LAMPS.get(state, 1.0)
+    if seek:
+        delta, place, length = seek
+        words = f"{_minutes(place)} of {_minutes(length)}" if length else _minutes(place)
+        return lamp, f"{delta:+.0f} sec", words, None, place / length if length else None
+    if state in STANDING:
+        n, frac = {"stop": (1, 0.0), "ended": (view.N, 1.0)}.get(state, (None, None))
+        return (lamp, *STANDING[state], n, frac)
+    return lamp, "Offline. Waiting." if view.offline else None, None, None, None
 
 
 class Job:
@@ -120,6 +163,11 @@ class Screen:
     def start(self, shared):
         self.scene.take(self.message)
         return _Run(self, isinstance(shared.get(anim.SHOWN), Screen))
+
+    bar_rows = 24  # the hold bar is a strip of paper, higher than today's bar
+
+    def hold_bar(self, blend, text, frac):
+        return self.scene.held(blend, text, frac)
 
 
 class _Run:
@@ -228,6 +276,120 @@ class DialPart(Part):
         image = self.dialer.frame(dt, now=self._moon, **self._words)
         self.night = self.dialer.now["st"]
         return image
+
+
+class PlayingPart(Part):
+    """Playing, in all its states. Its two clocks are on the scene: `t0`, since when the record has turned, and
+    `up`, since when Playing has been up."""
+
+    kind = "playing"
+
+    def __init__(self, scene, night, state, seek):
+        self.scene, self.night = scene, night
+        self.state, self.seek = state, seek
+        self.stood = None if state == "play" else scene.clock()  # when the record and the weather stopped
+        lamp, notice = _row(night.v, state, seek)[:2]
+        self._lamp = lamp, lamp, SETTLED  # from, to, since when
+        self._notice = notice, SETTLED  # the words, since when
+        self._song, self._song_after = (night.v.n, night.v.track), 0.0  # the seconds of Playing before the song
+        self._wanted = None  # (job, view, state, seek, when first asked): the stage that is to take over
+        self._kept = None  # the last picture, and what it shows
+
+    def update(self, view, state, seek):
+        """A post of the app. A new song, place, progress or heart goes onto the stage that is on; anything else
+        takes a new stage, which is made aside."""
+        now = self.scene.clock()
+        on = self.night.v
+        if adapter.same_stage(on, view):
+            self._drop_wanted()
+        else:
+            self._want(view, state, seek, now)
+            if (view.code, view.date) != (on.code, on.date):
+                return  # another show: what is on is drawn on as it was
+            view = dataclasses.replace(view, **{name: getattr(on, name) for name in STAGE})
+        self.night = _on_stage(view, self.night)
+        self._set(state, seek, now)
+
+    def _want(self, view, state, seek, now):
+        asked = now
+        if self._wanted is not None:
+            job, wanted, _, _, asked = self._wanted
+            if not adapter.same_stage(wanted, view):
+                self._drop_wanted()
+        if self._wanted is None:
+            job = Job("stage", functools.partial(_made_stage, view))
+            self.scene.builder.queue(job)
+        self._wanted = job, view, state, seek, asked
+
+    def cancel(self):
+        self._drop_wanted()
+
+    def _drop_wanted(self):
+        """The stage that was to take over is not wanted any more."""
+        if self._wanted is not None:
+            self._wanted[0].cancel()
+            self._wanted = None
+
+    def _take_over(self, now):
+        """The new stage comes on when it is made; when it is late or has failed, it is made here."""
+        job, view, state, seek, asked = self._wanted
+        ready = job.finished.is_set() and not job.failed
+        if not ready and not job.failed and now - asked < STAGE_LATE:
+            return
+        another = (view.code, view.date) != (self.night.v.code, self.night.v.date)
+        night = _on_stage(view, job.result if ready else None)
+        self._drop_wanted()
+        self.night = self.scene.kept_night = night
+        if another:  # its record, its sign and its song start here
+            self.scene.t0 = self.scene.up = now
+            self.stood = None
+            self._song, self._song_after = (view.n, view.track), 0.0
+        self._set(state, seek, now)
+
+    def _set(self, state, seek, now):
+        """Take in the state of the stage on show: what stands, what moves and what turns from now on."""
+        self.state, self.seek = state, seek
+        if state != "play":
+            if self.stood is None:
+                self.stood = now
+        elif self.stood is not None:
+            self.scene.t0 += now - self.stood
+            self.stood = None
+        song = self.night.v.n, self.night.v.track
+        if song != self._song:
+            self._song, self._song_after = song, self._at(now) - self.scene.up
+        lamp, notice = _row(self.night.v, state, seek)[:2]
+        if lamp != self._lamp[1]:
+            self._lamp = self._lit(now), lamp, now
+        if notice != self._notice[0]:
+            self._notice = notice, now
+
+    def _at(self, now):
+        return now if self.stood is None else self.stood
+
+    def _lit(self, now):
+        was, want, since = self._lamp
+        return want if was == want else motion.lamp(was, want, now - since)
+
+    def picture(self, now):
+        if self._wanted is not None:
+            self._take_over(now)
+        st, at = self.night, self._at(now)
+        _, notice, words, n, frac = _row(st.v, self.state, self.seek)
+        turn, flip = motion.sign(at - self.scene.up, len(st.turns))
+        if notice:
+            flip = motion.notice(now - self._notice[1])
+        lamp = self._lit(now)
+        page = motion.page(at - self.scene.up - self._song_after)
+        self.still = (self.stood is not None and self._wanted is None and flip >= 1
+                      and now - self._lamp[2] >= motion.LAMP)
+        shown = st, st.v, at - self.scene.t0, turn, flip, page, notice, lamp, words, n, frac
+        # A still picture that a post did not change is the one already drawn
+        if not self.still or self._kept is None or self._kept[0] != shown:
+            image = playing(st, at - self.scene.t0, turn, flip, page=page, notice=notice, lamp=lamp, foot=words,
+                            frac=frac, n=n)
+            self._kept = shown, image
+        return self._kept[1]
 
 
 class Scene:
@@ -341,7 +503,21 @@ class Scene:
 
     def _to_playing(self, message):
         """Playing, in any of its states."""
-        raise NotImplementedError("the paper look's Playing")
+        request = message.request
+        view = view_of(request.show)
+        if self.part is None or self.part.kind != "playing":
+            self.play(_on_stage(view, self.kept_night), request.state, request.seek)
+        else:
+            self.part.update(view, request.state, request.seek)
+
+    def play(self, night, state="play", seek=None, t0=None):
+        """Playing comes on, on `night`. With `t0` the record and the weather go on from then; the sign and the
+        song's pages start now."""
+        now = self.clock()
+        self.t0 = now if t0 is None else t0
+        self.up = now
+        self.kept_night = night
+        self._bring(PlayingPart(self, night, state, seek))
 
     def _to_saving(self, message):
         """A saving notice, over Playing or the Dial."""
@@ -356,6 +532,19 @@ class Scene:
         raise NotImplementedError("the paper look's closing")
 
     # ---- drawing
+
+    def held(self, blend, text, frac):
+        """The picture on show under the hold bar, as the panel takes it. `blend`: what the renderer shows when
+        that is not the scene's own last picture, as between two looks. A hold may come right after a drop or a
+        failure, so the picture and the Night may be old, or not there at all."""
+        if blend is not None:
+            under = np.array(blend, np.float32)
+        elif self.picture is not None:
+            under = self.picture.copy()  # the next picture may be made from it, so the bar is drawn on a copy
+        else:
+            under = np.zeros((core.H, core.W, 3), np.float32)
+        night = self.night or adapter.stage(adapter.face("", "TimeMachine"))
+        return core.to565(trip.hold(under, night, text, frac))
 
     def draw(self):
         """One picture of what is on, as the panel takes it, and the part it is of."""
