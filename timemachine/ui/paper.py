@@ -72,6 +72,8 @@ LANDING_LATE = 5.0  # seconds the flight waits at most for that stage, once the 
 # Seconds of Playing before the Dial and the art are made ahead: a box that is being worked leaves Playing again before
 AHEAD = 1.2
 ART_FROM = 6.0  # a scene's own time when it comes on: at 0 the rose has hardly opened
+FROM_MOON = record.MX, record.MY, record.MR  # where the record opens the art from Playing: its middle and size
+FROM_MIDDLE = core.W / 2, core.H / 2, 8.0  # and where it opens one scene onto the next
 NO_CHOICE = anim.Art(0, (0, 0), ("rose",))  # for a show that no request has said a choice of scenes for
 
 _DROP = object()  # in the queue: forget what is on before taking what follows
@@ -688,22 +690,26 @@ class PlayingPart(Part):
 
 class ArtPart(Part):
     """The full-screen art: one scene at a time, `rose`. It is Playing until the first is made; then the record
-    opens onto it, or it comes as a cut. The next one comes as a cut. Closing runs the record back to Playing."""
+    opens onto it from the moon, or it comes as a cut. The record opens from the middle onto the next one. Closing
+    runs the record back to Playing."""
 
     kind = "art"
 
     def __init__(self, scene, under, opens):
         self.scene = scene
         self.under = under  # the Playing that the art is over: it keeps the stage, the song and the clocks
-        self.opens = opens  # the record opens onto the scene; else it comes as a cut
+        self.opens = opens  # the record opens onto the scene, and its time starts after that; else it comes as a cut
         self.rose = None  # the scene on screen, set with the first picture that has it
-        self.since = None  # when it came on
+        self.since = None  # when it came on; None after a cover, until the next picture
         self.closing = None  # when the record began to run back
         self.away = False  # it closes for another show: the scene stays until that stage is made
         self.then = None  # (view, state, seek): what Playing shows after the closing
         self._of = None  # the show the scene is of
         self._key = None  # (its name, the song number it was made for)
         self._first = self._old = None  # the two pictures the record opens between
+        self._at = FROM_MOON  # where it opens
+        self._plain = None  # the last picture of the art, without a song's name
+        self._awaited = None  # after a cover: the key of the scene that was waited for when it came
         self._from = self._back = None  # the two it closes between
         self._reached = 1.0  # how far the record has opened
         self._song = under.night.v.n, under.night.v.track
@@ -736,9 +742,10 @@ class ArtPart(Part):
         self.under.cancel()
 
     def back(self, message):
-        """Back from under a cover: a rose that was on its show, or coming, is there again, open and with no record.
-        Its clock starts with the first picture, and a song that changed meanwhile raises no name. Anything else,
-        also a rose that was closing, is for the Playing under it."""
+        """Back from under a cover: a scene that was on its show, or coming, is there again, open and with no record.
+        Its clock starts with the first picture, and a song that changed meanwhile raises no name. One that was
+        waited for and is made by now is there too, as a cut. Anything else, also a scene that was closing, is for
+        the Playing under it."""
         if message.kind != "art" or self.closing is not None or self.away:
             return self.under.back(message)
         self.under.follow(self.scene.clock())
@@ -746,6 +753,7 @@ class ArtPart(Part):
         if (view.code, view.date) != (self.under.night.v.code, self.under.night.v.date):
             return None
         self.opens, self.since, self._song, self._named = False, None, None, -math.inf
+        self._awaited = self.scene.awaited(self._key)
         return self
 
     def current(self, now):
@@ -778,19 +786,29 @@ class ArtPart(Part):
                 self._song = self.night.v.n, self.night.v.track  # a name rises over the rose only
                 return image
         self.night = st = self.under.night
-        if self.since is None:  # back from under a cover
+        returned = self.since is None  # back from under a cover: the scene that was on is drawn first
+        if returned:
             self.since = now
         s = now - self.since
-        opening = self.opens and s < motion.OPEN
+        opening = self.opens and s < motion.OPEN  # also while one scene opens onto the next
         if not self.away and not self.under.waiting:
-            made = self.scene.next_for(st, self._key)  # asked for during the opening too, shown after it
+            # asked for while the record opens too, and shown after that
+            made = self.scene.next_for(st, self._key, opening and self._at == FROM_MIDDLE)
+            awaited, self._awaited = self._awaited, None
             if made and not opening:
-                self._key, (self.rose, self._first) = made
-                self.since, self.opens, s = now, False, 0.0
+                if made[0] == awaited:
+                    self._key, (self.rose, self._first) = made
+                    self.since, self.opens, s = now, False, 0.0
+                elif not returned:  # the record opens from the middle onto it
+                    self._old, self._at = self._plain, FROM_MIDDLE
+                    self._key, (self.rose, self._first) = made
+                    self.since, self.opens, s, opening = now, True, 0.0, True
         if opening:
             p, turn = motion.opening(s)
-            image = record.through(st, self._old, self._first, p, record.MX, record.MY, record.MR, turn)
-            self._reached = p
+            cx, cy, r0 = self._at
+            image = record.through(st, self._old, self._first, p, cx, cy, r0, turn)
+            # a change that is closed runs back from the picture on screen, all of which the closing takes
+            self._reached = p if self._at == FROM_MOON else 1.0
         else:
             try:
                 image = self.rose.draw(ART_FROM + s - (motion.OPEN if self.opens else 0.0))
@@ -800,13 +818,14 @@ class ArtPart(Part):
             self._reached = 1.0
             self.watch = self.rose
         self.moving = opening or self.away
+        self._plain = image
         song = st.v.n, st.v.track
         if self._song is None:
             self._song = song
         elif song != self._song:
             self._song, self._named = song, now
         up = motion.named(now - self._named)
-        # a copy: the picture may be the one the opening keeps
+        # a copy: the picture may be one the record opens between, and the next change starts without the name
         return messages.caption(image.copy(), st, up) if up > 0 else image
 
     def _come_on(self, now):
@@ -983,10 +1002,14 @@ class Scene:
         self._step = self._choice.step
         return self._target
 
-    def next_for(self, night, shown):
+    def awaited(self, shown):
+        """The key of the scene that is to take the place of `shown` as far as it was picked, or None."""
+        return None if self._target == shown else self._target
+
+    def next_for(self, night, shown, changing=False):
         """With the art on and `shown` on screen: ((name, song number), (scene, its first picture)) of the scene
         that is to take its place, once that is made. It is asked for until then; with none to come, the next
-        song's is."""
+        song's is, but not while the record is `changing` one scene for the other."""
         self._harvest()
         choice, name = self._choice, shown[0]
         names = choice.names + choice.spare
@@ -1003,6 +1026,8 @@ class Scene:
             self._wish_for(self._target, night.v, at_once=True)
         else:
             self._target = shown
+            if changing:
+                return None
             ahead = self._first_of(choice.then + choice.spare, name) if choice.then else None
             self._next = None if ahead is None else (ahead, choice.part[0] + 1)
             self._wish_for(self._next, night.v, at_once=True)

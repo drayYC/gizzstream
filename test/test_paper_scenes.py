@@ -5,11 +5,13 @@ A test is named `test_r<n>_...`. No network and no real clock; what is written g
 import dataclasses
 import gc
 import json
+import pathlib
 import sys
 import threading
 import weakref
 
 import pytest
+from PIL import Image
 
 import timemachine.ui
 from timemachine.ui import anim, artpack, paper, paper_art, prebuild, scenes, screens, theme, viz
@@ -21,9 +23,11 @@ from timemachine.ui.text import clean_track
 
 from .test_art_packs import png_bytes, put_pack
 from .test_paper_lists import a_list, say
-from .test_paper_engine import no_ui_thread_left  # noqa: F401  the guard runs for every test here
-from .test_paper_stage import (BAND, Desk, FIRST, GD, PHISH, kinds_of, landed_box, look, looks_app, one_evening,
-                               playing_desk, same, shows, unslept)  # noqa: F401  `unslept` is a fixture
+from . import ui_samples
+from .test_paper_engine import levels, no_ui_thread_left  # noqa: F401  the guard runs for every test here
+from .test_paper_stage import (BAND, DESIGN, Desk, FIRST, GD, PHISH, closing_frame, kinds_of, landed_box, look,
+                               looks_app, one_evening, playing_desk, same, shows,
+                               unslept)  # noqa: F401  `unslept` is a fixture
 from .ui_fakes import MENU_TITLES, MenuRig
 
 # ---------------------------------------------------------------- shared helpers
@@ -1159,3 +1163,278 @@ def test_r26_the_owners_pack_reaches_the_panel_and_a_bad_one_does_not(tmp_path, 
             same(picture, without)
     finally:
         artpack.clear()
+
+
+# ---------------------------------------------------------------- from one scene to the next
+
+MIDDLE = (80, 64, 8)
+DEAL = dataclasses.replace(GD, n=13, track="Deal")  # the song after the one `GD` says
+NEW_SONG = chosen(3, "tunnel", song=2)
+
+
+def fresh(name, night, seconds=paper.ART_FROM):
+    """The picture of the scene `name` at `seconds` of its own time, drawn by a scene that has drawn nothing else."""
+    scene = program.make(name, Night(night.v))
+    first = scene.draw(paper.ART_FROM)
+    return first if seconds == paper.ART_FROM else scene.draw(seconds)
+
+
+def through_the_middle(night, old, new, since):
+    p, turn = paper.motion.opening(since)
+    return paper.record.through(night, old, new, p, *MIDDLE, turn)
+
+
+def art_on_with(name, coming=None):
+    """The art open on the scene `name`, with the next song's scene `coming` made."""
+    then = (coming,) if coming else ()
+    desk = playing_with(chosen(1, name, then=then))
+    part = open_art(desk, chosen(2, name, then=then))
+    make_all(desk)
+    look(desk, 0.1)
+    return desk, part
+
+
+def test_r15_the_opening_is_the_record_from_the_moon_onto_the_scene():
+    desk = playing_with(chosen(1, "sea"))
+    desk.post(Opening(GD, data=chosen(2, "sea")))
+    picture, start = look(desk).copy(), desk.now
+    part = desk.scene.part
+    old, first = part.under.picture(start), fresh("sea", part.night)
+    moon = paper.record.MX, paper.record.MY, paper.record.MR
+    for step in (0.0, 0.2, 0.2, 0.2):
+        if step:
+            picture = look(desk, step)
+        p, turn = paper.motion.opening(desk.now - start)
+        same(picture, paper.record.through(part.night, old, first, p, *moon, turn))
+        assert part.moving and part.watch is None
+
+
+def test_r16_a_change_opens_from_the_middle_between_two_still_pictures():
+    desk, part = art_on_with("kaleido", "tunnel")
+    old = desk.scene.picture.copy()
+    picture, start = tell(desk, NEW_SONG), desk.now
+    first = fresh("tunnel", part.night)
+    assert is_a(part.rose, "tunnel") and part.since == start
+    for step in (0.0, 0.2, 0.2, 0.2):
+        if step:
+            picture = look(desk, step)
+        same(picture, through_the_middle(part.night, old, first, desk.now - start))
+        assert part.moving and part.watch is None
+    picture = look(desk, 0.3)
+    same(picture, fresh("tunnel", part.night, paper.ART_FROM + desk.now - start - paper.motion.OPEN))
+    assert not part.moving and part.watch is part.rose
+
+
+def test_r16_a_step_during_a_change_is_picked_at_once_and_shown_after_it():
+    desk, part = art_on_with("kaleido", "tunnel")
+    tell(desk, chosen(3, "tunnel", song=2, then=("scales",)))
+    tunnel, since = part.rose, part.since
+    look(desk, 0.2)
+    assert asked_for(desk) == ["kaleido", "tunnel"]  # nothing for the next song while the record is under way
+    tell(desk, chosen(4, "rays", song=2, part=1, then=("scales",)))
+    assert asked_for(desk)[-1] == "rays"
+    make_all(desk)
+    last = look(desk, 0.2).copy()
+    assert part.rose is tunnel and part.since == since and part.moving
+    picture = look(desk, 0.4)  # the first change is over
+    assert is_a(part.rose, "rays") and part.since == desk.now and part.moving
+    same(picture, through_the_middle(part.night, last, fresh("rays", part.night), 0.0))
+    look(desk, 1.0)
+    assert asked_for(desk)[-1] == "scales" and not part.moving
+
+
+def test_r16_a_step_during_the_opening_is_shown_from_the_middle_after_it():
+    desk = playing_with(chosen(1, "kaleido"))
+    desk.post(Opening(GD, data=chosen(2, "kaleido")))
+    look(desk)
+    part, since = desk.scene.part, desk.now
+    tell(desk, chosen(3, "tunnel", part=1))
+    make_all(desk)
+    last = look(desk, 0.6).copy()
+    assert is_a(part.rose, "kaleido") and part.since == since
+    picture = look(desk, 0.2)
+    assert is_a(part.rose, "tunnel") and part.moving
+    same(picture, through_the_middle(part.night, last, fresh("tunnel", part.night), 0.0))
+
+
+# the moments of the reference strips of `tools/papermoon/strips.py`
+OPENING_MOMENTS = (0.0333, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.7667, 0.8)
+CLOSING_MOMENTS = (0, 0.0667, 0.1333, 0.2, 0.2667, 0.3333, 0.4, 0.45)
+
+
+@pytest.fixture
+def strip_show(monkeypatch):
+    """The show the strips are drawn of, its Playing held at the moment they take it."""
+    view, playing = DESIGN.gd().v, paper.playing
+    monkeypatch.setattr(paper, "view_of", lambda show: view)
+    monkeypatch.setattr(paper, "playing", lambda night, t, *args, **kwargs: playing(night, 5.0, *args, **kwargs))
+
+
+def holds(name, pictures):
+    reference = Image.open(pathlib.Path(__file__).parent / "reference" / "papermoon" / "anim" / f"{name}.png")
+    difference = ui_samples.compare_strip(reference.convert("RGB"), [levels(core.to565(each)) for each in pictures])
+    assert difference.ok, f"{name}: {difference}"
+
+
+def test_r16_the_art_open_strip_holds_with_its_scene(strip_show):
+    desk = playing_with(chosen(1, "tiedye", song=GD.n))  # the dye is that of the song's number
+    desk.post(Opening(GD, data=chosen(2, "tiedye", song=GD.n)))
+    start = desk.now
+    pictures = []
+    for moment in OPENING_MOMENTS:
+        pictures.append(look(desk, start + max(0.0, moment - 1 / 30) - desk.now).copy())
+    holds("art-open", pictures)
+
+
+def test_r16_the_art_next_strip_holds_with_its_scenes(strip_show):
+    desk = playing_desk()
+    desk.post(Ambient(GD, data=chosen(1, "sea", song=GD.n, then=("rose",))))
+    look(desk)
+    make_all(desk)
+    look(desk)  # a cut: the sea at the second the strip takes it
+    make_all(desk)
+    pictures = [tell(desk, chosen(2, "rose", song=GD.n + 1), after=0.0).copy()]
+    start = desk.now
+    for moment in OPENING_MOMENTS[1:]:
+        pictures.append(look(desk, start + moment - 1 / 30 - desk.now).copy())
+    holds("art-next", pictures)
+
+
+def test_r16_the_art_close_strip_holds_with_its_scene(strip_show):
+    desk = playing_desk()
+    desk.post(Ambient(GD, data=chosen(1, "tiedye", song=GD.n)))
+    look(desk)
+    make_all(desk)
+    look(desk)
+    desk.post(Closing(GD))
+    start = desk.now
+    holds("art-close", [look(desk, start + moment - desk.now).copy() for moment in CLOSING_MOMENTS])
+
+
+def test_r17_a_new_song_raises_its_name_at_once_and_the_change_starts_without_it():
+    desk, part = art_on_with("kaleido")
+    opened = part.since
+    up = lambda since: paper.motion.named(desk.now - since)
+    kaleido = lambda: fresh("kaleido", part.night, paper.ART_FROM + desk.now - opened - paper.motion.OPEN)
+    named = tell(desk, NEW_SONG, DEAL, after=0.0)  # its scene is not made
+    since, plain = desk.now, kaleido()
+    same(named, plain)  # the name has not risen at all yet
+    picture = look(desk, 0.5).copy()
+    plain = kaleido()
+    same(picture, paper.messages.caption(plain.copy(), part.night, up(since)))
+    assert up(since) == 1 and (picture != plain).any()
+    make_all(desk)
+    picture = look(desk, 0.1)
+    start, first = desk.now, fresh("tunnel", part.night)
+    assert is_a(part.rose, "tunnel")
+    for step in (0.0, 0.3):
+        if step:
+            picture = look(desk, step)
+        expected = through_the_middle(part.night, plain, first, desk.now - start)
+        same(picture, paper.messages.caption(expected, part.night, up(since)))
+
+
+def test_r17_a_song_that_changes_during_a_change_raises_its_name_over_it():
+    desk, part = art_on_with("kaleido")
+    tell(desk, chosen(3, "tunnel", part=1))
+    old = desk.scene.picture.copy()  # the scene on screen runs on until the next one is made
+    make_all(desk)
+    look(desk, 0.1)
+    start = desk.now
+    tell(desk, chosen(4, "tunnel", song=2), DEAL, after=0.1)
+    since = desk.now
+    picture = look(desk, 0.3)
+    expected = through_the_middle(part.night, old, fresh("tunnel", part.night), desk.now - start)
+    same(picture, paper.messages.caption(expected, part.night, paper.motion.named(desk.now - since)))
+
+
+def test_r17_a_three_minute_step_raises_no_name():
+    desk, part = art_on_with("kaleido")
+    tell(desk, chosen(3, "tunnel", part=1))
+    old = desk.scene.picture.copy()
+    make_all(desk)
+    picture = look(desk, 0.1).copy()
+    start, first = desk.now, fresh("tunnel", part.night)
+    same(picture, through_the_middle(part.night, old, first, 0.0))
+    for step in (0.3, 1.0):
+        picture = look(desk, step)
+        since = desk.now - start
+        if since < paper.motion.OPEN:
+            same(picture, through_the_middle(part.night, old, first, since))
+        else:
+            same(picture, fresh("tunnel", part.night, paper.ART_FROM + since - paper.motion.OPEN))
+
+
+@pytest.mark.parametrize("name_up", (False, True), ids=("no name", "name up"))
+@pytest.mark.parametrize("at", (0.05, 0.6), ids=("early", "late"))
+def test_r18_closing_during_a_change_starts_from_the_picture_on_screen(at, name_up):
+    desk, part = art_on_with("kaleido", "tunnel")
+    show = DEAL if name_up else GD
+    tell(desk, NEW_SONG, show)
+    shown = look(desk, at).copy()
+    desk.post(Closing(show))
+    posted_at = desk.now
+    picture = look(desk, 0.01)
+    p, turn = paper.motion.closing(desk.now - posted_at)
+    same(picture, closing_frame(part, shown, p, turn))  # all of it, however little the record had opened
+    assert part.moving and part.watch is None
+    look(desk, 0.5)
+    assert desk.scene.part.kind == "playing"
+
+
+def over_a_menu(desk):
+    say(desk, a_list("One", "Back"))
+    look(desk, 0.1)
+
+
+def open_and_unnamed(desk, part, name):
+    """The scene `name` is there, open: its first picture, with no record around it and no name over it."""
+    assert desk.scene.part is part and is_a(part.rose, name) and not part.moving and not part.opens
+    same(desk.scene.picture, fresh(name, part.night))
+
+
+def test_r19_a_menu_over_a_change_ends_it():
+    desk, part = art_on_with("kaleido", "tunnel")
+    tell(desk, NEW_SONG, DEAL)
+    look(desk, 0.2)
+    over_a_menu(desk)
+    tell(desk, NEW_SONG, DEAL)
+    open_and_unnamed(desk, part, "tunnel")
+    look(desk, 1.0)
+    same(desk.scene.picture, fresh("tunnel", part.night, paper.ART_FROM + 1.0))
+
+
+def test_r19_a_scene_that_became_ready_under_a_menu_is_there_open():
+    desk, part = art_on_with("kaleido")
+    tell(desk, chosen(3, "tunnel", part=1))  # asked for, and not made yet
+    over_a_menu(desk)
+    make_all(desk)
+    tell(desk, chosen(3, "tunnel", part=1))
+    open_and_unnamed(desk, part, "tunnel")
+
+
+def test_r19_a_scene_still_being_made_after_a_menu_comes_from_the_middle():
+    desk, part = art_on_with("kaleido")
+    tell(desk, NEW_SONG, DEAL)
+    over_a_menu(desk)
+    tell(desk, NEW_SONG, DEAL)
+    open_and_unnamed(desk, part, "kaleido")
+    old = desk.scene.picture.copy()
+    make_all(desk)
+    picture = look(desk, 0.1)
+    assert is_a(part.rose, "tunnel") and part.moving
+    same(picture, through_the_middle(part.night, old, fresh("tunnel", part.night), 0.0))
+
+
+def test_r19_after_a_song_changed_under_a_menu_the_scene_is_back_and_the_new_one_comes_from_the_middle():
+    desk, part = art_on_with("kaleido", "tunnel")  # the new song's scene is made already
+    over_a_menu(desk)
+    tell(desk, NEW_SONG, DEAL)
+    open_and_unnamed(desk, part, "kaleido")
+    old = desk.scene.picture.copy()
+    picture = look(desk, 0.1)
+    start, first = desk.now, fresh("tunnel", part.night)
+    assert is_a(part.rose, "tunnel") and part.moving
+    same(picture, through_the_middle(part.night, old, first, 0.0))
+    picture = look(desk, 0.3)
+    same(picture, through_the_middle(part.night, old, first, desk.now - start))
