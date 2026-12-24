@@ -16,6 +16,7 @@ import random
 import re
 import subprocess
 import sys
+import tracemalloc
 from types import SimpleNamespace
 
 import numpy as np
@@ -291,6 +292,37 @@ def test_r1_todays_requests_carry_no_data():
     assert [r for r in seen if r.data is not None] == []
 
 
+# A process of its own: today's modules, then the walk of today's look with every paper module forgotten. The walk's
+# rigs come from a test file that loads the paper look for its other tests, hence the forgetting.
+TODAYS_WALK = """
+import sys
+import test.conftest
+import timemachine.ui
+from timemachine.ui import adapters, anim, app, menus, render, screens, states
+
+def paper_modules():
+    return sorted(n for n in sys.modules if n.startswith(("timemachine.ui.paper", "timemachine.ui.papermoon")))
+
+assert paper_modules() == [], paper_modules()
+import test.test_paper_lists as walks
+for name in paper_modules():
+    del sys.modules[name]
+for name in [n for n in vars(timemachine.ui) if n.startswith("paper")]:
+    delattr(timemachine.ui, name)  # else a late `from timemachine.ui import paper` would not load it again
+every = []
+walks.walk(paper=False, every=every)
+seen = walks.data_carriers(every)
+for request in seen:
+    request.start({}).frame(0)
+assert len(seen) > 50 and paper_modules() == [], (len(seen), paper_modules())
+"""
+
+
+def test_r1_no_list_or_message_of_todays_look_loads_a_paper_module():
+    done = subprocess.run([sys.executable, "-c", TODAYS_WALK], cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-2000:]
+
+
 def test_r1_todays_random_trip_prints_without_the_favorite_mark():
     show = screens.ShowView("GratefulDead", (3, 5, 1969), "The Hall")
     assert "favorite" not in repr(RandomTrip(show, (1970,), favorite=True))
@@ -348,6 +380,86 @@ def test_r2_the_messages_hold_the_names_their_words_need():
     looks = {s.names[0]: s.look for s in said if s.kind == "switching"}
     assert looks["All bands"] is None
     assert looks["Phish"][:3] == ("Phish", "Phish", None)
+
+
+def at_boot():
+    return paper_rig()
+
+
+def still_looking():
+    rig = at_boot()
+    rig.after(states.WIFI_SLOW)
+    return rig
+
+
+def with_an_address():
+    rig = at_boot()
+    rig.ctl.on_ip("192.168.1.9")
+    return rig
+
+
+def no_network_on_the_way():
+    rig = paper_rig().dial()
+    rig.go_to(MENU_TWO)
+    rig.press("select")
+    rig.ctl.on_no_wifi()
+    return rig
+
+
+def after_a_rollback():
+    rig = on_origin("playing")
+    rig.ctl.on_rolled_back()
+    rig.ctl.step()
+    return rig
+
+
+def answered(action):
+    rig = on_origin("playing")
+    confirmed(rig, action)
+    return rig
+
+
+def refused(action, step):
+    rig = answered(action)
+    rig.ctl.on_power(False, step)
+    return rig
+
+
+def in_setup(*events):
+    rig = answered("wifi")
+    for event in events:
+        rig.ctl.on_wifi(*event)
+    return rig
+
+
+def left_setup():
+    rig = in_setup(("setup", "Box-Setup", MATRIX, "menu"))
+    rig.press("stop")
+    return rig
+
+
+def favorite_not_added():
+    rig = fav_rig(extra={"paper": True})
+    rig.hold("year")
+    rig.ctl.on_fav_saved("GratefulDead", "1969-03-05", "failed")
+    return rig
+
+
+CODE_UP = ("setup", "Box-Setup", MATRIX, "menu")
+# Each kind that says no name, and the event that says it
+NAMELESS = {
+    "starting": at_boot, "looking": still_looking, "loading": with_an_address, "no-wifi": no_network_on_the_way,
+    "rolled-back": after_a_rollback, "right-back": lambda: answered("restart"),
+    "refused-restart": lambda: refused("restart", "reboot"),
+    "refused-shutdown": lambda: refused("shutdown", "poweroff"), "setup-starting": in_setup,
+    "setup-phone": lambda: in_setup(CODE_UP, ("phone",)), "setup-trying": lambda: in_setup(CODE_UP, ("trying",)),
+    "setup-leaving": left_setup, "fav-failed": favorite_not_added}
+
+
+@pytest.mark.parametrize("kind", NAMELESS)
+def test_r2_each_event_says_its_own_kind(kind):
+    rig = NAMELESS[kind]()
+    assert data_carriers([rig])[-1].data == Said(kind)  # a refusal is woken with its notice, not posted
 
 
 def test_r2_the_code_at_boot_asks_for_a_scan():
@@ -922,14 +1034,15 @@ def nights(data, under):
     return out
 
 
-def the_apps_own(data, under=G):
-    """What `papermoon` draws for the facts that `data` holds, at rest, over the Night of `under`."""
+def the_apps_own(data, under=G, at=None):
+    """What `papermoon` draws for the facts that `data` holds, over the Night of `under`: at rest, or with the
+    highlight at `at`."""
     st = paper.adapter.Night(paper.view_of(under))
     looks = nights(data, st) if any(row.look for row in data.rows) else None
     full = [row.part for row in data.rows]
     head = {"head": (data.title, data.small), "top_room": 46} if data.level == "confirm" else {}
     items = [(row.name, drawn(row), row.flags) for row in data.rows]
-    return core.to565(lists.rows(st, items, data.sel, looks,
+    return core.to565(lists.rows(st, items, data.sel if at is None else at, looks,
                                  full=full if any(p is not None for p in full) else None, **head))
 
 
@@ -1159,6 +1272,7 @@ def test_r11_a_look_is_made_when_its_row_is_first_reached_and_once_only(monkeypa
     rig = on_origin("playing")
     rig.ctl.installed, rig.ctl.chosen = CODES, ("GratefulDead",)
     open_row(rig, "artist")
+    turn_to(rig, 3)  # the list comes on further down, so the row above has no look yet
     stage.front.post(rig.last)
     stage.run(0.3)
     assert len(rig.last.data.rows) == len(CODES) + 2 and len(views) <= 2
@@ -1166,12 +1280,19 @@ def test_r11_a_look_is_made_when_its_row_is_first_reached_and_once_only(monkeypa
     stage.front.post(rig.last)
     stage.run(0.3)
     assert views == first
-    rig.turn("day")
+    rig.turn("day", -1)
     stage.front.post(rig.last, knob=True)
     stage.g.renderer.step()
-    assert len(views) <= len(first) + 1  # the row it rolls to wears its look in that same picture
+    part, data = stage.scene.part, rig.last.data
+    assert data.sel < part.at < data.sel + 1  # still on the way
+    target = data.rows[data.sel].look
+    made_by_then = list(views)
+    assert len(made_by_then) == len(first) + 1 and (made_by_then[-1].code, made_by_then[-1].band) == target[:2]
+    # the row it rolls to wears its look in that same picture: the panel shows what the looks of the rows give
+    shows(stage.g, the_apps_own(data, at=part.at))
+    del views[len(made_by_then):]  # those the check above made
     stage.run(0.3)
-    rig.turn("day", -1)
+    rig.turn("day")
     stage.front.post(rig.last, knob=True)
     stage.run(0.3)
     assert len(views) == len({repr(view) for view in views})
@@ -1220,8 +1341,8 @@ def test_r24_playing_comes_back_as_the_same_part_at_once_with_no_new_night(unsle
     views, jobs = made(monkeypatch), len(box.builder.jobs)
     close_menu(box)
     assert box.scene.part is part and box.scene.under is None
+    assert views == [] and len(box.builder.jobs) == jobs  # before the check below, which makes a Night of its own
     right_show(box, FIRST)
-    assert [v for v in views if v.date != part.night.v.date] == [] and len(box.builder.jobs) == jobs
 
 
 def test_r24_through_menu_settings_and_a_question_the_same_part_is_under(unslept):
@@ -1251,14 +1372,17 @@ def open_settings_of(box):
     assert box.app.controller.state == "confirm"
 
 
-def test_r24_the_dial_comes_back_complete_and_the_time_away_is_no_step(unslept):
+def test_r24_the_dial_comes_back_complete_and_the_time_away_is_no_step(unslept, monkeypatch):
     box = box_on_dial(visuals=False)
     box.run(1.0)
     part, date = box.scene.part, box.scene.part.dialer.now["st"].v.date
     menu_over(box, 20.0)
     assert box.scene.under is part
+    steps, frame = [], part.dialer.frame
+    monkeypatch.setattr(part.dialer, "frame", lambda dt, **words: (steps.append(dt), frame(dt, **words))[1])
     close_menu(box)
     assert box.scene.part is part and part.dialer.now["st"].v.date == date
+    assert steps[0] == 0.0, steps
     shows(box.g, core.to565(box.scene.picture))
 
 
@@ -1350,6 +1474,10 @@ def test_r24_a_wake_without_a_request_draws_the_list_again_on_its_row():
     stage.run(0.5)
     part = stage.scene.part
     assert part.kind == "list" and part.at == 2.0 and stage.scene.under is None
+    fresh = on_stage(None)
+    fresh.front.post(request)
+    fresh.run(0.7)
+    np.testing.assert_array_equal(stage.g.panel.picture, fresh.g.panel.picture)
 
 
 def assert_rose_is_back(box, part, rose, closed=False):
@@ -1908,6 +2036,7 @@ def test_r14_names_that_do_not_fit_or_can_not_be_written_are_stood_in_for():
     ssid = "Abcdefgh Ijklmnop Qrstuvwx Yzabc"  # 32 letters, the longest a network can have
     for kind in ("no-speaker", "setup-failed"):
         assert any(ssid in key for key in paper_lists._words(Said(kind, (ssid,)))[2])
+    assert paper_lists._words(Said("fav-added", ("",)))[1] == ""  # no name is missing, so none is stood in for
 
 
 # --- time and rest -------------------------------------------------------------------------------------------------
@@ -1988,7 +2117,7 @@ def test_r16_only_these_messages_let_the_screen_under_go(kind):
 # --- Volume and Info -----------------------------------------------------------------------------------------------
 
 
-INFO = ("Ensor Home 5G", "192.168.1.42", "gizzstream 2.0 (7669dfe)", "dc:a6:32:4f:19:0b")
+INFO = tuple(value for _, value in ui_samples.INFO_PAIRS)  # what the reference of Info was drawn from
 
 
 @pytest.mark.parametrize("name, data", (
@@ -2058,6 +2187,7 @@ def test_r26_from_playing_and_the_dial_a_save_is_the_postmark(screen, unslept):
     box.app.controller.on_fav_saved(BAND, FIRST, "copy")
     box.run(0.5)
     assert box.scene.part is part and part.kind == screen and box.scene.under is None
+    assert part._saving is not None and not part._saving.failed
 
 
 @pytest.mark.parametrize("origin", ("menu", "favorites"))
@@ -3215,13 +3345,13 @@ LONG = {"26 artists": (many_artists, 28), "40 favorites": (many_favorites, 42), 
 
 
 @pytest.mark.parametrize("name", LONG)
-def test_r12_forty_clicks_one_by_one_and_at_once_end_on_the_controllers_row(name):
+def test_r12_clicks_past_both_ends_one_by_one_and_at_once_end_on_the_controllers_row(name):
     make, rows = LONG[name]
     rig = make()
     turn_to(rig, 0)
     assert len(rig.last.data.rows) == rows
     band, seen = Band(rig.last), [0.0]
-    for click in range(1, 41):
+    for click in range(1, rows + 4):
         rig.turn("day")
         assert rig.last.data.sel == min(click, rows - 1)
         band.post(rig.last)
@@ -3230,11 +3360,12 @@ def test_r12_forty_clicks_one_by_one_and_at_once_end_on_the_controllers_row(name
     end = rig.last.data.sel
     seen += band.settle()
     assert seen == sorted(seen) and seen[-1] == end
-    for click in range(40):  # all of them before the next picture
+    assert end == rows - 1
+    for click in range(rows + 3):  # all of them before the next picture
         rig.turn("day", direction=-1)
         band.post(rig.last)
     home = rig.last.data.sel
-    assert home == max(end - 40, 0)
+    assert home == 0
     back = band.settle()
     assert home < back[0] < end  # it rolls there and does not jump
     assert back == sorted(back, reverse=True) and back[-1] == home
@@ -3266,6 +3397,25 @@ def test_r12_a_date_of_one_tape_has_no_list_to_open_and_its_list_would_draw():
 
 
 # --- lists that change while they are open, and lists with nothing in them --------------------------------------------
+
+
+def test_r10_venues_read_while_this_day_is_open_leave_the_highlight_where_it_is():
+    rig = on_origin("playing", today=SHOW_DAY)
+    rig.ctl.lookup, rig.ctl.facts_known = lambda iso, shownum: ("GratefulDead", ""), lambda iso: False
+    days = tuple((f"{year}-03-05", 1, "GratefulDead") for year in range(1966, 1972))
+    open_row(rig, "thisday")
+    rig.ctl._this_day = days  # enough shows that the highlight is not on Back
+    stage = on_stage(turn_to(rig, 3))
+    part = stage.scene.part
+    unread = the_apps_own(rig.last.data)
+    rig.ctl.lookup = lambda iso, shownum: ("GratefulDead", "Fillmore West, San Francisco, CA")
+    rig.ctl.on_facts(MENU_TWO)
+    assert [row.venue for row in rig.last.data.rows[:-1]] == ["Fillmore West, San Francisco, CA"] * len(days)
+    stage.front.post(rig.last, knob=True)
+    stage.g.renderer.step()
+    assert stage.scene.part is part and part.at == 3.0 and part.still
+    shows(stage.g, the_apps_own(rig.last.data))
+    assert (the_apps_own(rig.last.data) != unread).any()
 
 
 def test_r10_rooms_that_arrive_while_the_knob_turns_keep_the_row_and_the_roll_goes_on():
@@ -3361,6 +3511,13 @@ def held():
                                if str(type(o).__module__).startswith("timemachine.ui"))
 
 
+def allocated():
+    """The bytes that lines of `timemachine/ui` hold, of what was allocated since tracing began."""
+    gc.collect()
+    ours = tracemalloc.Filter(True, str(ROOT / "timemachine" / "ui" / "*"))
+    return sum(stat.size for stat in tracemalloc.take_snapshot().filter_traces([ours]).statistics("filename"))
+
+
 def test_r32_500_openings_of_menus_over_a_screen_leave_nothing_more_behind():
     day = on_origin("playing", today=SHOW_DAY)
     open_row(day, "thisday")
@@ -3379,12 +3536,20 @@ def test_r32_500_openings_of_menus_over_a_screen_leave_nothing_more_behind():
             desk.post(screen)
             assert desk.scene.under is None
 
-    open_and_close(len(lists_) * 2)
-    before = held()
-    open_and_close(500)
+    tracemalloc.start()  # before the first openings, so that what they fill and later replace is counted on both sides
+    try:
+        open_and_close(len(lists_) * 2)
+        before, size = held(), allocated()
+        open_and_close(100)  # tracing is slow, so the bytes are measured over the first of them only
+        grown = allocated() - size
+    finally:
+        tracemalloc.stop()
+    open_and_close(400)
     after = held()
     assert before["Night"] > 0
     assert after == before, (after - before, before - after)
+    # a list or a dict of pictures is no object of the app's; one picture an opening, as the panel takes it, is 4 MB
+    assert grown < 100 * (160 * 128 * 2) // 4, grown
 
 
 # --- long and unreadable names, on the finished picture ------------------------------------------------------------
@@ -3452,7 +3617,7 @@ def test_r30_every_message_is_drawn_whole_with_the_longest_names():
 def test_r30_volume_info_the_code_and_collecting_say_the_specs_words():
     for level, foot in ((0, "Muted. Turn a knob."), (100, "Turn a knob. SELECT when done.")):
         assert written(first_look(paper_lists.VolumePart, Said("volume", (level,)))) == ["Volume", str(level), foot]
-    for values in (("...",) * 4, ("Not connected", "192.168.100.200", "unknown", "dc:a6:32:4f:19:0b")):
+    for values in (("...",) * 4, ("Not connected", "192.168.100.200", "unknown", "02:00:00:00:00:01")):
         lines = written(first_look(paper_lists.InfoPart, Said("info", values)))
         assert lines == [t for pair in zip(("Wi-Fi", "Address", "Version", "Hardware"), values) for t in pair]
     matrix = tuple(tuple(row) for row in joining(SSIDS[1]))
@@ -3592,15 +3757,33 @@ def test_r30_a_venue_that_says_nothing_reads_as_an_empty_one_and_no_word_is_halv
     assert second(venue) == second("")
 
 
-@pytest.mark.parametrize("venue", (
-    "The Grand Old Municipal Auditorium and Convention Hall, North Little Rock, AR",
-    "Municipal Auditorium, Llanfairpwllgwyngyllgogerychwyrndrobwll",
-    "W" * 60,
-), ids=("long hall and town", "a town of one long word", "a hall of one long word"))
-def test_r30_a_long_venue_stays_in_its_place(venue):
+def second_line(venue):
+    """The lines of a day of one show at `venue`, as they are on the panel."""
     day = menus.thisday_data((("1977-09-28", 0, "Phish"),), (venue,), (True,), 0, {})
     lines = written(first_look(paper_lists.ListPart, day), rows=True)
-    assert lines[0] == "Phish" and lines[1].startswith("1977  "), lines
+    assert lines[0] == "Phish", lines
+    return lines
+
+
+@pytest.mark.parametrize("venue, line", (
+    ("The Grand Old Municipal Auditorium and Convention Hall, North Little Rock, AR", "1977  North Little Rock, AR"),
+    ("Municipal Auditorium, Llanfairpwllgwyngyllgogerychwyrndrobwll", "1977  Municipal Auditorium"),
+), ids=("the hall gives way to the town", "the last part gives way to the hall"))
+def test_r30_a_long_venue_gives_up_whole_parts_and_keeps_the_town(venue, line):
+    assert second_line(venue)[1] == line
+
+
+@pytest.mark.parametrize("venue", (
+    "The Grand Old Municipal Auditorium and Convention Hall",
+    "Municipal Auditorium and Convention Hall, Llanfairpwllgwyngyllgogerychwyrndrobwll",
+), ids=("a hall and no town", "a long hall before a long part"))
+def test_r30_a_hall_too_long_by_itself_ends_at_a_word(venue):
+    cut_at_a_word(second_line(venue), "1977  " + venue.split(",")[0])
+
+
+def test_r30_a_venue_of_one_word_too_long_is_cut_by_the_letter():
+    line = second_line("W" * 60)[1]
+    assert line.startswith("1977  W") and line.endswith("w…"), line
 
 
 def test_r30_a_show_of_the_day_without_a_venue_says_so_whole():
@@ -3629,7 +3812,7 @@ def test_r30_the_longest_names_end_at_a_word_on_the_menu_and_info_and_are_whole_
 
 def test_r30_the_name_of_the_boxs_own_network_is_whole_where_it_is_to_be_joined():
     for digit in "0123456789ABCDEF":  # the last four of the Wi-Fi address, the widest of which is not obvious
-        name = hotspot_ssid("dc:a6:32:4f:" + digit * 2 + ":" + digit * 2)
+        name = hotspot_ssid("02:00:00:00:" + digit * 2 + ":" + digit * 2)
         assert name == "TimeMachine-" + digit * 4
         whole(written(first_look(paper_lists.MessagePart, Said("setup-by-hand", (name,)))), name)
 
@@ -3770,6 +3953,7 @@ def test_r25_sleep_and_wake_with_each_cover_on(cover, rounds, monkeypatch):
     step = (lambda stage: stage.run(1.0)) if rounds == "a round each" else (lambda stage: None)
     for woken_with in (None, Spin(G)):
         stage = on_stage(request)
+        asleep = stage.scene.part.kind
         stage.front.sleep()
         step(stage)
         stage.front.wake(woken_with)
@@ -3780,9 +3964,13 @@ def test_r25_sleep_and_wake_with_each_cover_on(cover, rounds, monkeypatch):
             assert part.kind == "playing" and stage.scene.under is None
             shows(stage.g, core.to565(stage.scene.picture))
         else:
-            assert part.covers
+            assert part.covers and part.kind == asleep
             # with no round between them the light never went off, and the cover is let be as it was
             assert (stage.scene.under is None) == (rounds == "a round each" or cover == 7)
+            fresh = on_stage(None)  # the same request, over the same screen, on for as long
+            fresh.front.post(request)
+            fresh.run(1.0 if rounds == "a round each" else 1.2)
+            np.testing.assert_array_equal(stage.g.panel.picture, fresh.g.panel.picture)
         stage.front.post(Spin(G))  # and on from there: the show, whole
         stage.run(1.0)
         assert stage.scene.part.kind == "playing" and stage.scene.under is None

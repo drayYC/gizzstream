@@ -150,6 +150,17 @@ def _place(venue):
     return ", ".join(q for q in (p["hall"], places.place_name(p)) if q and readable(q))
 
 
+def _venue_line(value, place):
+    """The second line of a row with a venue. `papermoon` gives up the last parts of it at the commas and keeps the
+    town; a hall that would still be too long is cut here at a word, as `papermoon` would cut it by the letter."""
+    text = f"{value}  {place}"
+    if not lists.fit_value(text, FOOT - STARS[0])[0].endswith("…"):
+        return text
+    hall, comma, rest = place.partition(", ")
+    hall = fitted(hall, lambda t: letters.TEXT.width(f"{value}  {t}", 7) <= FOOT - STARS[0])
+    return f"{value}  {hall}{comma}{rest}"
+
+
 def _title(text):
     return fitted(text, lambda t: letters.flow_lines(t, letters.CUT, 15, 146, 1)[1])
 
@@ -165,8 +176,7 @@ def _item(level, row):
         name = SPEAKER if row.key[0] == "room" else row.look[0] if row.look else name
     place = "" if row.venue is None else _place(row.venue)
     if place:
-        # not cut here: `papermoon` gives up the last parts at the commas and keeps the town
-        value = f"{value}  {place}"
+        value = _venue_line(value, place)
     else:
         if row.venue is not None:  # a venue line that says nothing: our own words, which are cut as ours are
             value = f"{value}  {UNSAID if level == 'thisday' else NOWHERE}"
