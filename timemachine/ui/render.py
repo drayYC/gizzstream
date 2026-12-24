@@ -99,7 +99,9 @@ def _name(request):
 
 
 class _Tiers:
-    """Which of TIERS the Pi keeps up with, judged by what running frames cost (draw plus push).
+    """Which step of speed the Pi keeps up with, judged by what running frames cost.
+
+    `down` and `up` hold one limit for each step, fastest first, as SLOW_DOWN and SPEED_UP do for TIERS.
 
     The tier belongs to the animation: `enter` names the one that begins, and an animation that comes back gets
     the tier it last held. The window starts again after a change, after a pause and on a new animation, so a
@@ -107,7 +109,8 @@ class _Tiers:
     moves the tier, else None.
     """
 
-    def __init__(self):
+    def __init__(self, down=SLOW_DOWN, up=SPEED_UP):
+        self._down, self._up = down, up
         self.index = 0
         self._kind = None  # the animation whose cost the window judges
         self._held = {}  # name -> the index that animation held when another took over
@@ -126,14 +129,15 @@ class _Tiers:
         self._samples = collections.deque()  # (end, cost) of the last UP_AFTER seconds
         self._start = self._end = None
 
-    def add(self, started, ended):
+    def add(self, started, ended, cost=None):
+        """One frame. Its cost is the time it took, unless the caller knows better: draw and push may overlap."""
         if self._end is not None and started - self._end > PAUSE:
             self.reset()
         if self._start is None:
             self._start = started
         self._end = ended
         samples = self._samples
-        samples.append((ended, ended - started))
+        samples.append((ended, ended - started if cost is None else cost))
         while samples[0][0] <= ended - UP_AFTER:
             samples.popleft()
         span = ended - self._start
@@ -141,12 +145,13 @@ class _Tiers:
             return None
         recent = [cost for end, cost in samples if end > ended - WINDOW]
         average = sum(recent) / len(recent)
-        wanted = 2 if average > SLOW_DOWN[2] else 1 if average > SLOW_DOWN[1] else self.index
+        # The slowest step whose limit is passed, so that one move can go down several
+        wanted = next((i for i in range(len(self._down) - 1, 0, -1) if average > self._down[i]), self.index)
         if wanted > self.index:
             return self._move(wanted, average)
         if span >= UP_AFTER and self.index > 0:
             average = sum(cost for _, cost in samples) / len(samples)
-            if average <= SPEED_UP[self.index]:
+            if average <= self._up[self.index]:
                 return self._move(self.index - 1, average)
         return None
 
@@ -254,10 +259,15 @@ class _Numbers:
 
 
 class Renderer:
+    # The speeds it draws at, fastest first, with `_Tiers`' limits for them, and the highest `fps_cap` it takes.
+    # A subclass that sends on another thread has its own, and replaces the few methods where a picture's fate is
+    # known: `_frame_out`, `_pushed`, `_panel_has_picture` and `_show_trouble`.
+    STEPS, DOWN, UP, FASTEST = TIERS, SLOW_DOWN, SPEED_UP, 20
+
     def __init__(self, display, clock=time.monotonic, fps_cap=20, on_slow_scene=None, on_error=None, on_shown=None):
         self._display = display
         self._clock = clock
-        self._fps_cap = min(20, max(1, fps_cap))
+        self._fps_cap = min(self.FASTEST, max(1, fps_cap))
         self._on_slow_scene = on_slow_scene
         self._on_shown = on_shown
         self._on_error = on_error
@@ -270,7 +280,7 @@ class Renderer:
         self._hold = None  # ("hold", text, time of hold()) or ("release",), the newer of the two, not yet taken
         self._stopped = False
         self._thread = None
-        self._tiers = _Tiers()
+        self._tiers = _Tiers(self.DOWN, self.UP)
         self._published = {"tier": self._fps(), "animations": {}}  # for stats()
         # The renderer thread only
         self._shared = {}  # what runs keep between requests
@@ -503,7 +513,8 @@ class Renderer:
         """A11: the kind of request changes, and there is a picture on the panel to blend from."""
         return (
             getattr(request, "crossfades", True) and self._request is not None and self._image is not None
-            and self._drawn and type(request) is not type(self._request)
+            and type(request) is not type(self._request)
+            and self._panel_has_picture()  # last: asking may have to wait for it
         )
 
     def _fall_asleep(self, now):
@@ -690,7 +701,7 @@ class Renderer:
         self._after_push(ok, whole)
 
     def _fps(self):
-        return min(self._fps_cap, TIERS[self._tiers.index])
+        return min(self._fps_cap, self.STEPS[self._tiers.index])
 
     def _grid_after(self, run, now):
         """The first point after `now` of this tier's grid. The frame drawn there is still floor(elapsed x rate)."""
@@ -712,6 +723,10 @@ class Renderer:
         self._last = n
         # A late frame is skipped, never queued: the next one is due on the next grid point after the push
         self._due_at = self._grid_after(run, ended)
+        self._frame_out(run, ok, whole, started, drawn, ended, n)
+
+    def _frame_out(self, run, ok, whole, started, drawn, ended, n):
+        """What follows the push of a run's own frame `n`: the resend, the numbers, and `on_shown`."""
         self._after_push(ok, whole)
         self._measure(run, ok, started, drawn, ended, n)
         if ok and not self._asleep and not self._told:
@@ -742,7 +757,7 @@ class Renderer:
             return
         self._request = None  # a wake must not draw it again
         self._end_animation()
-        if not self._drawn:
+        if not self._panel_has_picture():
             self._show_trouble()
         else:
             self._light_up()  # the last good picture stays, and the light with it
@@ -764,30 +779,40 @@ class Renderer:
             return
         request = self._request
         name = _name(request)
+        numbers = self._numbers(name)
+        numbers.add(started, drawn - started, ended - drawn, number, self._from_bytes)
+        self._judge(run, request, started, ended)
+        self._publish(name, numbers)
+
+    def _numbers(self, name):
+        """The numbers of the animation on show, begun under `name` if there are none."""
         if self._current is None:
             self._current = (name, _Numbers())
-        self._current[1].add(started, drawn - started, ended - drawn, number, self._from_bytes)
-        self._count_for_tier(run, request, started, ended)
+        return self._current[1]
+
+    def _judge(self, run, request, started, ended, cost=None):
+        """What a frame of the request on show says about the speed: for the tier, and for the slow-scene guard."""
+        self._count_for_tier(run, request, started, ended, cost)
         if self._fps_cap >= GUARD_FPS:
             fps = self._guard.add(getattr(run, "watch", None), started, ended)
             if fps is not None:
-                self._call(self._on_slow_scene, name, fps)
-        self._publish(name)
+                self._call(self._on_slow_scene, _name(request), fps)
 
-    def _count_for_tier(self, run, request, started, ended):
+    def _count_for_tier(self, run, request, started, ended, cost=None):
         if not getattr(request, "moves_tier", True):
             return  # a short transition runs at the tier in force and says nothing about it
         running = run.length is None or run.length > 1 or request.after is not None
         if not running:
             self._tiers.reset()  # a still picture says nothing about how fast the Pi is
             return
-        moved = self._tiers.add(started, ended)
+        moved = self._tiers.add(started, ended, cost)
         if moved is not None:
             logger.info("Frame rate now %d a second (frames took %.0f ms on average)", self._fps(), moved[1] * 1000)
             self._due_at = self._grid_after(run, ended)
 
-    def _publish(self, name):
-        self._values[name] = self._current[1].values(self._fps())
+    def _publish(self, name, numbers):
+        """Put `numbers`, those of `name`, where `stats()` reads them."""
+        self._values[name] = numbers.values(self._fps())
         published = {"tier": self._fps(), "animations": dict(self._values)}
         with self._lock:
             self._published = published
@@ -974,6 +999,10 @@ class Renderer:
             ok = ok and sent
         return ok
 
+    def _panel_has_picture(self):
+        """Has a whole picture reached the panel? Here a push has said so before anyone can ask."""
+        return self._drawn
+
     def _pushed(self, ok):
         if ok:
             self._drawn = True
@@ -1006,18 +1035,23 @@ class Renderer:
 
         When neither reaches the panel the same attempt is made again once a second, like any whole picture.
         """
-        pushes = []
-        try:
-            notice = screens.notice("Screen trouble", "Could not draw this screen", "Turn the box off and on.")
-            pushes.append(functools.partial(self._display.push_image, notice))
-        except Exception:
-            logger.exception("The notice could not be drawn")
-        grey = np.full((HEIGHT, WIDTH), GREY, ">u2").tobytes()
-        pushes.append(functools.partial(self._display.push, grey, 0, 0, WIDTH, HEIGHT))
+        notice, grey = self._trouble_pictures()
+        pushes = [] if notice is None else [functools.partial(self._display.push_image, notice)]
+        pushes.append(functools.partial(self._display.push, grey.tobytes(), 0, 0, WIDTH, HEIGHT))
         self._resend_push = functools.partial(self._first_that_works, pushes)
         ok = self._resend_push()
         self._pushed(ok)
         self._resend_at = None if ok else self._clock() + RESEND_EVERY
+
+    @staticmethod
+    def _trouble_pictures():
+        """The notice, or None when it cannot be drawn, and the grey picture (RGB565) for when it does not get there."""
+        notice = None
+        try:
+            notice = screens.notice("Screen trouble", "Could not draw this screen", "Turn the box off and on.")
+        except Exception:
+            logger.exception("The notice could not be drawn")
+        return notice, np.full((HEIGHT, WIDTH), GREY, ">u2")
 
     @staticmethod
     def _first_that_works(pushes):

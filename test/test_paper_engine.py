@@ -995,3 +995,97 @@ def test_r14_a_wrong_first_array_shows_the_trouble_notice(stepped):
     stepped.run(0.5)
     notice = screens.notice("Screen trouble", "Could not draw this screen", "Turn the box off and on.")
     shows(stepped, dithered(notice))
+
+
+# --- the speeds: any number of steps ------------------------------------------------------------------
+
+# name -> (limits for going down, limits for going up), seconds: today's three steps and the paper look's four
+LIMITS = {
+    "today": ((None, 0.035, 0.055), (None, 0.030, 0.050)),
+    "paper": ((None, 0.031, 0.045, 0.060), (None, 0.026, 0.038, 0.052)),
+}
+STEP_LIMITS = [pytest.param(*LIMITS[name], i, id=f"{name}-{i}") for name in LIMITS for i in range(1, len(LIMITS[name][0]))]
+EITHER = pytest.mark.parametrize("down, up", LIMITS.values(), ids=LIMITS)
+NEAR = 1e-6  # seconds, to either side of a limit
+
+
+def fed(tiers, cost, seconds, start=0.0, spent=0.01):
+    """Frames ten a second, each `spent` seconds from start to end and of the given cost; the steps moved to."""
+    moves = []
+    for n in range(int(seconds * 10)):
+        moved = tiers.add(start + n / 10, start + n / 10 + spent, cost)
+        if moved is not None:
+            moves.append(moved[0])
+    return moves
+
+
+def test_r15_todays_values_are_the_defaults():
+    renderer = render_mod.Renderer
+    assert (renderer.STEPS, renderer.DOWN, renderer.UP, renderer.FASTEST) == ((20, 15, 10), *LIMITS["today"], 20)
+    assert (render_mod.TIERS, render_mod.SLOW_DOWN, render_mod.SPEED_UP) == (renderer.STEPS, renderer.DOWN, renderer.UP)
+
+
+@pytest.mark.parametrize("down, up, i", STEP_LIMITS)
+def test_r15_over_a_limit_goes_down_and_under_it_does_not(down, up, i):
+    for cost, step in ((down[i] + NEAR, i), (down[i] - NEAR, i - 1)):
+        tiers = render_mod._Tiers(down, up)
+        assert fed(tiers, cost, 4.0) == ([step] if step else [])
+        assert tiers.index == step
+
+
+@pytest.mark.parametrize("down, up, i", STEP_LIMITS)
+def test_r15_under_a_limit_goes_up_and_over_it_does_not(down, up, i):
+    for cost, moves in ((up[i] - NEAR, [i - 1]), (up[i] + NEAR, [])):
+        tiers = render_mod._Tiers(down, up)
+        tiers.index = i
+        assert fed(tiers, cost, 4.9) == []  # not before it has kept up for long enough
+        tiers.reset()
+        assert fed(tiers, cost, 7.0) == moves
+
+
+@EITHER
+def test_r15_goes_down_several_steps_at_once_and_up_one_at_a_time(down, up):
+    tiers = render_mod._Tiers(down, up)
+    lowest = len(down) - 1
+    assert fed(tiers, down[-1] + NEAR, 3.0) == [lowest]
+    assert fed(tiers, 0.001, 6.0 * lowest, start=3.0) == list(range(lowest - 1, -1, -1))
+
+
+def test_r15_a_given_cost_stands_for_the_time_the_frame_took():
+    down, up = LIMITS["paper"]
+    measured, given = (render_mod._Tiers(down, up) for _ in range(2))
+    assert fed(measured, None, 4.0, spent=0.036) == [1]  # no cost given: from start to end
+    assert fed(given, 0.025, 4.0, spent=0.036) == []  # 25 ms to draw beside 11 ms to send
+
+
+def test_r15_todays_three_steps_move_as_before(frozen_render):
+    rng = np.random.default_rng(15)
+    old, new = frozen_render._Tiers(), render_mod._Tiers()
+    now, seen = 0.0, set()
+    for stretch in range(300):
+        name, moves_tier = f"animation {rng.integers(3)}", bool(rng.integers(8))
+        old.enter(name, moves_tier)
+        new.enter(name, moves_tier)
+        cost = rng.uniform(0.02, 0.07)
+        for _ in range(int(rng.integers(5, 150))):
+            started = now + (0.6 if rng.integers(100) == 0 else 0.01)  # now and then a pause
+            now = started + max(0.0, cost + rng.uniform(-0.004, 0.004))
+            moved = new.add(started, now)
+            assert moved == old.add(started, now) and new.index == old.index
+            if moved is not None:
+                seen.add(moved[0])
+    assert seen == {0, 1, 2}
+
+
+def test_r15_a_renderer_with_other_steps_runs_at_them():
+    class Faster(render_mod.Renderer):
+        STEPS, FASTEST = (30, 20, 15, 10), 30
+        DOWN, UP = LIMITS["paper"]
+
+    display = Stepped(render_mod.Renderer, 90).display
+    assert Faster(display, fps_cap=30).stats()["tier"] == 30
+    assert Faster(display, fps_cap=12).stats()["tier"] == 12
+    assert render_mod.Renderer(display, fps_cap=30).stats()["tier"] == 20
+    renderer = Faster(display, fps_cap=30)
+    fed(renderer._tiers, 0.061, 3.0)
+    assert renderer._fps() == 10
