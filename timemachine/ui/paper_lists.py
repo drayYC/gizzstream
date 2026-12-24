@@ -1,4 +1,5 @@
-"""What the paper look lays over a screen: its lists and questions, drawn by `papermoon` from the data of a request.
+"""What the paper look lays over a screen: its lists, questions, messages, Volume and Info, drawn by `papermoon`
+from the data of a request.
 
 A cover is a part that takes the place of a screen for a while. The scene keeps that screen and puts it back, so a
 cover draws from its own message and touches nothing of what is under it. All of it runs on `ui-renderer`.
@@ -7,10 +8,11 @@ When the paper picture of a list fails, the picture that the request draws itsel
 can still be used from its menu.
 """
 import functools
+import math
 
 import numpy as np
 
-from .papermoon import adapter, letters, lists, motion, places
+from .papermoon import adapter, letters, lists, messages, motion, places
 
 NOWHERE = "On the road"  # a saved show whose venue says nothing
 UNSAID = "The tape doesn't say where"  # the same, for a show of the day
@@ -18,6 +20,51 @@ SPEAKER = "Speaker"  # a room whose name the fonts have no letter of
 ROOM, BULB = 118, 9  # the pixels for a row's name, and what the lit bulb of the row in use takes of them
 FOOT, STARS = 126, (8.0, 54.0)  # where a second line ends, and where it starts without and with stars
 UNRATED = "Not rated  "  # how the second line of a tape without a rating begins; its identifier follows
+NETWORK = "Your network"  # a network whose name the fonts have no letter of
+INFO_LABELS = ("Wi-Fi", "Address", "Version", "Hardware")  # in the order of the values a request says
+# The seconds after which a moon lies still. A moon that set would go on turning behind the hill, unseen; one that is
+# up or at work never rests
+REST = {"fallen": 6.25, "set": 2.0}
+
+
+def _lines(*words):
+    """Foot lines that name no button."""
+    return tuple((None, line) for line in words)
+
+
+# What each message says: (title, small line, foot lines, what the moon does, whether it wears the box's own night).
+# `{0}` stands for the name the message needs; a foot line is (button or None, words).
+SAYS = {
+    "starting": ("Time Machine", "", _lines("Connecting to Wi-Fi", "This can take a minute"), "work", True),
+    "looking": ("Time Machine", "", _lines("Still looking for Wi-Fi", "Check that the router is on"), "work", True),
+    "loading": ("Time Machine", "", _lines("Loading shows", "Almost there"), "work", True),
+    "switching": ("{0}", "", _lines("Getting their shows", "Back in a few seconds"), "work", False),
+    "didnt-load": ("This show didn't load", "{0}", (("SELECT", "tries again"), ("STOP", "goes back")), "fallen", False),
+    "no-speaker": ("Can't find the speaker", "", _lines("{0}", "Playing on this box instead"), "fallen", False),
+    "no-wifi": ("Lost the Wi-Fi", "Trying again. The music comes back on its own.", (), "fallen", False),
+    "rolled-back": ("The update was undone", "", _lines("The version from before is back."), "fallen", False),
+    "speaker-changed": ("Speaker changed", "", _lines("{0}", "The music plays there now"), "up", False),
+    "speaker-kept": ("Couldn't switch", "", _lines("Still playing on", "{0}"), "fallen", False),
+    "update": ("Update", "", _lines("{0}", "One moment"), "work", False),
+    "update-ok": ("{0}", "", _lines("Press any button"), "up", False),
+    "update-failed": ("{0}", "", _lines("Press any button"), "fallen", False),
+    "see-you": ("See you soon", "", _lines("Shutting down", "Unplug when it goes dark"), "set", False),
+    "right-back": ("Be right back", "", _lines("Restarting", "Back in about a minute"), "set", False),
+    "refused-shutdown": ("Couldn't shut down", "", _lines("Run install_service.sh once"), "fallen", False),
+    "refused-restart": ("Couldn't restart", "", _lines("Run install_service.sh once"), "fallen", False),
+    "setup-starting": ("Wi-Fi setup", "", _lines("Starting", "One moment"), "work", True),
+    "setup-by-hand": ("Join this Wi-Fi", "",
+                      ((None, "On your phone, join"), ("{0}", ""), (None, "Then a page opens by itself")), "up", True),
+    "setup-phone": ("Pick your Wi-Fi", "on the phone", (), "up", True),
+    "setup-joining": ("Joining your Wi-Fi", "", _lines("{0}", "About 30 seconds"), "work", True),
+    "setup-joined": ("Joined your Wi-Fi", "", _lines("{0}"), "up", True),
+    "setup-failed": ("Couldn't join the Wi-Fi", "", _lines("{0}", "Check the password on your phone"), "fallen", True),
+    "setup-trying": ("Trying saved Wi-Fi", "", _lines("About 30 seconds"), "work", True),
+    "setup-leaving": ("Reconnecting", "", _lines("About 30 seconds"), "work", True),
+    "setup-refused": ("Couldn't start Wi-Fi setup", "{0}", (), "fallen", True),
+    "fav-added": ("Favorite added", "{0}", (), "up", False),
+    "fav-failed": ("Couldn't add it", "", (), "fallen", False),
+}
 
 
 class Part:
@@ -127,6 +174,40 @@ def _item(level, row):
     return name, value, row.flags
 
 
+def home():
+    """The box's own night: before a band is chosen, for all of them, and when no screen has been drawn."""
+    return adapter.stage(adapter.face("", "TimeMachine"))
+
+
+def _dressed(look):
+    """The Night of what a row or a message wears: (collection, screen name, date or None, years or None)."""
+    code, name, date, years = look
+    return adapter.stage(adapter.View(name, code, date) if date else adapter.face(name, code, years))
+
+
+def _name(data):
+    """The name the words of a message need, or what stands for one that the fonts can not write."""
+    name = data.names[0] if data.names else ""
+    if not name or readable(name):
+        return name
+    if data.look:
+        return data.look[0]
+    return NETWORK if data.kind.startswith("setup-") else SPEAKER
+
+
+def _words(data):
+    """(title, small line, foot lines, moon) of a message. A name too long for its place is cut at a word; the
+    places are the package's own, at the smallest size it sets them in."""
+    title, small, lines, moon, _ = SAYS[data.kind]
+    name = _name(data)
+    title = fitted(title.format(name), lambda t: letters.flow_lines(t, letters.CUT, 11, 85, 3)[1])
+    keys = tuple(
+        (key and fitted(key.format(name), lambda t: letters.BOLD.width(t, 7, 0.4) <= 144),
+         fitted(rest.format(name), lambda t: letters.TEXT.width(t, 6.6) <= 148))
+        for key, rest in lines)
+    return title, small.format(name), keys, moon
+
+
 def _list_of(message):
     """Which list or question a message is of."""
     data = message.request.data
@@ -188,9 +269,7 @@ class ListPart(Part):
     def _dress(self, look):
         night = self._looks.get(look)
         if night is None:
-            code, name, date, years = look
-            view = adapter.View(name, code, date) if date else adapter.face(name, code, years)
-            night = self._looks[look] = adapter.stage(view)
+            night = self._looks[look] = _dressed(look)
         return night
 
     def picture(self, now):
@@ -225,3 +304,79 @@ class PlainPart(Part):
 
     def picture(self, now):
         return np.asarray(self.image, np.float32)
+
+
+class MessagePart(Part):
+    """A message: what the moon does is the message. Its time runs from the first picture of its title and moon, so
+    a new status under the same title finds the bus where it has got to, and a moon that has fallen lies on."""
+
+    kind = "message"
+    covers = True
+
+    def __init__(self, night, message):
+        data = message.request.data
+        if data.look:
+            night = _dressed(data.look)
+        elif SAYS[data.kind][4] or data.kind == "switching":  # a band change that names no band: all of them
+            night = home()
+        self.night = night
+        self._since = None
+        self.post(message)
+
+    def takes(self, message):
+        if message.kind != self.kind:
+            return False
+        title, _, _, moon = _words(message.request.data)
+        return (title, moon) == (self._words[0], self._words[3])
+
+    def post(self, message):
+        self._words = _words(message.request.data)
+
+    def picture(self, now):
+        if self._since is None:
+            self._since = now
+        title, small, keys, moon = self._words
+        rest = REST.get(moon, math.inf)
+        t = min(now - self._since, rest)
+        self.still = t == rest
+        self.moving = not self.still
+        return messages.message(self.night, title, small, keys, moon, t)
+
+
+class StillPart(Part):
+    """A cover with one picture for each post."""
+
+    covers = True
+    still = True
+
+    def __init__(self, night, message):
+        self.night = night
+        self.post(message)
+
+    def takes(self, message):
+        return message.kind == self.kind
+
+
+class VolumePart(StillPart):
+    kind = "volume"
+
+    def post(self, message):
+        self._level = message.request.data.names[0]
+
+    def picture(self, now):
+        return messages.volume(self.night, self._level)
+
+
+class InfoPart(StillPart):
+    kind = "info"
+
+    def post(self, message):
+        values = list(message.request.data.names)
+        if not readable(values[0]):
+            values[0] = NETWORK
+        # the first row ends short of the moon
+        self._pairs = [(label, fitted(value, lambda t: letters.TEXT.width(t, 7) <= room))
+                       for label, value, room in zip(INFO_LABELS, values, (112, 146, 146, 146))]
+
+    def picture(self, now):
+        return messages.info(self.night, self._pairs)

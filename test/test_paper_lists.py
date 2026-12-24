@@ -10,6 +10,7 @@ import logging
 import pathlib
 import pkgutil
 import random
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -31,9 +32,9 @@ from . import ui_samples
 from .test_favorites import EMPTY_ISO, ROW_GD, ROW_HERE, ROW_KG, fav_rig
 from .test_paper_engine import (BAR_ROWS, BAR_TEXT, Stepped, dithered, levels,
                                 no_ui_thread_left)  # noqa: F401  the guard runs for every test here
-from .test_paper_stage import (DESIGN, FIRST, Paper, ScenesReady, box_on_dial, boxes_of, give, landed_box, look, made,
-                               on_panel, open_rose, pick, playing_desk, posted, recorded, right_show, rose_on, same,
-                               shows, unslept)  # noqa: F401  `unslept` is a fixture
+from .test_paper_stage import (BAND, DESIGN, FIRST, Paper, ScenesReady, box_on_dial, boxes_of, give, landed_box, look,
+                               made, on_panel, open_rose, pick, playing_desk, posted, recorded, right_show, rose_on,
+                               same, shows, unslept)  # noqa: F401  `unslept` is a fixture
 from .test_ui_app import make_app, open_dial
 from .ui_fakes import MENU_TWO, AppClock, MenuRig, RecordingRenderer, menu_snapshot
 
@@ -1683,3 +1684,373 @@ def test_r30_a_tape_without_a_rating_keeps_the_parts_of_its_identifier_that_fit(
     difference = ui_samples.compare(levels(the_apps_own(wanted)), levels(stage.g.panel.picture))
     assert difference.ok, difference
     assert not stage.g.problems
+
+
+# --- the messages --------------------------------------------------------------------------------------------------
+
+KING = menus.band_look("KingGizzardAndTheLizardWizard")
+BUTTONS = (("SELECT", "tries again"), ("STOP", "goes back"))
+# kind -> the row of the design's table of texts that says it
+DESIGN_ROWS = {
+    "starting": "Starting", "looking": "Starting, after 60 s", "loading": "Loading", "switching": "Changing band",
+    "didnt-load": "Show didn't load", "no-speaker": "Speaker not found", "no-wifi": "Wi-Fi lost",
+    "rolled-back": "Update undone at start", "speaker-changed": "Speaker changed",
+    "speaker-kept": "Speaker didn't change", "update": "Update", "update-ok": "Update, results",
+    "update-failed": "Update, results, fallen", "see-you": "Shutting down", "right-back": "Restarting",
+    "refused-shutdown": "Refused", "refused-restart": "Refused", "setup-starting": "Wi-Fi setup begins",
+    "setup-by-hand": "Or by hand", "setup-phone": "Phone connected", "setup-joining": "Joining",
+    "setup-joined": "Joined", "setup-failed": "Not joined", "setup-trying": "Going back, trying the saved one",
+    "setup-leaving": "Going back, trying the saved one", "setup-refused": "Setup refused",
+    "fav-added": "Favorite", "fav-failed": "Favorite failed",
+}
+NAMES = {
+    "switching": "All bands", "didnt-load": "May 8 1977", "no-speaker": "Living Room", "speaker-changed": "Den",
+    "speaker-kept": "This box", "update": "Checking", "update-ok": "Up to date", "update-failed": "No network",
+    "setup-by-hand": "Box-Setup", "setup-joining": "Home", "setup-joined": "Home", "setup-failed": "Home",
+    "setup-refused": "Run install_service.sh once", "fav-added": "Copying it to this box.",
+}
+
+
+def design_texts():
+    """The design's table of texts: row -> (what the moon does, the words)."""
+    text = (pathlib.Path(__file__).parents[1] / "plans" / "paper-engine" / "design" / "SPEC-OVERHAUL.md").read_text()
+    table = text.split("**Every text on the box.**")[1].split("Second lines of the menu")[0]
+    rows, before = {}, ""
+    for line in table.splitlines():
+        if line.startswith("|") and "---" not in line:
+            when, moon, words = (cell.strip() for cell in line.split("|")[1:4])
+            if when != "When":
+                rows[when or f"{before}, fallen"] = (moon, words)
+                before = when
+    return rows
+
+
+def told(kind, *names, look=None):
+    """A request that says a message, with a picture of its own for today's look."""
+    return Static("Notice", lambda: screens.notice("", kind, ""), data=Said(kind, names, look))
+
+
+def drawn_message(night, title, keys=(), moon="fallen", t=9.0, small=""):
+    """The panel's picture of what `papermoon` draws for these words."""
+    return core.to565(papermoon.messages.message(night, title, small, keys, moon, t))
+
+
+def lines(*words):
+    return tuple((None, line) for line in words)
+
+
+def after(seconds, request, under=G):
+    """The stage with `request` posted over Playing of `under`, or nothing, at `seconds` from its first picture."""
+    stage = on_stage(under=under)
+    stage.front.post(request)
+    stage.g.renderer.step()
+    stage.g.clock.advance(seconds)
+    stage.g.renderer.step()
+    return stage
+
+
+@pytest.mark.parametrize("kind", paper_lists.SAYS)
+def test_r14_each_message_says_the_words_of_the_design(kind):
+    assert set(DESIGN_ROWS) == set(paper_lists.SAYS)
+    moon, cell = design_texts()[DESIGN_ROWS[kind]]
+    name = NAMES.get(kind, "")
+    title, small, keys, does = paper_lists._words(Said(kind, (name,) if name else ()))
+    said = [title, small] + [" ".join(filter(None, key)) for key in keys]
+    said = [words for words in said if words]
+    wanted = cell.split(" / ")
+    assert len(said) == len(wanted), (said, wanted)
+    for words, place in zip(said, wanted):
+        assert words == name or words == place or words in re.split(r", or | - or | or |, ", place), (words, place)
+    if moon not in ("postmark", "sign"):  # a favorite is a message only away from Playing and the Dial
+        assert does == moon
+
+
+# sample -> (kind, its names, its look, the show under it or None for the box's own night, the time of the sample)
+MESSAGES = {
+    "S01-boot-wifi": ("starting", (), None, None, 0.5),
+    "S01b-boot-wifi-slow": ("looking", (), None, None, 1.4),
+    "S02-loading": ("loading", (), None, None, 2.2),
+    "S11c-switching": ("switching", (KING[1],), KING, G, 0.35),
+    "S13c-shutting-down": ("see-you", (), None, G, 1.1),
+    "S13d-restarting": ("right-back", (), None, G, 0.7),
+    "S16d-speaker-set": ("speaker-changed", ("Living Room + Kitchen",), None, G, 2.0),
+    "S17-sonos-missing": ("no-speaker", ("Living Room",), None, G, 9.0),
+    "S18-fetch-failed": ("didnt-load", ("May 8 1977",), None, G, 9.0),
+    "S19-no-wifi": ("no-wifi", (), None, G, 9.0),
+    "S21b-setup-text": ("setup-by-hand", ("TimeMachine-AB12",), None, None, 1.0),
+    "S21d-setup-phone": ("setup-phone", (), None, None, 1.0),
+    "S21e-setup-joining": ("setup-joining", ("HomeNet",), None, None, 0.6),
+    "S21f-setup-joined": ("setup-joined", ("HomeNet",), None, None, 1.0),
+    "S21g-setup-failed": ("setup-failed", ("HomeNet",), None, None, 9.0),
+    "S21h-setup-refused": ("setup-refused", ("Run install_service.sh once",), None, None, 9.0),
+    "S21i-setup-leaving": ("setup-leaving", (), None, None, 0.3),
+    "S21j-setup-trying": ("setup-trying", (), None, None, 2.4),
+    "S21k-setup-cable": ("setup-refused", ("Unplug the network cable first",), None, None, 9.0),
+    "M01-update-checking": ("update", ("Checking",), None, G, 0.5),
+    "M02-update-loading": ("update", ("Updating",), None, G, 1.4),
+    "M03-update-restarting": ("update", ("Restarting",), None, G, 2.2),
+    "M04-update-none": ("update-ok", ("Up to date",), None, G, 1.0),
+    "M05-update-no-network": ("update-failed", ("No network",), None, G, 9.0),
+    "M06-update-failed": ("update-failed", ("Update failed",), None, G, 9.0),
+    "M07-update-undone": ("rolled-back", (), None, G, 9.0),
+    "M08-speaker-failed": ("speaker-kept", ("Living Room + Kitchen",), None, G, 9.0),
+    "M09-restart-failed": ("refused-restart", (), None, G, 9.0),
+    "M10-shutdown-failed": ("refused-shutdown", (), None, G, 9.0),
+    "M11-switching-all": ("switching", ("All bands",), None, None, 0.35),
+    "M12-setup-starting": ("setup-starting", (), None, None, 0.5),
+    "M13-setup-long-name": ("setup-joining", ("Blue House Guest Network 5G Barn",), None, None, 0.6),
+    "M14-sonos-long-name": ("no-speaker", ("Living Room + Kitchen + Patio",), None, G, 9.0),
+}
+
+
+@pytest.mark.parametrize("name", MESSAGES)
+def test_r14_a_message_matches_its_sample(name, monkeypatch):
+    kind, names, wears, under, t = MESSAGES[name]
+    stage = after(t, told(kind, *names, look=wears), under)
+    assert not stage.g.problems
+    if under is not None and wears is None:
+        on_panel(stage.g.panel.picture, name)
+        return
+    # The reference wears a made-up night: the box's own with another date, or a show of the band. The app's has
+    # no show to wear, so the design's own words are drawn again on the app's night.
+    night = paper_lists._dressed(wears) if wears else paper_lists.home()
+    monkeypatch.setattr(DESIGN, "home", lambda: night)
+    monkeypatch.setattr(DESIGN, "kg", lambda: night)
+    shows(stage.g, core.to565({**DESIGN.screens(), **DESIGN.more()}[name][1]()))
+
+
+def test_r14_boot_and_cant_play_reach_the_panel_as_messages_from_the_controller(unslept):
+    rig = paper_rig()
+    stage = after(2.0, rig.last, under=None)
+    shows(stage.g, drawn_message(paper_lists.home(), "Time Machine",
+                                 lines("Connecting to Wi-Fi", "This can take a minute"), "work", 2.0))
+    box = box_on_dial(visuals=False)
+    pick(box, FIRST)
+    box.run(21.0)
+    assert box.app.controller.state == "cantplay" and box.scene.part.kind == "message"
+    box.run(7.0)
+    assert box.scene.part.still
+    shows(box.g, drawn_message(box.scene.part.night, "This show didn't load", BUTTONS, small="Mar 5 1969"))
+
+
+def test_r14_names_that_do_not_fit_or_can_not_be_written_are_stood_in_for():
+    long = "The Very Long Room Name That Goes On And On Upstairs"
+    title, _, keys, _ = paper_lists._words(Said("no-speaker", (long,)))
+    assert keys[0][1].endswith("…") and long.startswith(keys[0][1][:-1])
+    assert paper_lists.letters.TEXT.width(keys[0][1], 6.6) <= 148
+    assert paper_lists._words(Said("no-speaker", ("Гостиная",)))[2][0][1] == "Speaker"
+    assert paper_lists._words(Said("setup-joined", ("ホーム",)))[2][0][1] == "Your network"
+    look = ("Akvarium", "Аквариум", None, None)
+    assert paper_lists._words(Said("switching", ("Аквариум",), look))[0] == "Akvarium"
+    ssid = "Abcdefgh Ijklmnop Qrstuvwx Yzabc"  # 32 letters, the longest a network can have
+    for kind in ("no-speaker", "setup-failed"):
+        assert any(ssid in key for key in paper_lists._words(Said(kind, (ssid,)))[2])
+
+
+# --- time and rest -------------------------------------------------------------------------------------------------
+
+
+def counted(monkeypatch):
+    """The times of the message pictures drawn from here on."""
+    times, real = [], paper_lists.messages.message
+    monkeypatch.setattr(paper_lists.messages, "message",
+                        lambda *args: (times.append(args[-1]), real(*args))[1])
+    return times
+
+
+def test_r16_a_fallen_moon_is_drawn_until_it_lies_still_and_then_no_more(monkeypatch):
+    times = counted(monkeypatch)
+    stage = on_stage()
+    stage.front.post(told("no-wifi"))
+    stage.run(6.2)
+    assert len(times) > 150 and not stage.scene.part.still
+    stage.run(0.2)
+    assert stage.scene.part.still and times[-1] == 6.25 and stage.g.renderer.step() is None
+    drawn, pushed = len(times), boxes_of(stage.g)
+    stage.run(10.0)
+    assert len(times) == drawn and pushed == []
+
+
+@pytest.mark.parametrize("kind, names", (("loading", ()), ("speaker-changed", ("Den",))), ids=("work", "up"))
+def test_r16_a_moon_at_work_or_up_runs_on(kind, names, monkeypatch):
+    stage = on_stage()
+    stage.front.post(told(kind, *names))
+    stage.run(60.0)
+    times = counted(monkeypatch)
+    stage.run(1.0)
+    assert 29 <= len(times) <= 31 and not stage.scene.part.still
+
+
+def test_r16_a_new_status_goes_on_and_another_title_starts(monkeypatch):
+    stage = on_stage(under=None)
+    stage.front.post(told("starting"))
+    stage.run(3.0)
+    part = stage.scene.part
+    stage.front.post(told("looking"))
+    stage.g.renderer.step()
+    stage.g.clock.advance(1.0)
+    stage.g.renderer.step()
+    assert stage.scene.part is part
+    home = paper_lists.home()
+    shows(stage.g, drawn_message(home, "Time Machine", lines("Still looking for Wi-Fi", "Check that the router is on"),
+                                 "work", 4.0))
+    stage.front.post(told("setup-leaving"))
+    stage.g.renderer.step()
+    stage.g.clock.advance(1.0)
+    stage.g.renderer.step()
+    assert stage.scene.part is not part
+    shows(stage.g, drawn_message(home, "Reconnecting", lines("About 30 seconds"), "work", 1.0))
+
+
+def test_r16_a_fallen_moon_keeps_its_rest_under_the_same_title(monkeypatch):
+    stage = on_stage()
+    stage.front.post(told("no-wifi"))
+    stage.run(8.0)
+    rest = stage.g.panel.picture.copy()
+    times = counted(monkeypatch)
+    stage.front.post(told("no-wifi"))
+    stage.run(1.0)
+    assert times == [6.25] and np.array_equal(stage.g.panel.picture, rest)
+
+
+@pytest.mark.parametrize("kind", paper_lists.SAYS)
+def test_r16_only_these_messages_let_the_screen_under_go(kind):
+    stage = on_stage()
+    stage.front.post(told(kind, *((NAMES[kind],) if kind in NAMES else ())))
+    stage.run(0.1)
+    gone = kind in ("starting", "looking", "loading", "switching", "didnt-load")
+    assert (stage.scene.under is None) is gone
+
+
+# --- Volume and Info -----------------------------------------------------------------------------------------------
+
+
+INFO = ("Ensor Home 5G", "192.168.1.42", "gizzstream 2.0 (7669dfe)", "dc:a6:32:4f:19:0b")
+
+
+@pytest.mark.parametrize("name, data", (
+    ("S23a-volume", Said("volume", (80,))),
+    ("S23b-volume-zero", Said("volume", (0,))),
+    ("S12-info", Said("info", INFO)),
+), ids=("volume", "muted", "info"))
+def test_r19_volume_and_info_match_their_samples(name, data):
+    stage = on_stage(Static("Volume", lambda: screens.volume(0, (255, 255, 255)), data=data))
+    on_panel(stage.g.panel.picture, name)
+    assert stage.scene.part.still and stage.g.renderer.step() is None and not stage.g.problems
+
+
+def choose_in(box, action):
+    """From a screen of the box: the menu, Settings where the row is there, and SELECT on the row."""
+    box.press("month")
+    box.run(0.3)
+    path = ("settings", action) if menus.parent(action, True) == "settings" else (action,)
+    for step in path:
+        sel = [row.key for row in box.scene.part._data.rows].index((step,))
+        for _ in range(20):
+            at = box.scene.part._data.sel
+            if at == sel:
+                break
+            box.turn("day", 1 if sel > at else -1)
+            box.run(1.0)  # a turn soon after another moves more than one row
+        box.press("select")
+        box.run(0.3)
+
+
+def test_r19_a_turn_of_the_volume_shows_in_the_next_picture(unslept):
+    box = landed_box(visuals=False)
+    under = box.scene.part
+    choose_in(box, "volume")
+    assert box.scene.part.kind == "volume" and box.scene.under is under
+    for direction in (-1, -1, 1):
+        box.turn("day", direction)
+        box.g.renderer.step()
+        level = box.app.controller.volume
+        shows(box.g, core.to565(papermoon.messages.volume(box.scene.part.night, level)))
+
+
+def test_r19_info_fills_in_one_value_after_another(unslept):
+    box = landed_box(visuals=False)
+    choose_in(box, "info")
+    part = box.scene.part
+    assert part.kind == "info"
+    pairs = [[label, "..."] for label in ("Wi-Fi", "Address", "Version", "Hardware")]
+    for i, (field, value) in enumerate(zip(menus.INFO_FIELDS, INFO)):
+        box.app.controller.on_info(field, value)
+        box.g.renderer.step()
+        pairs[i][1] = value
+        assert box.scene.part is part
+        shows(box.g, core.to565(papermoon.messages.info(part.night, pairs)))
+
+
+# --- favorites -----------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("screen", ("playing", "dial"))
+def test_r26_from_playing_and_the_dial_a_save_is_the_postmark(screen, unslept):
+    box = landed_box(visuals=False) if screen == "playing" else box_on_dial(visuals=False)
+    box.app.inbox.put(("favorites", ()))
+    box.run(0.5)
+    part = box.scene.part
+    box.app.controller._emit_save(BAND, FIRST, box.app.controller.state)
+    box.app.controller.on_fav_saved(BAND, FIRST, "copy")
+    box.run(0.5)
+    assert box.scene.part is part and part.kind == screen and box.scene.under is None
+
+
+@pytest.mark.parametrize("origin", ("menu", "favorites"))
+def test_r26_from_a_list_a_save_is_a_message_and_then_the_list_again(origin, unslept):
+    box = landed_box(visuals=False)
+    box.app.inbox.put(("favorites", ()))
+    box.run(0.5)
+    under = box.scene.part
+    box.press("month")
+    box.run(0.3)
+    if origin == "favorites":
+        box.press("month")
+        choose_in(box, "favorites")
+    assert box.app.controller.state == origin
+    box.app.controller._emit_save(BAND, FIRST, origin)
+    box.app.controller.on_fav_saved(BAND, FIRST, "copy")
+    box.run(1.0)
+    assert box.scene.part.kind == "message" and box.scene.under is under
+    assert box.scene.part._words[:2] == ("Favorite added", states.SAVED_HINTS["copy"])
+    shows(box.g, core.to565(box.scene.picture))
+    box.run(states.SAVED_SECONDS)
+    assert box.app.controller.state == origin and box.scene.part.kind == "list" and box.scene.under is under
+
+
+def test_r26_over_another_notice_it_is_a_message_and_couldnt_add_it_falls():
+    stage = on_stage()
+    under = stage.scene.part
+    stage.front.post(told("no-wifi"))
+    stage.run(1.0)
+    failed = Static("Notice", lambda: screens.notice("", "Couldn't add it", ""), about="failed",
+                    data=Said("fav-failed"))
+    stage.front.post(failed)
+    stage.run(8.0)
+    assert stage.scene.part.kind == "message" and stage.scene.under is under
+    shows(stage.g, drawn_message(stage.scene.part.night, "Couldn't add it"))
+
+
+# --- a message that fails ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("where", ("_words", "messages"))
+def test_r28_a_message_that_fails_logs_one_line_and_the_next_post_draws(where, monkeypatch, caplog):
+    stage = on_stage()
+    before = stage.g.panel.picture.copy()
+    if where == "_words":
+        monkeypatch.setattr(paper_lists, "_words", broken)
+    else:
+        monkeypatch.setattr(paper_lists.messages, "message", broken)
+    stage.front.post(told("no-wifi"))
+    stage.run(1.0)
+    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+    assert [p[0] for p in stage.g.problems] == ["Notice"]
+    assert np.array_equal(stage.g.panel.picture, before)
+    assert stage.scene.part is None and stage.scene.under is None
+    monkeypatch.undo()
+    stage.front.post(told("no-wifi"))
+    stage.run(8.0)
+    shows(stage.g, drawn_message(stage.scene.part.night, "Lost the Wi-Fi",
+                                 small="Trying again. The music comes back on its own."))

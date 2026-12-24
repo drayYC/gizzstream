@@ -17,7 +17,7 @@ import types
 import numpy as np
 
 from timemachine.ui import anim
-from timemachine.ui.paper_lists import ListPart, Part, PlainPart
+from timemachine.ui.paper_lists import home, InfoPart, ListPart, MessagePart, Part, PlainPart, SAYS, VolumePart
 from timemachine.ui.papermoon import adapter, core, favorites, messages, motion, record, trip
 from timemachine.ui.papermoon.night import layer
 from timemachine.ui.papermoon.playing import playing
@@ -32,8 +32,13 @@ MINUTE = 60.0  # seconds between two lines in the log about how fast the picture
 
 # What each request is to the scene. A Static is a saving notice only in some places: see `Front._kind`.
 KINDS = {anim.Dial: "dial", anim.Travel: "flight", anim.RandomTrip: "flight", anim.Landing: "landing",
-         anim.Spin: "playing", anim.Opening: "art", anim.Ambient: "art", anim.Closing: "closing", anim.ListMenu: "list"}
-COVERS = ("list",)  # the kinds laid over a screen, which is kept under them and comes back
+         anim.Spin: "playing", anim.Opening: "art", anim.Ambient: "art", anim.Closing: "closing", anim.ListMenu: "list",
+         anim.Boot: "message"}
+# the kinds laid over a screen, which is kept under them and comes back
+COVERS = ("list", "message", "volume", "info")
+# The messages after which the screen under them can not come back. "didnt-load" is one because its flight has
+# failed: SELECT asks for the same show again, and a kept flight would pass for that journey and start none
+LETS_GO = ("starting", "looking", "loading", "switching", "didnt-load")
 # The requests whose picture ends in a move, and the name of what the renderer starts when it is over
 AFTER = {anim.Landing: "Spin", anim.Opening: "Ambient", anim.Closing: "Spin"}
 SHOWS = ("landing", "playing", "art", "closing")  # the kinds whose show is the one to come back to
@@ -64,6 +69,15 @@ AHEAD = 1.2
 ART_FROM = 6.0  # the rose's own time when it comes on: at 0 it has hardly opened
 
 _DROP = object()  # in the queue: forget what is on before taking what follows
+
+
+def _said(data):
+    """The kind of a request by what it says, or None: the renderer gets one that says nothing as it is."""
+    if not isinstance(data, anim.Said):
+        return None
+    if data.kind in ("volume", "info"):
+        return data.kind
+    return "message" if data.kind in SAYS else None
 
 
 def view_of(show):
@@ -894,7 +908,7 @@ class Scene:
 
     def _backdrop(self):
         """The Night of the last screen drawn, or home when there was none."""
-        return self.night or adapter.stage(adapter.face("", "TimeMachine"))
+        return self.night or home()
 
     # ---- what is made ahead
 
@@ -963,6 +977,17 @@ class Scene:
             self._cover(message, ListPart)
         except Exception:
             self._go_plain(message)
+
+    def _to_message(self, message):
+        self._cover(message, MessagePart)
+        if message.request.data.kind in LETS_GO:
+            self._let_go()
+
+    def _to_volume(self, message):
+        self._cover(message, VolumePart)
+
+    def _to_info(self, message):
+        self._cover(message, InfoPart)
 
     def _go_plain(self, message):
         """Today's picture takes the place of a list that failed; what is under stays. Called while the fault is
@@ -1235,9 +1260,14 @@ class Front:
         if type(request) is anim.Static:  # one class for many screens: told apart by what it says
             if request.about is not None and self._before == "screen":
                 return "saving"  # over a menu or a notice it is no notice on a screen
-            return "list" if isinstance(request.data, anim.ListData) else None
+            return "list" if isinstance(request.data, anim.ListData) else _said(request.data)
         if type(request) is anim.ListMenu and request.data is None:
             return None
+        if type(request) is anim.Boot:
+            # The reboot waits for the report that this very request is on the panel, and a Screen carries none
+            if isinstance(request.data, anim.Said) and request.data.kind == "right-back":
+                return None
+            return _said(request.data)
         return KINDS.get(type(request))
 
     def _venue(self, request):

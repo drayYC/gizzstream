@@ -1077,8 +1077,10 @@ new version fails to start, the box rolls back and shows `Rolled back` once.
 `plans/paper-engine/design/SPEC-OVERHAUL.md`, whose rulings are `OV-1` to `OV-54`.
 
 **Where it stands.** With `look` set to `paper`, the Dial, the flight to a show, the landing, Playing and one
-full-screen picture, the rose, are drawn in the paper look, and so are the lists and questions. Messages keep
-today's look, and so do the boot screen and Wi-Fi setup. The default stays `now`. The owner has not checked the paper look on a real box.
+full-screen picture, the rose, are drawn in the paper look, and so are the lists, the questions, the messages (with
+the boot screen and the words of Wi-Fi setup), Volume and Info. The Wi-Fi code, Collecting shows, and the two screens
+for Shut down and Restart keep today's look. The default stays `now`. The owner has not checked the paper look on a
+real box.
 
 - `timemachine/ui/paper.py` decides what each post of the app shows. `timemachine/ui/papermoon/`, 29 modules, draws
   it. `gel`, `palette` and `eras` from `ui.json` choose its colors; `accent` is read and not used there (OV-16).
@@ -1106,12 +1108,19 @@ today's look, and so do the boot screen and Wi-Fi setup. The default stays `now`
 | `Opening`, `Ambient` | art | `Ambient` after `Opening` |
 | `Closing` | closing | `Spin` |
 | `ListMenu` | list | |
+| `Boot` | message | |
 | `Static` whose `data` is a list or a question | list | |
+| `Static` whose `data` is a message, Volume or Info | message, volume, info | |
 | `Static` with `about` set, after one of the screens above the lists | saving | |
 | any other | none: the renderer gets it as it is | as it is |
 
 **Lists.** A list or a question lies over the screen that is on. That screen is kept and drawn again when it is
 posted: a rose comes back open, without its record.
+
+**Messages, Volume, Info** lie over the screen in the same way. The kept screen is let go when it can not come back:
+starting, loading, a change of band, and "This show didn't load". In a message the moon says what happens: fallen
+(still after 6.25 s), up, or at work with the bus on its way. A new status under the same title goes on where the old
+one had got to. The words are `paper_lists.SAYS`.
 
 **Names.** A paper screen keeps the name of the request it came from (GZ-D-052), so the healthy-start mark, the
 slow-scene guard and `stats()` work as before.
