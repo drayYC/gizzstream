@@ -916,10 +916,11 @@ class Scene:
         """A screen is coming: the cover goes, and the part under it is on again if it can take `message`. Then the
         message is applied as if there had been no cover."""
         self.part.cancel()
-        below, self.under, self.part = self.under, None, None
-        if below is None:
+        self.part = None
+        if self.under is None:
             return
-        self.part = below.back(message)
+        self.part = self.under.back(message)  # one that fails here is still under, so the drop cancels its job
+        below, self.under = self.under, None
         if self.part is None:
             below.cancel()
 

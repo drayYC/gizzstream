@@ -27,8 +27,8 @@ from timemachine import updater as release
 from timemachine.ui import anim, menus, paper, paper_lists, papermoon, screens, states, theme
 from timemachine.ui import render as render_mod
 from timemachine.ui import settings as ui_settings
-from timemachine.ui.anim import (Ambient, Boot, Closing, ListData, ListMenu, Opening, RandomTrip, Row, Said,
-                                 ShutDown, Spin, Static)
+from timemachine.ui.anim import (Ambient, Boot, Closing, Landing, ListData, ListMenu, Opening, RandomTrip, Row, Said,
+                                 ShutDown, Spin, Static, Travel)
 from timemachine.ui.app import FINAL_TEXTS
 from timemachine.ui.papermoon import adapter, core, lists, places
 from timemachine.ui.papermoon import favorites as moon_favorites
@@ -39,8 +39,8 @@ from . import ui_samples
 from .test_favorites import EMPTY_ISO, ROW_GD, ROW_HERE, ROW_KG, fav_rig
 from .test_paper_engine import (BAR_ROWS, BAR_TEXT, ROOT, Stepped, dithered, levels, load_file,
                                 no_ui_thread_left)  # noqa: F401  the guard runs for every test here
-from .test_paper_stage import (BAND, DESIGN, FIRST, Box, Desk, Paper, ScenesReady, box_on_dial, boxes_of, give,
-                               landed_box, look, made, on_panel, open_rose, pick, playing_desk, posted, recorded,
+from .test_paper_stage import (BAND, DESIGN, FAR, FIRST, Box, Desk, Paper, ScenesReady, asked, box_on_dial, boxes_of,
+                               give, landed_box, look, made, on_panel, open_rose, pick, playing_desk, posted, recorded,
                                right_show, rose_on, same, shows, unslept)  # noqa: F401  `unslept` is a fixture
 from .test_ui_app import make_app, open_dial
 from .ui_fakes import MENU_TWO, AppClock, MenuRig, RecordingRenderer, menu_snapshot
@@ -381,7 +381,7 @@ def test_r13_a_show_of_today_says_its_year_and_keeps_the_raw_venue():
     shows = tuple((iso, 0, "GratefulDead") for iso in venues)
     data = menus.thisday_data(shows, list(venues.values()), (True, True, False), 0)
     assert texts(data) == [("Grateful Dead", "1969"), ("Grateful Dead", "1971  Venue not known"),
-                           ("Grateful Dead", "1977  ..."),("Back", "")]
+                           ("Grateful Dead", "1977  ..."), ("Back", "")]
     assert [r.venue for r in data.rows] == ["Fillmore West, San Francisco, CA", None, None, None]
     assert data.rows[0].key == ("show", "GratefulDead", "1969-03-05")
     assert data.rows[0].look == ("GratefulDead", "Grateful Dead", (3, 5, 1969), (1965, 1995))
@@ -3632,3 +3632,329 @@ def test_r30_the_name_of_the_boxs_own_network_is_whole_where_it_is_to_be_joined(
         name = hotspot_ssid("dc:a6:32:4f:" + digit * 2 + ":" + digit * 2)
         assert name == "TimeMachine-" + digit * 4
         whole(written(first_look(paper_lists.MessagePart, Said("setup-by-hand", (name,)))), name)
+
+
+# --- the ways back -------------------------------------------------------------------------------------------------
+
+
+def send(desk, *requests):
+    """The requests of one round, as `Front` queues them: only the last is taken, and one picture is drawn."""
+    posted_screens = []
+    front = paper.Front(SimpleNamespace(post=lambda screen, knob=False: posted_screens.append(screen)),
+                        desk.scene.builder, lambda: desk.now, lambda iso: "", datetime.date.today, lambda: True)
+    front.scene = desk.scene
+    for request in requests:
+        front.post(request)
+    desk.now += 0.05
+    desk.scene.take(posted_screens[-1].message)
+    desk.scene.draw()
+
+
+def all_covers():
+    """One request of every cover, the last being a list that is shown in today's picture where `break_plain` is on."""
+    return [a_list("One", "Back"),
+            a_list("No", "Yes", level="confirm", title="Restart", small="Now?"),
+            told("no-wifi"),
+            Static("Volume", lambda: None, data=Said("volume", (50,))),
+            Static("Info", lambda: None, data=Said("info", INFO)),
+            code_request(joining(SSIDS[0])),
+            drawing("Plain", "Back", level="artists")]
+
+
+def break_plain(monkeypatch):
+    break_rows(monkeypatch, lambda items, at: items[0][0] == "Plain")
+
+
+SCREENS = ("dial", "playing", "paused", "flight", "landing", "rose", "nothing")
+
+
+def a_screen(name):
+    """A scene alone on the screen `name`, with the requests that come back to its show and go to another one."""
+    desk = playing_desk()
+    if name == "dial":
+        send(desk, posted())
+        return desk, posted(), Spin(G)
+    if name in ("playing", "paused"):
+        state = "play" if name == "playing" else "pause"
+        send(desk, Spin(G, state))
+        return desk, Spin(G, state), Spin(FAR)
+    if name in ("flight", "landing"):
+        send(desk, Travel(asked(FAR), 1977))
+        if name == "landing":
+            send(desk, Landing(FAR))
+        return desk, Spin(FAR), Spin(G)
+    if name == "rose":
+        rose_of(desk)
+        return desk, Ambient(G), Ambient(FAR)
+    return desk, Spin(G), Spin(G)
+
+
+@pytest.mark.parametrize("back", ("the same show", "another show"))
+@pytest.mark.parametrize("name", SCREENS)
+def test_r24_every_screen_through_every_cover_and_back(name, back, unslept, monkeypatch):
+    break_plain(monkeypatch)
+    desk, same_show, other = a_screen(name)
+    kept, cancelled = desk.scene.part, []
+    if kept is not None:
+        real = kept.cancel
+        kept.cancel = lambda: (cancelled.append(True), real())
+    covers = all_covers()
+    first = SCREENS.index(name)  # so that each cover is once the one that is left
+    for request in covers[first:] + covers[:first]:
+        send(desk, request)  # one over the other
+        assert desk.scene.part.covers and desk.scene.under is kept and not cancelled
+    request = same_show if back == "the same show" else other
+    send(desk, request)
+    part = desk.scene.part
+    assert desk.scene.under is None and not part.covers and desk.scene.picture.any()
+    if back == "the same show" and kept is not None:
+        assert part is kept and not cancelled
+        if name in ("flight", "landing"):
+            assert part.landed is not None  # the sound came under the cover: it lands from there
+    else:
+        assert part is not kept
+        # the Dial is left by its own way, which has nothing to cancel
+        assert kept is None or name == "dial" or cancelled
+        assert part.kind == ("art" if isinstance(request, Ambient) else "playing")
+        assert desk.scene.show == request.show
+
+
+@pytest.mark.parametrize("end", ("no sound", "collecting", "a knob", "another date"))
+def test_r24_a_flight_that_fails_or_is_called_off_under_a_cover(end):
+    desk = playing_desk()
+    send(desk, Travel(asked(FAR), 1977))
+    send(desk, Landing(FAR))  # the stage of the landing is asked for
+    flight = desk.scene.part
+    job = flight._job
+    send(desk, a_list("One", "Back"))
+    assert desk.scene.under is flight and not job.cancelled
+    if end == "no sound":
+        send(desk, told("didnt-load", "Aug 16 1981"))
+        assert desk.scene.under is None and desk.scene.part.kind == "message"
+    elif end == "collecting":
+        send(desk, anim.Collecting(CODES, 0, None))
+        assert desk.scene.under is None and desk.scene.part.kind == "collecting"
+    elif end == "a knob":
+        send(desk, posted())
+        assert desk.scene.part.kind == "dial"
+        assert desk.scene.part.dialer.now["st"].v.date == posted().show.date
+    else:
+        send(desk, Travel(asked(G), 1981))
+        assert desk.scene.part.kind == "flight" and desk.scene.part is not flight
+    assert job.cancelled and desk.scene.under is None
+
+
+def test_r24_a_rose_that_failed_under_a_cover_leaves_playing(monkeypatch):
+    monkeypatch.setattr(paper, "_bloom", broken)
+    desk = playing_desk()
+    send(desk, Ambient(G))
+    part = desk.scene.part
+    send(desk, a_list("One", "Back"))
+    desk.scene.builder.step()
+    send(desk, Ambient(G))
+    assert desk.scene.part is part and part.rose is None and desk.scene.rose_failed and not part.moving
+    same(desk.scene.picture, part.under.picture(desk.now))
+
+
+def whole_screen(stage):
+    """The panel holds the scene's own picture, and it is not black."""
+    assert stage.g.panel.picture.any() and not stage.g.problems
+    shows(stage.g, core.to565(stage.scene.picture))
+
+
+@pytest.mark.parametrize("rounds", ("a round each", "one round"))
+@pytest.mark.parametrize("cover", range(8))
+def test_r25_sleep_and_wake_with_each_cover_on(cover, rounds, monkeypatch):
+    break_plain(monkeypatch)
+    request = (all_covers() + [anim.Collecting(CODES, 5, 100)])[cover]  # the last has no screen to keep
+    step = (lambda stage: stage.run(1.0)) if rounds == "a round each" else (lambda stage: None)
+    for woken_with in (None, Spin(G)):
+        stage = on_stage(request)
+        stage.front.sleep()
+        step(stage)
+        stage.front.wake(woken_with)
+        stage.run(1.0)
+        part = stage.scene.part
+        assert stage.g.panel.picture.any()
+        if woken_with is not None:
+            assert part.kind == "playing" and stage.scene.under is None
+            shows(stage.g, core.to565(stage.scene.picture))
+        else:
+            assert part.covers
+            # with no round between them the light never went off, and the cover is let be as it was
+            assert (stage.scene.under is None) == (rounds == "a round each" or cover == 7)
+        stage.front.post(Spin(G))  # and on from there: the show, whole
+        stage.run(1.0)
+        assert stage.scene.part.kind == "playing" and stage.scene.under is None
+        assert stage.g.panel.picture.any()
+        shows(stage.g, core.to565(stage.scene.picture))
+
+
+def test_r25_a_drop_leaves_nothing_under_and_the_next_screen_whole():
+    desk = playing_desk()
+    send(desk, Spin(G))
+    send(desk, a_list("One", "Back"))
+    desk.scene.drop()
+    assert desk.scene.part is None and desk.scene.under is None
+    desk.scene.take(None)  # an `after` with nothing on
+    desk.scene.draw()
+    assert desk.scene.part.kind == "playing" and desk.scene.part.night.v.date == G.date and desk.scene.picture.any()
+
+    send(desk, a_list("One", "Back"))
+    desk.scene.drop()
+    send(desk, told("no-wifi"))  # a cover with no screen before it wears a night all the same
+    assert desk.scene.under is None and desk.scene.picture.any()
+    send(desk, Spin(FAR))
+    assert desk.scene.part.night.v.date == FAR.date and desk.scene.picture.any()
+
+
+def standing(desk):
+    """What is on and under it, and of which show."""
+    scene = desk.scene
+    return (scene.part.kind, scene.under and scene.under.kind, scene.show and scene.show.date)
+
+
+@pytest.mark.parametrize("first", ("a list", "a message", "the Dial", "a flight", "another show"))
+def test_r25_a_post_in_the_same_round_as_another(first, unslept):
+    posts = {"a list": a_list("One", "Back"), "a message": told("no-wifi"), "the Dial": posted(),
+             "a flight": Travel(asked(FAR), 1977), "another show": Spin(FAR)}
+    for second in (a_list("Two", "Back"), Spin(G), posted()):
+        got = []
+        for together in (True, False):
+            desk = playing_desk()
+            send(desk, Spin(G))
+            if together:
+                send(desk, posts[first], second)
+            else:
+                send(desk, posts[first])
+                send(desk, second)
+            assert desk.scene.picture.any()
+            got.append(standing(desk))
+        assert got[0] == got[1], (first, second)
+
+
+def turned(box, inputs, each_drawn):
+    """The inputs while the clock stands, each drawn or all in one round, and then what is on."""
+    for kind, control, direction in inputs:
+        give(box.app, kind, control, **({"direction": direction, "steps": 1} if kind == "turn" else {}))
+        box.app.tick()
+        if each_drawn:
+            box.g.renderer.step()
+    box.run(1.5)
+    ctl, part = box.app.controller, box.scene.part
+    if ctl.state == "menu":
+        drawn_on, meant = part._data.sel, ctl.menus.at("menu")
+    elif ctl.state == "playing":
+        assert part.kind == "playing", part.kind
+        drawn_on, meant = part.night.v.date, ctl._view(box.g.clock()).date
+    else:
+        assert ctl.state == "dial" and part.kind == "dial", (ctl.state, part.kind)
+        date = ctl.model.date
+        drawn_on, meant = part.dialer.now["st"].v.date, (date.month, date.day, date.year)
+    assert drawn_on == meant and not box.g.problems
+    shows(box.g, core.to565(box.scene.picture))
+    return ctl.state, meant
+
+
+MENU_BUTTON, KNOB, BACK = ("press", "month", 0), ("turn", "day", 1), ("turn", "day", -1)
+
+
+@pytest.mark.parametrize("opened, inputs, ends", [
+    (False, (MENU_BUTTON, KNOB, KNOB), "menu"),
+    (False, (KNOB, MENU_BUTTON), "menu"),
+    (False, (KNOB, MENU_BUTTON, KNOB, MENU_BUTTON, KNOB), "dial"),
+    (True, (KNOB, MENU_BUTTON), "where it was"),
+    (True, (MENU_BUTTON, KNOB), "dial"),
+    (True, (KNOB, KNOB, MENU_BUTTON, KNOB, BACK, BACK), "dial"),
+    (True, (MENU_BUTTON, MENU_BUTTON, KNOB), "menu"),
+], ids=("open turn turn", "turn open", "turn open turn close turn", "turn close", "close turn", "turn close turns",
+        "close open turn"))
+@pytest.mark.parametrize("screen", ("dial", "playing"))
+def test_r27_turns_in_the_round_of_an_opening_or_closing_are_not_lost(screen, opened, inputs, ends, unslept):
+    got = []
+    for each_drawn in (True, False):
+        box = box_on_dial(visuals=False) if screen == "dial" else landed_box(visuals=False)
+        if opened:
+            menu_over(box, 1.0)
+        got.append(turned(box, inputs, each_drawn))
+    assert got[0] == got[1] and got[0][0] == (screen if ends == "where it was" else ends)
+
+
+@pytest.mark.parametrize("level", ("artists", "tapes", "favorites", "confirm"))
+def test_r28_a_failure_in_the_middle_of_a_roll_of_any_list(level, monkeypatch, caplog):
+    over = {"title": "Restart", "small": "Now?"} if level == "confirm" else {}
+    rows = ("One", "Two", "Three", "Back")
+    stage = on_stage(drawing(*rows, level=level, **over))
+    under = stage.scene.under
+    break_rows(monkeypatch, lambda items, at: at != int(at))
+    rolled = drawing(*rows, sel=2, level=level, **over)
+    stage.front.post(rolled, knob=True)
+    stage.run(1.0)
+    assert failures(caplog) == [FAILED.format(level)] and stage.scene.under is under
+    shows(stage.g, today(rolled))
+    other = drawing("Five", "Back", level="menu")
+    stage.front.post(other)
+    stage.run(1.0)
+    assert isinstance(stage.scene.part, paper_lists.ListPart) and stage.scene.under is under
+    whole_screen(stage)
+    stage.front.post(Spin(G))
+    stage.run(0.5)
+    assert stage.scene.part is under
+    whole_screen(stage)
+
+
+@pytest.mark.parametrize("name", ("playing", "dial", "rose"))
+def test_r28_a_screen_that_fails_as_it_comes_back_is_fresh_the_next_time(name, caplog):
+    again = {"playing": Spin(G), "dial": posted(), "rose": Ambient(G)}[name]
+    stage = Paper()
+    stage.front.post(again)
+    stage.run(0.5)
+    stage.front.post(a_list("One", "Back"))
+    stage.run(0.5)
+    before = stage.g.panel.picture.copy()
+    stage.scene.under.picture = broken
+    stage.front.post(again)
+    stage.run(0.5)
+    assert stage.g.problems and len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+    assert stage.scene.part is None and stage.scene.under is None
+    assert np.array_equal(stage.g.panel.picture, before)
+    del stage.g.problems[:]
+    stage.front.post(again)
+    stage.run(1.0)
+    assert stage.scene.part.kind == {"playing": "playing", "dial": "dial", "rose": "art"}[name]
+    whole_screen(stage)
+
+
+def test_r28_a_screen_that_fails_to_take_the_post_lets_its_job_go(monkeypatch):
+    desk = playing_desk()
+    send(desk, Spin(G))
+    send(desk, Spin(dataclasses.replace(G, venue="Elsewhere")))  # a new stage is asked for and not yet made
+    kept = desk.scene.part
+    job = kept._wanted[0]
+    send(desk, a_list("One", "Back"))
+    desk.now += paper.STAGE_LATE
+    monkeypatch.setattr(paper, "_on_stage", broken)  # late, it is made on the way back, and that fails
+    with pytest.raises(RuntimeError):
+        send(desk, Spin(G))
+    assert desk.scene.part is None and desk.scene.under is None and job.cancelled
+
+
+def test_r22_a_refusal_after_the_sleep_dropped_the_screen_gets_a_fresh_one(monkeypatch, unslept):
+    power = Power("shutdown", monkeypatch, code=1)
+    box = power.box
+    power.watch(3.5, commands=False)
+    assert power.dark is not None
+    box.front.sleep()
+    box.run(0.5)
+    box.app.inbox.put(("power", False, "poweroff"))
+    box.run(0.5)
+    assert box.scene.part.kind == "message" and box.scene.under is None and box.g.light.value > 0
+    shows(box.g, core.to565(box.scene.picture))
+    box.run(states.REFUSED_SECONDS)
+    box.press("stop")
+    box.run(1.0)
+    assert box.app.controller.state == "paused" and box.scene.part.kind == "playing"
+    assert box.scene.part is not power.under and box.scene.under is None and box.panel.any()
+    assert box.scene.part.night.v.date == power.under.night.v.date and box.scene.part.state != "play"
+    shows(box.g, core.to565(box.scene.picture))
+    assert not box.g.problems
