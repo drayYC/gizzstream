@@ -17,6 +17,7 @@ import numpy as np
 
 from timemachine.ui import anim
 from timemachine.ui.papermoon import adapter, core, motion, trip
+from timemachine.ui.papermoon.night import layer
 from timemachine.ui.papermoon.playing import playing
 from timemachine.ui.text import KIND_NAMES, clean_track
 from timemachine.ui.theme import band
@@ -91,9 +92,23 @@ def _made_stage(view):
     return night
 
 
+def _lay_far_town(night):
+    """Put the far town where `trip.Trip` looks for that piece of the landing: Playing draws lit windows in it and
+    the landing's own far piece does not, so they would all come on at once when Playing takes over."""
+
+    def draw(img):
+        far, _, _, _, dots = night.town()
+        far.lay(img)
+        if dots is not None:
+            core.over(img, night.c(0.12), dots * 0.8)
+
+    night.keep(("rise", "far", 0.0), lambda: layer(draw))
+
+
 def _prepared(view, night):
     """The Night of a landing with every piece of it drawn, off the renderer's thread. `night` None: a new one."""
     night = night or adapter.stage(view)
+    _lay_far_town(night)  # before `prepare`, which would make its own
     trip.Trip(night).prepare()  # it draws on the Night's own shelf, where the flight's Trip finds the pieces
     return night
 
@@ -354,6 +369,7 @@ class FlightPart(Part):
         night = job.result if ready else self.trip.st
         if not adapter.same_stage(night.v, self.view):
             night = adapter.stage(self.view)
+        _lay_far_town(night)  # it is there already when the job got that far
         self.trip.st = self.night = night
         self._down = True
         self._put_words()

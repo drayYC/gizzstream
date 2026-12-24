@@ -1518,8 +1518,9 @@ def comes_down(desk, part, made=True):
 
 def trip_of(show, part, days=(), counts=None, label=None):
     """A fresh Trip to `show`, to say what `part` should have drawn."""
-    view = paper.view_of(show)
-    return paper.trip.Trip(paper.adapter.stage(view), datetime.date.today().year, days, counts, label)
+    night = paper.adapter.stage(paper.view_of(show))
+    paper._lay_far_town(night)  # as the part has it; the hand-over test holds it against Playing
+    return paper.trip.Trip(night, datetime.date.today().year, days, counts, label)
 
 
 @pytest.mark.parametrize("load", [0.2, 1.3, 5, 60])
@@ -1696,30 +1697,36 @@ def test_r25_what_ends_a_flight_cancels_its_stage(unslept):
 
 @pytest.mark.parametrize("show", [FAR, dataclasses.replace(FAR, date=(1, 7, 1978), n=13, N=20, fav=True)],
                          ids=["summer", "winter"])
-def test_r11_playing_takes_over_from_the_landing_without_a_cut(show, unslept):
-    desk, part = flying(show=show)
-    start = part.start
+@pytest.mark.parametrize("how", ["made", "late", "failed"])
+def test_r11_playing_takes_over_from_the_landing_without_a_cut(show, how, unslept, monkeypatch):
+    if how == "failed":
+        monkeypatch.setattr(paper.trip.Trip, "prepare", lambda self: 1 / 0)
+    # The fullest shelf there is: the street, the label and every piece of the landing
+    desk = playing_desk()
+    desk.post(posted())
+    look(desk)
+    desk.post(RandomTrip(asked(show), (1968, 1969)))
+    part, start = desk.scene.part, desk.now
+    passes(desk, 0.4, made=how != "late")
     desk.post(Landing(show))
-    comes_down(desk, part)
-    passes(desk, 2.0)
-    before, after = None, []
-    while len(after) < 31:
+    comes_down(desk, part, made=how != "late")
+    passes(desk, 1.5, made=how != "late")
+    assert ("rise", "far", 0.0) in part.trip.st.shelf.have and len(part.trip.st.shelf.have) < 32  # none went
+    before = after = None
+    while after is None:
         picture = look(desk, 1 / 30).copy()
         if desk.scene.part is part:
             before, at = picture, desk.now - start
         else:
-            after.append(picture)
-
-    # The lit windows of the far town are in Playing's drawing and not in the landing's, so they come on here
-    windows = part.trip.st.town()[4]
-    rest = 1 if windows is None else (windows == 0)[:, :, None]
+            after = picture
 
     def step(a, b):
-        return float((np.abs(a - b) * rest).sum())
+        return float(np.abs(a - b).sum())
 
-    # The last of the landing is what Playing draws for that moment, and the step from it is one of Playing's own
-    assert step(before, playing(part.trip.st, at)) < 1
-    assert step(before, after[0]) <= max(step(a, b) for a, b in zip(after, after[1:]))
+    # No more than between Playing's own two pictures of these moments. Other neighbours of it differ by more or less
+    # as the record turns, too widely to tell a jump from a turn.
+    own = step(playing(part.trip.st, at), playing(part.trip.st, desk.now - start))
+    assert step(before, after) <= own + 1
 
 
 def test_r14_a_landing_and_playing_taken_in_one_round_still_lands(unslept):
