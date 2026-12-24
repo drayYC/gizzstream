@@ -2066,6 +2066,28 @@ def test_r10_screen_trouble_goes_as_today(monkeypatch, first, later, drawable):
     assert pair.new.light.value == pytest.approx(0.8)
 
 
+@pytest.mark.parametrize("refused", ((), ("grey",)), ids=("taken", "grey-refused-once"))
+def test_r10_a_notice_that_cannot_be_dithered_gives_the_grey_as_today(monkeypatch, caplog, refused):
+    pair = Lockstep()
+    what = [set(refused), set(refused)]
+    made = [sorted_pushes(side, kinds) for side, kinds in zip(pair.both, what)]
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no dither")
+
+    monkeypatch.setattr(viz, "to_panel", broken)
+    pair.do("post", Broken(BAD_ARRAYS["short"]))
+    pair.run(0.5)
+    for kinds in what:
+        kinds.clear()
+    pair.run(2.0)
+    assert made[1] == made[0]
+    assert made[1][-1][1:] == ("grey", True)
+    assert [(t, v) for t, _, v in pair.new.light.trace] == [(t, v) for t, _, v in pair.old.light.trace]
+    assert pair.new.light.value == pytest.approx(0.8)
+    assert "no dither" in caplog.text
+
+
 @pytest.mark.parametrize("case", ("taken", "refused", "undrawable"))
 def test_r11_a_shutdown_ends_dark_after_its_last_push(paper, case):
     paper.renderer.post(still(1))

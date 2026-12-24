@@ -40,7 +40,7 @@ The package is `timemachine/ui/` (GZ-D-022).
 | `text.py` | Text drawing helpers, title cleaning and tape rows. | exists |
 | `screens.py` | The screens, as functions. | exists |
 | `display.py` | The panel: pushing pictures in blocks, the backlight, the screen flags. | exists |
-| `render.py` | The renderer: one thread that draws, pushes and fades the light. | exists |
+| `render.py` | The renderer: one thread that draws; in today's look it also pushes and fades the light. | exists |
 | `push.py` | The paper look's way of sending: `PaperRenderer` draws while the thread `ui-push` sends. | exists |
 | `papermoon/` | The drawing code of the paper look. See "The paper look". | exists |
 | `anim.py` | The requests the renderer takes, and the animation each one runs. | exists |

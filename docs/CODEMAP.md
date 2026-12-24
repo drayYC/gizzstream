@@ -50,7 +50,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `text.py`: one-line text, fitting, chips, title cleaning (through `showdata`), tape rows
 - `screens.py`: every screen as a pure function; `ShowView` and `RowView`
 - `display.py`: the panel (block pushes, the backlight, the screen flags); standard library only on import
-- `render.py`: the renderer; one thread that draws, pushes, fades the light and picks the frame rate
+- `render.py`: the renderer; draws and picks the frame rate on one thread, which in today's look also pushes and fades the light
 - `push.py`: the paper look's way of sending; `PaperRenderer` draws while the thread `ui-push` sends whole pictures
 - `anim.py`: the requests the renderer takes (`Boot`, `Spin`, `Travel`, `Ambient` and the rest) and their animations
 - `app.py`: the program for `UI: gizz`; the threads and the wiring to the board, archive, players and updater

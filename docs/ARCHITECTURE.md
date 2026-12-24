@@ -64,7 +64,7 @@ Classic: changing artist or speaker saves the options and replaces the process w
 | `sonos-poller` | asks the room for its state (Sonos only) |
 | `Archivary_Updater` | hourly check for new shows, when enabled |
 | `ui-renderer` | the new UI's renderer: the only thread that draws and pushes to the panel. In the paper look it only draws |
-| `ui-push` | `look` `paper` only: the only thread that calls the `Display` after start (pushes, light, resend) |
+| `ui-push` | `look` `paper` only: the only thread that calls the `Display` after start (pushes, light, resend). The renderer's `on_shown` arrives here, not on `ui-renderer`; the app's handler only queues a message |
 | `ui-app` | `UI` `gizz` only: reads the input queue and the workers' inbox, runs `Controller`, posts to the renderer. Never waits on the network, the player, a file or `archive_lock` |
 | `ui-player` | `UI` `gizz` only: every player call in order, the position read every 1 s, and archive reads under `archive_lock` |
 | `ui-loader` | `UI` `gizz` only: address, archive, knobs, input, updater; then it ends |

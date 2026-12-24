@@ -1,4 +1,6 @@
-"""The renderer: one thread that draws and pushes, and the only code that does.
+"""The renderer: one thread that draws, and in today's look also pushes.
+
+In the paper look `push.PaperRenderer` runs this code on the same thread, and `ui-push` sends what it draws.
 
 Other threads call `post()`, `hold()`, `release()`, `sleep()`, `wake()` and `stats()`; each takes one short
 lock that guards an assignment, sets an event and returns. Nothing is drawn, pushed, logged or called back

@@ -460,12 +460,16 @@ class PaperRenderer(Renderer):
 
     def _show_trouble(self):
         notice, grey = self._trouble_pictures()
-        if notice is None:
-            self._canvas.push(grey, 0, 0, WIDTH, HEIGHT)
-            self._hand_over_canvas()
-        else:
-            self._canvas.push_image(notice)
-            self._hand_over_canvas(instead=grey)  # the sender learns of a refusal, so it has the grey at hand
+        if notice is not None:
+            try:
+                self._canvas.push_image(notice)
+            except Exception:
+                logger.exception("The notice could not be composed")
+            else:
+                self._hand_over_canvas(instead=grey)  # the sender learns of a refusal, so it has the grey at hand
+                return
+        self._canvas.push(grey, 0, 0, WIDTH, HEIGHT)
+        self._hand_over_canvas()
 
     def _panel_has_picture(self):
         return self._pusher.reached()
