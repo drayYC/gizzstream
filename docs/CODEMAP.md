@@ -3,7 +3,7 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (1226) root
+## . (1251) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
@@ -122,7 +122,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (269)
+## test/ (270)
 
 - `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -140,6 +140,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_best_tape_app.py`: the app's refresh thread, the Sonos wait, chips, Tapes rows and queue titles
 - `test_art_packs.py`: the overlay against the design's reference, its clock, where it draws, the `art` key, `tools/art_pack.py` (`add`, `check`, `sheet`, `push` on an injected runner) and the overlay's speed
 - `test_paper_engine.py`: the paper engine: today's look unchanged, the two threads, packed frames, the settings, `tools/ui_look.py`, the new drawing code and its pictures
+- `test_paper_engine_edges.py`: the paper engine's edges, on the harness of `test_paper_engine.py`: the demo tour ends in today's picture, a resend under the hold bar, the light, the notice, `stop()` and its one timeout, the shutdown's last frame and the numbers in `stats()`
 - `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix, long titles and empty bars
 - `test_favorites.py`: favorites: store, copier, tapes, server, players, screens, menu, app and docs; every address is on `127.0.0.1`
 - `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share
@@ -190,9 +191,9 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `MEMORY.md`: lessons from agent sessions
 - `init-workspace-flow-state.md`: working notes of the workspace setup
 
-## plans/ (740) Mason build records, one folder per feature
+## plans/ (764) Mason build records, one folder per feature
 
-- `test-harness/` (10), `sonos/` (19), `sonos-length/` (12), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20), `ui-render/` (19), `ui-app/` (22), `ui-menus/` (24), `ui-polish/` (13), `wifi-setup/` (20), `best-tape/` (23), `this-day/` (19), `show-end/` (11), `viz-scenes/` (82), `art-packs/` (20), `fix-pack/` (21), `artists/` (27), `artists-fixes/` (46), `favorites/` (30): brief, spec, amendments, reviews, report, `validation/`
+- `test-harness/` (10), `sonos/` (19), `sonos-length/` (12), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20), `ui-render/` (19), `ui-app/` (22), `ui-menus/` (24), `ui-polish/` (13), `wifi-setup/` (20), `best-tape/` (23), `this-day/` (19), `show-end/` (11), `viz-scenes/` (82), `art-packs/` (20), `fix-pack/` (21), `artists/` (27), `artists-fixes/` (46), `favorites/` (30), `paper-engine/` (208): brief, spec, amendments, reviews, report, `validation/`
 - `init-workspace/` (1): the spec for these context docs
 - `ui-engine/design/` (63): the design package for all six UI builds; `SPEC.md`, reference code and pictures. Do not edit.
 - `paper-engine/design/` (184): the design package of the paper look; `SPEC-OVERHAUL.md` holds `OV-1` to `OV-54`
