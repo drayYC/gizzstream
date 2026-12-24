@@ -11,15 +11,20 @@ from types import SimpleNamespace
 import pytest
 
 from timemachine import favorites
-from timemachine.ui import anim, menus, screens, states, theme
+from timemachine import showdata
+from timemachine.ui import anim, menus, paper, screens, states, theme
 from timemachine.ui import settings as ui_settings
-from timemachine.ui.anim import Boot, ListData, ListMenu, RandomTrip, Row, Said, Static
+from timemachine.ui.anim import (Ambient, Boot, Closing, ListData, ListMenu, Opening, RandomTrip, Row, Said, Spin,
+                                 Static)
+from timemachine.ui.papermoon import core, lists, places
 from timemachine.ui.papermoon import favorites as moon_favorites
-from timemachine.ui.papermoon import places
 
-from .test_favorites import ROW_GD, ROW_HERE, ROW_KG, fav_rig
-from .test_paper_engine import no_ui_thread_left  # noqa: F401  the guard runs for every test here
-from .test_paper_stage import ScenesReady, give, recorded
+from . import ui_samples
+from .test_favorites import EMPTY_ISO, ROW_GD, ROW_HERE, ROW_KG, fav_rig
+from .test_paper_engine import levels, no_ui_thread_left  # noqa: F401  the guard runs for every test here
+from .test_paper_stage import (DESIGN, FIRST, Paper, ScenesReady, box_on_dial, boxes_of, give, landed_box, look, made,
+                               on_panel, open_rose, pick, playing_desk, posted, recorded, right_show, rose_on, same,
+                               shows, unslept)  # noqa: F401  `unslept` is a fixture
 from .test_ui_app import make_app, open_dial
 from .ui_fakes import MENU_TWO, AppClock, MenuRig, RecordingRenderer, menu_snapshot
 
@@ -791,3 +796,594 @@ def test_r7_the_music_controls_work_on_every_level_as_in_todays_menu(name, contr
     posts = len(rig.renderer.requests())
     assert music(rig, control) == today
     assert (rig.ctl.state, len(rig.renderer.requests())) == (name, posts)
+
+
+# --- the lists on the panel ----------------------------------------------------------------------------------------
+
+G = ui_samples.GD
+CODES = tuple(code for code, _, _ in DESIGN.BANDS)
+TAPE_IDS = ("gd1977.1.sbd", "gd1977.2.mtx", "gd1977.3.aud", "gd1977.137684.sirmick", "gd1977.5.fm")
+TAPE_FACTS = ((showdata.SBD, 5.0, 12), (showdata.MATRIX, 3.5, 4), (showdata.AUD, 0.0, 2), (showdata.UNKNOWN, None, 0),
+              (showdata.FM, 4.0, 7))
+
+
+def on_stage(request=None, under=G):
+    """A paper stage whose screen is Playing of `under`, or nothing, with `request` over it."""
+    stage = Paper()
+    if under is not None:
+        stage.front.post(Spin(under))
+        stage.run(0.5)
+    if request is not None:
+        stage.front.post(request)
+        stage.run(0.2)
+    return stage
+
+
+def turn_to(rig, sel):
+    """Turn until the highlight of the list on show is on row `sel`; the request that says so."""
+    for _ in range(80):
+        at = rig.last.data.sel
+        if at == sel:
+            break
+        rig.turn("day", 1 if sel > at else -1)
+    assert rig.last.data.sel == sel
+    return rig.last
+
+
+def a_list(*names, sel=0, level="menu", **over):
+    """A request that says a list of `names`, or of rows."""
+    rows = tuple(n if isinstance(n, Row) else Row((n,), n) for n in names)
+    return Static("Menu", lambda: None, data=ListData(level, rows, sel, **over))
+
+
+def nights(data, under):
+    """The Night each row of `data` wears, made here from what the row says."""
+    out = []
+    for row in data.rows:
+        if row.look is None:
+            out.append(under)
+            continue
+        code, name, date, years = row.look
+        out.append(paper.adapter.Night(paper.adapter.View(name, code, date) if date
+                                       else paper.adapter.face(name, code, years)))
+    return out
+
+
+def the_apps_own(data, under=G):
+    """What `papermoon` draws for the facts that `data` holds, at rest, over the Night of `under`."""
+    st = paper.adapter.Night(paper.view_of(under))
+    looks = nights(data, st) if any(row.look for row in data.rows) else None
+    full = [row.part for row in data.rows]
+    head = {"head": (data.title, data.small), "top_room": 46} if data.level == "confirm" else {}
+    items = [(row.name, drawn(row), row.flags) for row in data.rows]
+    return core.to565(lists.rows(st, items, data.sel, looks,
+                                 full=full if any(p is not None for p in full) else None, **head))
+
+
+def menu_at(sel, speaker=None):
+    rig = on_origin("playing")
+    if speaker:
+        rig.ctl.speaker = speaker
+    rig.press("month")
+    return turn_to(rig, sel)
+
+
+def settings_at(sel):
+    rig = on_origin("playing")
+    open_settings(rig)
+    return turn_to(rig, sel)
+
+
+def question(action, sel):
+    rig = on_origin("playing")
+    open_row(rig, action)
+    return turn_to(rig, sel)
+
+
+def speakers(rooms, done, sel, speaker="This box"):
+    rig = on_origin("playing")
+    rig.ctl.speaker = speaker
+    open_row(rig, "speaker")
+    rig.ctl.on_rooms(rig.ctl._search, rooms, done)
+    return turn_to(rig, sel)
+
+
+def artists_at(name):
+    rig = on_origin("playing")
+    rig.ctl.installed, rig.ctl.chosen = CODES, ("GratefulDead",)
+    rig.ctl.bands = {code: {"name": screen, "years": years} for code, screen, years in DESIGN.BANDS}  # the design's
+    open_row(rig, "artist")
+    return turn_to(rig, [row.name for row in rig.last.data.rows].index(name))
+
+
+def tapes_at(sel, ids=None, facts=None):
+    ids, facts = ids or TAPE_IDS, facts or TAPE_FACTS
+    rig = on_origin("playing")
+    rig.ctl.tapes_of, rig.ctl.tape_rows = lambda iso: ids, lambda iso: facts
+    open_row(rig, "tapes")
+    return turn_to(rig, sel)
+
+
+def ten_tapes():
+    sbd, aud, mtx = showdata.SBD, showdata.AUD, showdata.MATRIX
+    kinds = (sbd, sbd, aud, mtx, aud, aud, mtx, showdata.UNKNOWN, sbd, showdata.FM)
+    ids = tuple(f"gd1977.{value}" for _, value, _ in DESIGN.TEN[:10])
+    return tapes_at(7, ids, tuple((kind, None, 0) for kind in kinds))  # a row whose line fits whole
+
+
+def kept(iso, venue, state="saved", pct=0, band="GratefulDead"):
+    return favorites.FavRow(band, iso, venue, state, pct)
+
+
+KEPT = (kept("1977-05-08", "Barton Hall, Cornell University, Ithaca, NY"),
+        kept("1995-12-31", "Madison Square Garden, New York, NY", band="Phish"),
+        kept("2024-08-16", "Forest Hills Stadium, Queens, NY", band="KingGizzardAndTheLizardWizard"))
+COPYING = (KEPT[0]._replace(state="saving", pct=40), KEPT[1]._replace(state="full"),
+           KEPT[2]._replace(state="streams"))
+
+
+def favorites_at(sel, rows, playing=None):
+    """The Favorites list from Playing of `playing`, a (band, date), or else from the Dial on a date with no show and
+    with nothing playing, so the list has no row for a show of its own."""
+    rig = fav_rig("dial" if playing is None else "playing", rows=rows, extra={"paper": True})
+    if playing is None:
+        rig.go_to(EMPTY_ISO)
+    else:
+        rig.ctl.tape = dataclasses.replace(rig.ctl.tape, collection=playing[0],
+                                           date=datetime.date.fromisoformat(playing[1]))
+    open_row(rig, "favorites")
+    return turn_to(rig, sel)
+
+
+def remove_asked():
+    rig = fav_rig("playing", rows=(ROW_HERE,), extra={"paper": True})
+    open_row(rig, "favorites")
+    turn_to(rig, [row.name for row in rig.last.data.rows].index("Remove this show"))
+    rig.press("select")
+    assert rig.ctl.state == "confirm"
+    return rig.last
+
+
+# name -> (how the Controller comes to say it, the show under it)
+REFERENCES = {
+    "S08b-tape-list-stars": (lambda: tapes_at(1), G),
+    "S08c-tape-list-stars-5sel": (lambda: tapes_at(0), G),
+    "S08d-tape-list-stars-0sel": (lambda: tapes_at(2), G),
+    "S08e-tape-list-unrated": (lambda: tapes_at(3), G),
+    "S10a-menu": (lambda: menu_at(0), G),
+    "S10c-menu-end": (lambda: menu_at(9), G),
+    "S10d-settings": (lambda: settings_at(1), G),
+    "S11a-artist": (lambda: artists_at("Grateful Dead"), G),
+    "S11b-artist-scrolled": (lambda: artists_at("Karl Denson's Tiny Universe"), G),
+    "S13a-confirm-shutdown": (lambda: question("shutdown", 0), G),
+    "S13b-confirm-restart": (lambda: question("restart", 1), G),
+    "S13e-confirm-wifi": (lambda: question("wifi", 0), G),
+    "S16a-speaker-searching": (lambda: speakers(("Living Room",), False, 1), G),
+    "S16b-speaker": (lambda: speakers(("Living Room", "Master Bedroom", "Living Room + Kitchen"), True, 3,
+                                      "Living Room"), G),
+    "S16c-speaker-none": (lambda: speakers((), True, 2), G),
+    "S25d-favorites": (lambda: favorites_at(2, KEPT, ("Phish", "1995-12-31")), ui_samples.PH),
+    "S25f-favorites-empty": (lambda: favorites_at(0, (), ("GratefulDead", "1977-05-08")), G),
+    "S25h-favorite-remove": (remove_asked, G),
+}
+# Samples whose facts the app does not have: a tape there is named by its identifier alone, where the app says first
+# that it is not rated; a row of a show there wears the face of its band, where the app's wears its date; and the menu
+# there has a room in use beside a Volume row that is not dim, and Favorites a show that plays without a row of its
+# own.
+OWN_FACTS = {
+    "S10b-menu-scrolled": lambda: menu_at(5, "Living Room + Kitchen"),
+    "S25e-favorites-status": lambda: favorites_at(1, COPYING),
+    "S25e2-favorites-full": lambda: favorites_at(2, COPYING),
+    "S08-tape-list": ten_tapes,
+    "S22a-this-day": lambda: this_day_at(0),
+    "S22b-this-day-scrolled": lambda: this_day_at(1),
+    "S24a-band-pick": lambda: bandpick_rig().last,
+}
+
+
+def this_day_at(sel):
+    rig = on_origin("playing", today=datetime.date(2026, 3, 5))
+    open_row(rig, "thisday")
+    assert len(rig.last.data.rows) > 1
+    return turn_to(rig, sel)
+
+
+@pytest.mark.parametrize("name", REFERENCES)
+def test_r8_a_list_matches_its_reference_from_the_controller_to_the_panel(name):
+    make, under = REFERENCES[name]
+    stage = on_stage(make(), under)
+    on_panel(stage.g.panel.picture, name)
+    assert not stage.g.problems
+
+
+@pytest.mark.parametrize("name", OWN_FACTS)
+def test_r8_a_list_of_the_apps_own_facts_is_what_the_package_draws(name):
+    request = OWN_FACTS[name]()
+    stage = on_stage(request)
+    difference = ui_samples.compare(levels(the_apps_own(request.data)), levels(stage.g.panel.picture))
+    assert difference.ok, difference
+    assert not stage.g.problems
+
+
+# --- the highlight and the rows ------------------------------------------------------------------------------------
+
+
+def test_r9_the_first_picture_is_complete():
+    stage = on_stage()
+    stage.front.post(a_list("One", "Two", "Three", sel=2))
+    stage.g.renderer.step()
+    assert stage.scene.part.at == 2.0 and stage.scene.part.still
+    shows(stage.g, the_apps_own(a_list("One", "Two", "Three", sel=2).data))
+
+
+def test_r9_one_row_moves_in_the_next_picture_arrives_in_time_and_then_nothing_is_pushed():
+    names = [f"Row {i}" for i in range(9)]
+    stage = on_stage(a_list(*names, sel=3))
+    before = stage.g.panel.picture.copy()
+    stage.front.post(a_list(*names, sel=4), knob=True)
+    stage.g.renderer.step()
+    assert 3.0 < stage.scene.part.at < 4.0 and (stage.g.panel.picture != before).any()
+    stage.run(0.3)
+    assert stage.scene.part.at == 4.0 and stage.scene.part.still
+    pushed = boxes_of(stage.g)
+    stage.run(1.0)
+    assert pushed == []
+    shows(stage.g, the_apps_own(a_list(*names, sel=4).data))
+
+
+def test_r9_a_turn_on_the_way_goes_on_from_where_the_highlight_is():
+    names = [f"Row {i}" for i in range(9)]
+    stage = on_stage(a_list(*names))
+    seen = [0.0]
+    for sel in (1, 2, 3, 4, 3, 2, 6):
+        stage.front.post(a_list(*names, sel=sel), knob=True)
+        for _ in range(2):
+            stage.run(0.04)
+            seen.append(stage.scene.part.at)
+    stage.run(0.5)
+    assert max(abs(b - a) for a, b in zip(seen, seen[1:])) < 3 and seen[-1] > 0
+    assert max(b - a for a, b in zip(seen, seen[1:8])) < 1.0
+    assert stage.scene.part.at == 6.0
+
+
+def test_r10_the_highlight_stays_on_its_row_when_rows_come_and_go():
+    stage = on_stage(a_list("This box", "Looking...", "Back", sel=2, level="speaker"))
+    part = stage.scene.part
+    stage.front.post(a_list("This box", "Den", "Office", "Search again", "Back", sel=4, level="speaker"))
+    stage.g.renderer.step()
+    assert stage.scene.part is part and part.at == 4.0 and part.still
+    # a room that is added while the knob turns moves the row it is on, and the roll goes on
+    stage.front.post(a_list("This box", "Den", "Office", "Search again", "Back", sel=3, level="speaker"))
+    stage.run(0.04)
+    at = part.at
+    stage.front.post(a_list("This box", "Attic", "Den", "Office", "Search again", "Back", sel=4, level="speaker"))
+    stage.g.renderer.step()
+    assert 4.0 < part.at < at + 1.0  # the same place among the rows, one row further on, and a step nearer
+    stage.run(0.5)
+    assert part.at == 4.0
+
+
+def test_r10_a_row_that_is_gone_leaves_the_highlight_inside_the_list():
+    stage = on_stage(a_list("One", "Two", "Three", "Four", sel=3))
+    stage.front.post(a_list("One", "Two", sel=1))
+    stage.run(0.5)
+    assert stage.scene.part.at == 1.0 and not stage.g.problems
+
+
+def test_r10_a_room_called_back_is_a_room():
+    stage = on_stage(speakers(("Back", "THIS BOX"), True, 1))
+    data = stage.scene.part._data
+    assert [row.name for row in data.rows] == ["This box", "Back", "THIS BOX", "Search again", "Back"]
+    shows(stage.g, the_apps_own(data))
+
+
+# --- the looks of the rows -----------------------------------------------------------------------------------------
+
+
+def test_r11_a_look_is_made_when_its_row_is_first_reached_and_once_only(monkeypatch):
+    stage = on_stage()
+    views = made(monkeypatch)
+    rig = on_origin("playing")
+    rig.ctl.installed, rig.ctl.chosen = CODES, ("GratefulDead",)
+    open_row(rig, "artist")
+    stage.front.post(rig.last)
+    stage.run(0.3)
+    assert len(rig.last.data.rows) == len(CODES) + 2 and len(views) <= 2
+    first = list(views)
+    stage.front.post(rig.last)
+    stage.run(0.3)
+    assert views == first
+    rig.turn("day")
+    stage.front.post(rig.last, knob=True)
+    stage.g.renderer.step()
+    assert len(views) <= len(first) + 1  # the row it rolls to wears its look in that same picture
+    stage.run(0.3)
+    rig.turn("day", -1)
+    stage.front.post(rig.last, knob=True)
+    stage.run(0.3)
+    assert len(views) == len({repr(view) for view in views})
+    assert all(view.date[2] > 1960 and view.band != "Time Machine" for view in views)
+
+
+def test_r11_the_nights_are_made_on_the_thread_that_draws(monkeypatch):
+    stage = on_stage()
+    views = made(monkeypatch)
+    stage.front.post(artists_at("Grateful Dead"))
+    assert views == []
+    stage.run(0.3)
+    assert views
+
+
+def test_r11_a_band_wears_the_face_of_its_years():
+    data = artists_at("Grateful Dead").data
+    designed = {code: (screen, tuple(years)) for code, screen, years in DESIGN.BANDS}
+    for row in data.rows[1:-1]:
+        code, name, date, years = row.look
+        assert date is None and (name, years) == designed[code]
+
+
+# --- the screen under a list ---------------------------------------------------------------------------------------
+
+
+def menu_over(box, seconds=0.5):
+    """The menu is opened over what is on, and `seconds` pass."""
+    box.press("month")
+    box.run(seconds)
+    assert box.scene.part.kind == "list"
+
+
+def close_menu(box):
+    """The menu is closed; the very next picture."""
+    box.press("month")
+    box.g.renderer.step()
+
+
+def test_r24_playing_comes_back_as_the_same_part_at_once_with_no_new_night(unslept, monkeypatch):
+    box = landed_box(visuals=False)
+    box.run(paper.AHEAD + 1.0)  # what Playing makes ahead has been asked for
+    part = box.scene.part
+    menu_over(box, 2.0)
+    assert box.scene.under is part
+    views, jobs = made(monkeypatch), len(box.builder.jobs)
+    close_menu(box)
+    assert box.scene.part is part and box.scene.under is None
+    right_show(box, FIRST)
+    assert [v for v in views if v.date != part.night.v.date] == [] and len(box.builder.jobs) == jobs
+
+
+def test_r24_through_menu_settings_and_a_question_the_same_part_is_under(unslept):
+    box = landed_box(visuals=False)
+    part = box.scene.part
+    menu_over(box)
+    open_settings_of(box)
+    assert box.scene.under is part and box.scene.part.kind == "list"
+    box.press("stop")
+    box.g.renderer.step()
+    assert box.scene.part is part
+
+
+def open_settings_of(box):
+    """From the menu, Settings, and in it the question before shutting down."""
+    for action in ("settings", "shutdown"):
+        sel = [row.key for row in box.scene.part._data.rows].index((action,))
+        for _ in range(20):
+            at = box.scene.part._data.sel
+            if at == sel:
+                break
+            box.turn("day", 1 if sel > at else -1)
+            box.run(1.0)  # a turn soon after another moves more than one row
+        assert box.scene.part._data.sel == sel
+        box.press("select")
+        box.run(0.3)
+    assert box.app.controller.state == "confirm"
+
+
+def test_r24_the_dial_comes_back_complete_and_the_time_away_is_no_step(unslept):
+    box = box_on_dial(visuals=False)
+    box.run(1.0)
+    part, date = box.scene.part, box.scene.part.dialer.now["st"].v.date
+    menu_over(box, 20.0)
+    assert box.scene.under is part
+    close_menu(box)
+    assert box.scene.part is part and part.dialer.now["st"].v.date == date
+    shows(box.g, core.to565(box.scene.picture))
+
+
+def cover(box, seconds=0.5):
+    """A list reaches the screen with no knob: the Controller opens none over a flight."""
+    box.front.post(a_list("One", "Back"))
+    box.run(seconds)
+    assert box.scene.part.kind == "list"
+
+
+def posts_of(box, monkeypatch):
+    """The requests the app posts from here on."""
+    seen, post = [], box.front.post
+    monkeypatch.setattr(box.front, "post", lambda request, **kw: (seen.append(request), post(request, **kw))[1])
+    return seen
+
+
+def test_r24_a_flight_goes_on_and_one_whose_sound_came_under_a_list_lands(unslept, monkeypatch):
+    box = box_on_dial(visuals=False)
+    seen = posts_of(box, monkeypatch)
+    pick(box, FIRST)
+    part = box.scene.part
+    flight = [request for request in seen if paper.KINDS.get(type(request)) == "flight"][-1]
+    cover(box)
+    assert box.scene.under is part
+    box.front.post(flight)
+    box.g.renderer.step()
+    assert box.scene.part is part
+    cover(box)
+    box.play(FIRST)
+    box.run(0.3)
+    assert box.scene.part is part and part.landed is not None
+    box.run(6.0)
+    assert box.scene.part.kind == "playing"
+    right_show(box, FIRST)
+
+
+def test_r24_a_landing_under_a_list_ends_in_playing(unslept, monkeypatch):
+    box = box_on_dial(visuals=False)
+    seen = posts_of(box, monkeypatch)
+    pick(box, FIRST)
+    box.play(FIRST)
+    box.run(0.5)
+    part = box.scene.part
+    assert part.kind == "flight" and part.landed is not None
+    sound = seen[-1]
+    cover(box, 10.0)
+    box.front.post(sound)
+    box.g.renderer.step()
+    assert box.scene.part.kind == "playing"
+    right_show(box, FIRST)
+
+
+def test_r24_another_show_under_the_list_comes_at_once():
+    other = dataclasses.replace(G, date=(5, 9, 1977))
+    stage = on_stage(a_list("One", "Back"))
+    part = stage.scene.under
+    stage.front.post(Spin(other))
+    stage.g.renderer.step()
+    assert stage.scene.part is not part and stage.scene.part.night.v.date == (5, 9, 1977)
+    shows(stage.g, core.to565(stage.scene.picture))
+
+
+def test_r24_a_dial_over_a_list_over_playing_starts_at_its_own_date():
+    stage = on_stage(a_list("One", "Back"))
+    stage.front.post(posted())
+    stage.g.renderer.step()
+    part = stage.scene.part
+    assert part.kind == "dial" and part.dialer.now["st"].v.date == posted().show.date
+
+
+def test_r24_a_foreign_request_and_sleep_let_the_screen_under_go():
+    for act in (lambda front: front.post(Boot()), lambda front: front.sleep()):
+        stage = on_stage(a_list("One", "Back"))
+        assert stage.scene.under is not None
+        act(stage.front)
+        stage.run(1.0)
+        stage.front.wake(Spin(G))
+        stage.run(0.5)
+        assert stage.scene.under is None and stage.scene.part.kind == "playing"
+
+
+def test_r24_a_wake_without_a_request_draws_the_list_again_on_its_row():
+    request = a_list("One", "Two", "Three", sel=2)
+    stage = on_stage(request)
+    stage.front.sleep()
+    stage.run(2.0)
+    stage.front.wake()
+    stage.run(0.5)
+    part = stage.scene.part
+    assert part.kind == "list" and part.at == 2.0 and stage.scene.under is None
+
+
+def assert_rose_is_back(box, part, rose, closed=False):
+    close_menu(box)
+    assert box.scene.part is part and part.rose is rose and not part.opens and not part.moving
+    same(box.scene.picture, open_rose(part, 0.0))
+    shows(box.g, core.to565(box.scene.picture))
+
+
+@pytest.mark.parametrize("seconds", (0.0, 8.0), ids=("still opening", "open"))
+def test_r24_the_rose_comes_back_open_with_no_record(seconds, unslept):
+    box = landed_box(ambient_delay_s=6)
+    box.g.clock.advance(1.3)
+    box.run(0.4)
+    part = box.scene.part
+    assert part.kind == "art" and part.opens and part.rose is not None
+    box.run(seconds)
+    rose = part.rose
+    menu_over(box)
+    assert_rose_is_back(box, part, rose)
+
+
+def test_r24_a_rose_not_made_yet_comes_as_a_cut(unslept):
+    desk = playing_desk()
+    desk.post(Spin(G))
+    look(desk)
+    desk.post(Opening(G))
+    look(desk)
+    part = desk.scene.part
+    assert part.kind == "art" and part.rose is None
+    say(desk, a_list("One", "Back"))
+    look(desk)
+    desk.post(Ambient(G))
+    look(desk)
+    assert desk.scene.part is part and not part.opens and not part.moving
+    desk.scene.builder.step()
+    look(desk)
+    assert part.rose is not None
+    same(desk.scene.picture, open_rose(part, 0.0))
+
+
+def rose_of(desk):
+    """The made rose of the show that plays on `desk`."""
+    desk.post(Ambient(G))
+    look(desk)
+    desk.scene.builder.step()
+    look(desk)
+    assert desk.scene.part.rose is not None
+    return desk.scene.part
+
+
+def say(desk, request):
+    """A list given to a scene alone."""
+    message = paper.Message("list", request, request.name, desk.now)
+    desk.scene.put(message)
+    desk.scene.take(message)
+
+
+@pytest.mark.parametrize("at", ("opening", "closing"))
+def test_r24_a_rose_left_in_a_move_is_open_or_gone(at, unslept):
+    desk = playing_desk()
+    desk.post(Spin(G))
+    look(desk)
+    look(desk, paper.AHEAD + 1.0)
+    desk.scene.builder.step()
+    desk.post(Opening(G))
+    look(desk)
+    part = desk.scene.part
+    assert part.opens and part.rose is not None
+    if at == "closing":
+        look(desk, 8.0)
+        desk.post(Closing(G))
+        look(desk, 0.1)
+        assert part.closing is not None
+    say(desk, a_list("One", "Back"))
+    look(desk, 3.0)
+    desk.post(Ambient(G) if at == "opening" else Spin(G))
+    look(desk)
+    if at == "opening":
+        assert desk.scene.part is part and not part.opens
+        same(desk.scene.picture, open_rose(part, 0.0))
+    else:
+        assert desk.scene.part is part.under
+
+
+def test_r24_a_song_that_changed_under_the_list_raises_no_name(unslept):
+    desk = playing_desk()
+    desk.post(Spin(G))
+    look(desk)
+    part = rose_of(desk)
+    say(desk, a_list("One", "Back"))
+    next_song = dataclasses.replace(G, track="Sugaree", n=13)
+    desk.post(Ambient(next_song))
+    look(desk)
+    assert desk.scene.part is part
+    look(desk, 1.0)
+    same(desk.scene.picture, open_rose(part, 1.0))
+
+
+def test_r24_an_ambient_of_another_show_cuts_to_that_show(unslept):
+    desk = playing_desk()
+    desk.post(Spin(G))
+    look(desk)
+    part = rose_of(desk)
+    say(desk, a_list("One", "Back"))
+    other = dataclasses.replace(G, date=(5, 9, 1977))
+    desk.post(Ambient(other))
+    look(desk)
+    assert desk.scene.part is not part and desk.scene.part.under.night.v.date == (5, 9, 1977)
+    assert not desk.scene.part.opens

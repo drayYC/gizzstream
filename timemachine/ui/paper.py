@@ -17,6 +17,7 @@ import types
 import numpy as np
 
 from timemachine.ui import anim
+from timemachine.ui.paper_lists import ListPart, Part
 from timemachine.ui.papermoon import adapter, core, favorites, messages, motion, record, trip
 from timemachine.ui.papermoon.night import layer
 from timemachine.ui.papermoon.playing import playing
@@ -31,7 +32,8 @@ MINUTE = 60.0  # seconds between two lines in the log about how fast the picture
 
 # What each request is to the scene. A Static is a saving notice only in some places: see `Front._kind`.
 KINDS = {anim.Dial: "dial", anim.Travel: "flight", anim.RandomTrip: "flight", anim.Landing: "landing",
-         anim.Spin: "playing", anim.Opening: "art", anim.Ambient: "art", anim.Closing: "closing"}
+         anim.Spin: "playing", anim.Opening: "art", anim.Ambient: "art", anim.Closing: "closing", anim.ListMenu: "list"}
+COVERS = ("list",)  # the kinds laid over a screen, which is kept under them and comes back
 # The requests whose picture ends in a move, and the name of what the renderer starts when it is over
 AFTER = {anim.Landing: "Spin", anim.Opening: "Ambient", anim.Closing: "Spin"}
 SHOWS = ("landing", "playing", "art", "closing")  # the kinds whose show is the one to come back to
@@ -281,33 +283,6 @@ class Saving:
         return True
 
 
-class Part:
-    """What is on screen: a subclass for each kind of screen.
-
-    `picture(now)` returns the float RGB picture at `now` and leaves the three facts below as they are in it.
-    """
-
-    kind = ""  # the screen it is, for what a later message makes of it
-    night = None  # the Night on show
-    moving = False  # a move is under way, which `after` waits for
-    still = False  # the picture will not change any more
-    watch = None  # what the renderer's slow guard counts the pictures of
-
-    def picture(self, now):
-        raise NotImplementedError
-
-    def current(self, now):
-        """The part that draws at `now`: one that has run out puts the next one on."""
-        return self
-
-    def leave(self):
-        """A saving notice is coming, and it goes over Playing or the Dial only: a part that is neither puts
-        Playing on at once."""
-
-    def cancel(self):
-        """The part goes: cancel the jobs it asked for."""
-
-
 class DialPart(Part):
     """The Dial. The app posts one date at a time; the Dialer turns from each to the next and keeps the time."""
 
@@ -323,6 +298,10 @@ class DialPart(Part):
 
     def save(self, saving):
         self._saving = saving
+
+    def back(self, message):
+        self._drawn = None  # the time under the cover is no step
+        return self
 
     def post(self, message, fresh):
         """Bring the Dial to what `message` says. `fresh`: the Dial was not on, so there is nothing to blink."""
@@ -442,6 +421,15 @@ class FlightPart(Part):
     def leave(self):
         self.cut(self.latest)
 
+    def back(self, message):
+        """The sound may have come under the cover, where no landing was posted: Playing of this show says so, and
+        the flight lands on it."""
+        if message.kind == "playing" and message.request.state == "play" and not message.request.seek:
+            view = view_of(message.request.show)
+            if self.of == (view.code, view.date):
+                self.landing(view, message.at)
+        return super().back(message)
+
     def cancel(self):
         if self._job is not None:
             self._job.cancel()
@@ -556,6 +544,15 @@ class PlayingPart(Part):
 
     def cancel(self):
         self._drop_wanted()
+
+    def back(self, message):
+        """Back from under a cover: it goes on for its own show. Another one comes on at once, as on a fresh screen."""
+        self.follow(self.scene.clock())
+        if message.kind in SHOWS:
+            view = view_of(message.request.show)
+            if (view.code, view.date) != (self.night.v.code, self.night.v.date):
+                return None
+        return super().back(message)
 
     @property
     def waiting(self):
@@ -692,6 +689,19 @@ class ArtPart(Part):
     def cancel(self):
         self.under.cancel()
 
+    def back(self, message):
+        """Back from under a cover: a rose that was on its show, or coming, is there again, open and with no record.
+        Its clock starts with the first picture, and a song that changed meanwhile raises no name. Anything else,
+        also a rose that was closing, is for the Playing under it."""
+        if message.kind != "art" or self.closing is not None or self.away:
+            return self.under.back(message)
+        self.under.follow(self.scene.clock())
+        view = view_of(message.request.show)
+        if (view.code, view.date) != (self.under.night.v.code, self.under.night.v.date):
+            return None
+        self.opens, self.since, self._song, self._named = False, None, None, -math.inf
+        return self
+
     def current(self, now):
         if self.away:
             self.under.follow(now)
@@ -722,6 +732,8 @@ class ArtPart(Part):
                 self._song = self.night.v.n, self.night.v.track  # a name rises over the rose only
                 return image
         self.night = st = self.under.night
+        if self.since is None:  # back from under a cover
+            self.since = now
         s = now - self.since
         opening = self.opens and s < motion.OPEN
         if opening:
@@ -734,7 +746,9 @@ class ArtPart(Part):
             self.watch = self.rose
         self.moving = opening or self.away
         song = st.v.n, st.v.track
-        if song != self._song:
+        if self._song is None:
+            self._song = song
+        elif song != self._song:
             self._song, self._named = song, now
         up = motion.named(now - self._named)
         # a copy: the picture may be the one the opening keeps
@@ -767,6 +781,7 @@ class Scene:
         self._queue = collections.deque()
         self._lock = threading.Lock()  # for the queue only; nothing is drawn under it
         self.part = None
+        self.under = None  # the part of the screen that a cover is over, kept to come back
         # What is known when nothing is on any more: kept over a drop
         self.last = None  # the newest message that was not a saving notice
         self.dial = None  # the newest Dial message
@@ -823,6 +838,7 @@ class Scene:
         part, self.part, self._minute = self.part, None, None
         if part is not None:
             part.cancel()
+        self._let_go()
         self._drop_dial()
         # a rose that is made stays with the last Playing Night, and one that failed stays failed
         if self._rose_job is not None and not self._rose_job.finished.is_set():
@@ -830,6 +846,9 @@ class Scene:
 
     def _apply(self, message):
         kind = message.kind
+        if kind in COVERS:  # a cover says nothing of the show or of the screen it is over
+            getattr(self, "_to_" + kind)(message)
+            return
         if kind != "saving":
             self.last = message
         if kind in SHOWS:  # noted before the part is made: an `after` needs it when that fails
@@ -837,7 +856,44 @@ class Scene:
         if kind in SHOWS or kind == "flight":
             show = message.request.show
             self._belong((show.collection, tuple(show.date)))
+        if self.part is not None and self.part.covers:
+            self._uncover(message)
         getattr(self, "_to_" + kind)(message)
+
+    # ---- covers, and what is under them
+
+    def _cover(self, message, make):
+        """Lay a cover over what is on: `make(night, message)` is the part of it. A cover that is on and takes the
+        message is told instead. The screen under it is neither cancelled nor told to leave."""
+        part = self.part
+        if part is not None and part.covers:
+            if part.takes(message):
+                part.post(message)
+                return
+        else:
+            self.under, self.part = part, None
+        self._bring(make(self._backdrop(), message))
+
+    def _uncover(self, message):
+        """A screen is coming: the cover goes, and the part under it is on again if it can take `message`. Then the
+        message is applied as if there had been no cover."""
+        self.part.cancel()
+        below, self.under, self.part = self.under, None, None
+        if below is None:
+            return
+        self.part = below.back(message)
+        if self.part is None:
+            below.cancel()
+
+    def _let_go(self):
+        """The screen under a cover can not come back."""
+        under, self.under = self.under, None
+        if under is not None:
+            under.cancel()
+
+    def _backdrop(self):
+        """The Night of the last screen drawn, or home when there was none."""
+        return self.night or adapter.stage(adapter.face("", "TimeMachine"))
 
     # ---- what is made ahead
 
@@ -895,6 +951,10 @@ class Scene:
         self.part = part
 
     # ---- one method for each kind of message: it sets `part`, or tells the part that is on
+
+    def _to_list(self, message):
+        """A list or a question, over whatever is on."""
+        self._cover(message, ListPart)
 
     def _to_dial(self, message):
         """The Dial comes on, or turns to the message's date."""
@@ -1014,7 +1074,8 @@ class Scene:
         """The rose closes, back to Playing."""
         view = view_of(message.request.show)
         part = self.part
-        if part is not None and part.kind == "art" and part.rose is not None:
+        # with no `since`, the rose has not been drawn since a cover: there is no picture of it to close from
+        if part is not None and part.kind == "art" and part.rose is not None and part.since is not None:
             part.close(view)
         else:
             self._show_playing(view, "play", None)
@@ -1031,8 +1092,7 @@ class Scene:
             under = self.picture.copy()  # the next picture may be made from it, so the bar is drawn on a copy
         else:
             under = np.zeros((core.H, core.W, 3), np.float32)
-        night = self.night or adapter.stage(adapter.face("", "TimeMachine"))
-        return core.to565(trip.hold(under, night, text, frac))
+        return core.to565(trip.hold(under, self._backdrop(), text, frac))
 
     def draw(self):
         """One picture of what is on, as the panel takes it, and the part it is of."""
@@ -1040,7 +1100,8 @@ class Scene:
             now = self.clock()
             part = self.part.current(now)
             self.picture = part.picture(now)
-            self.night = part.night
+            if not part.covers:  # the next cover, and the hold bar, wear the night of the screen
+                self.night = part.night
             return core.to565(self.picture), part
         except Exception:
             self.drop()
@@ -1088,7 +1149,7 @@ class Front:
     def __init__(self, renderer, builder, clock, venue_of, today, visuals):
         self._renderer, self._clock, self._venue_of = renderer, clock, venue_of
         self.scene = Scene(builder, clock, today, visuals)
-        self._paper = False  # the request before this one was a paper one
+        self._before = None  # what the request before this one was: a "screen", a "cover", or None for a foreign one
         self._asleep = False
         self._mark = None  # the job that cuts a postmark, and when the hold bar it is for came up
 
@@ -1097,7 +1158,7 @@ class Front:
 
     def hold(self, text):
         """The postmark takes a quarter of a second to cut on the box, so it is asked for while YEAR is held."""
-        if text == SAVE_HOLD and self._paper and not self._asleep:
+        if text == SAVE_HOLD and self._before == "screen" and not self._asleep:
             night = self.scene.night  # one read: the scene replaces it on its own thread
             if night is not None:
                 job = Job("postmark", functools.partial(favorites.prepare, night))
@@ -1133,7 +1194,7 @@ class Front:
     def _queued(self, request):
         """The request to give to the renderer for `request`. Its message is queued before the renderer has it."""
         kind = self._kind(request)
-        self._paper = kind is not None
+        self._before = None if kind is None else "cover" if kind in COVERS else "screen"
         if kind is None:
             self.scene.put(drop=True)
             return request
@@ -1145,8 +1206,12 @@ class Front:
         return Screen(self.scene, message, name, after and Screen(self.scene, None, after))
 
     def _kind(self, request):
-        if type(request) is anim.Static and request.about is not None and self._paper:
-            return "saving"  # over a menu or a notice it stays a screen of today's
+        if type(request) is anim.Static:  # one class for many screens: told apart by what it says
+            if request.about is not None and self._before == "screen":
+                return "saving"  # over a menu or a notice it is no notice on a screen
+            return "list" if isinstance(request.data, anim.ListData) else None
+        if type(request) is anim.ListMenu and request.data is None:
+            return None
         return KINDS.get(type(request))
 
     def _venue(self, request):
