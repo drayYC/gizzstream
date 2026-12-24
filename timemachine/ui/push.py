@@ -1,14 +1,22 @@
-"""The thread `ui-push`: it sends whole pictures while the next one is drawn (the paper look).
+"""The paper look's way of sending: `PaperRenderer` draws while the thread `ui-push` sends whole pictures.
+
+`PaperRenderer` is a `Renderer` whose Display is a canvas in memory, so today's code composes every picture, and
+what follows a drawn frame is to hand the canvas over.
 
 `Pusher` alone calls the `Display` once it runs: the pushes, the light and the resend. There is one place for a
 picture, so nothing queues up. One `Condition` guards what the two threads share; it is never held during a
 `Display` call or a callback, and `ui-push` never waits for the thread that draws.
 """
+import collections
 import logging
 import threading
+import time
 
-from timemachine.ui.display import HEIGHT, WIDTH
-from timemachine.ui.render import ERROR_PAUSE, RESEND_EVERY
+import numpy as np
+
+from timemachine.ui import viz
+from timemachine.ui.display import HEIGHT, WIDTH, _pixels, _turns, pack565, panel_rect
+from timemachine.ui.render import ERROR_PAUSE, RESEND_EVERY, Renderer, _name, _soonest
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +78,14 @@ class Pusher:
         self._light_rests = 0.0  # after an error from the light, it is left alone until then
 
     # ------------------------------------------------------------------ any thread
+
+    @property
+    def running(self):
+        """True once started: the calls are then made by the thread, not by the caller."""
+        return self._thread is not None
+
+    def on_thread(self):
+        return threading.current_thread() is self._thread
 
     def start(self):
         with self._cond:
@@ -284,3 +300,157 @@ class Pusher:
             callback(*args)
         except Exception:
             logger.exception("A renderer callback failed")
+
+
+class _Canvas:
+    """The Display as today's drawing code sees it: one whole picture in memory, which takes every push.
+
+    `shown` is replaced by each push and never changed, because `ui-push` may still be sending the last one.
+    The light is not here: `fade` hands the wish on, and there is nothing to tick.
+    """
+
+    def __init__(self, rotation, fade):
+        self.rotation = rotation
+        self.fade = fade
+        self.shown = np.zeros((HEIGHT, WIDTH), ">u2")
+
+    def push(self, data, x, y, w, h):
+        pixels = _pixels(data, w, h)
+        panel_rect(x, y, w, h, self.rotation)  # for its check: a box outside the picture fails as on the Display
+        new = self.shown.copy()
+        new[y:y + h, x:x + w] = pixels
+        self.shown = new
+        return True
+
+    def push_rotated(self, data, x, y, w, h):
+        return self.push(np.rot90(_pixels(data, h, w), -_turns(self.rotation)), x, y, w, h)
+
+    def push_image(self, im, x=0, y=0):
+        w, h = im.size
+        return self.push(pack565(viz.to_panel(im, x, y)), x, y, w, h)
+
+    def tick(self):
+        return None
+
+
+class PaperRenderer(Renderer):
+    """A `Renderer` that draws the next frame while `ui-push` sends the last one, at up to 30 frames a second.
+
+    `_drawn` means here that the canvas holds a whole picture; only the `Pusher` knows what the panel took.
+    What a push did comes back as a result, which is counted at the start of a round.
+    """
+
+    STEPS, FASTEST = (30, 20, 15, 10), 30
+    DOWN = (None, 0.031, 0.045, 0.060)
+    UP = (None, 0.026, 0.038, 0.052)
+
+    def __init__(self, display, clock=time.monotonic, fps_cap=30, on_slow_scene=None, on_error=None, on_shown=None):
+        self._pusher = Pusher(display, clock, self._result, on_shown)
+        self._canvas = _Canvas(display.rotation, self._pusher.fade)
+        self._results = collections.deque()  # appended to by the sending side, emptied by the drawing side
+        self._mark = None  # of the request being shown
+        super().__init__(self._canvas, clock, fps_cap, on_slow_scene, on_error, on_shown)
+
+    # ------------------------------------------------------------------ the two threads
+
+    def start(self):
+        with self._lock:
+            if self._thread is not None or self._stopped:
+                return
+        self._pusher.start()  # first: the renderer's first frame must find it running
+        super().start()
+        if self._thread is None:  # stopped in between
+            self._pusher.finish()
+
+    def stop(self, timeout=2.0):
+        """As `Renderer.stop`; the frame in hand also reaches the panel. True when both threads have ended.
+
+        Called on either of the two it waits for neither and says False, and both still end.
+        """
+        until = time.monotonic() + timeout
+        ended = super().stop(0.0 if self._pusher.on_thread() else timeout)
+        if self._thread is None:
+            self._pusher.finish()  # there is no renderer thread that would
+        return ended and self._pusher.join(max(0.0, until - time.monotonic()))
+
+    def _loop(self):
+        try:
+            super()._loop()
+        finally:
+            self._pusher.finish()  # only now: the frame in hand has been handed over
+
+    def step(self):
+        delay = super().step()
+        if self._pusher.running:
+            return delay
+        delay = _soonest(delay, self._pusher.round())  # not started: the light and the resend are the caller's
+        return 0.0 if self._results else delay  # a still picture must not wait for a post to be counted
+
+    # ------------------------------------------------------------------ results
+
+    def _result(self, meta, ok, started, ended):
+        self._results.append((meta, ok, started, ended))
+        self._wake.set()
+
+    def _take(self):
+        taken = super()._take()  # clears the wake-up first, so that a result that comes now sets it again
+        while self._results:
+            self._count(*self._results.popleft())
+        return taken
+
+    def _count(self, meta, ok, started, ended):
+        """One frame's push is over: add it to the numbers it belonged to, and judge the speed if it still counts."""
+        if not ok:
+            return
+        request, run, name, numbers, began, draw, number, built = meta
+        push = ended - started
+        numbers.add(began, draw, push, number, built)
+        if request is self._request and not self._asleep:
+            self._judge(run, request, began, ended, max(draw, push))  # the two run side by side
+        self._publish(name, numbers)
+
+    def _end_animation(self):
+        if self._current is not None and not self._current[1].frames:
+            # No result yet, so there is nothing to sum up; the result still brings these numbers with it
+            self._current = None
+        super()._end_animation()
+
+    # ------------------------------------------------------------------ where a picture leaves
+
+    def _begin(self, request, *args, **kwargs):
+        self._mark = Mark(request)  # before the start: one that fails begins what follows, with a mark of its own
+        super()._begin(request, *args, **kwargs)
+
+    def _hand_over_canvas(self, **data):
+        """Send the canvas; a fade up that waits for a picture waits for this one."""
+        self._drawn = True
+        light, self._light_after = self._light_after, None
+        self._pusher.send(self._canvas.shown, light=light, **data)
+
+    def _frame_out(self, run, ok, whole, started, drawn, ended, n):
+        meta = None
+        if not self._asleep:
+            name = _name(self._request)
+            # `ended` is before any wait for the sender: composing the canvas is part of drawing
+            meta = (self._request, run, name, self._numbers(name), started, ended - started, n, self._from_bytes)
+        self._hand_over_canvas(show=(self._mark, not self._asleep), meta=meta)
+
+    def _pushed(self, ok):
+        # A blend or the hold bar. `ok` speaks of the canvas and of boxes: what was composed is sent in any case
+        self._hand_over_canvas(show=(self._mark, False))
+
+    def _show_trouble(self):
+        notice, grey = self._trouble_pictures()
+        if notice is None:
+            self._canvas.push(grey, 0, 0, WIDTH, HEIGHT)
+            self._hand_over_canvas()
+        else:
+            self._canvas.push_image(notice)
+            self._hand_over_canvas(instead=grey)  # the sender learns of a refusal, so it has the grey at hand
+
+    def _panel_has_picture(self):
+        return self._pusher.reached()
+
+    def _go_dark(self):
+        super()._go_dark()
+        self._pusher.drop_resend()

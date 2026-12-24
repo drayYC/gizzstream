@@ -4,6 +4,7 @@ The harness steps a renderer on a fake clock, with no thread and no sleep, over 
 panel of conftest.py. So a run is the same every time, and two renderers can be compared call by call.
 """
 import ast
+import functools
 import hashlib
 import importlib.util
 import json
@@ -728,7 +729,7 @@ def test_r24_the_tool_imports_the_standard_library_only():
 # --- finished RGB565 pictures (`Frame.packed`) --------------------------------------------------------------
 
 # every way of sending; a second renderer class is added here and runs the same cases
-RENDERERS = (render_mod.Renderer,)
+RENDERERS = (render_mod.Renderer, push.PaperRenderer)
 BOXES = ((10, 20, 30, 40), (100, 90, 20, 10))
 BAR_TEXT = "Hold to sleep"
 BAR_ROWS = 17
@@ -1742,3 +1743,728 @@ def test_r13_an_unexpected_error_in_a_round_does_not_end_the_thread(caplog, monk
         s.pusher.finish()
         assert s.pusher.join(LIMIT)
     assert [r.exc_info[0] for r in caplog.records] == [RuntimeError]
+
+
+# --- the paper renderer: the same pictures as today's -------------------------------------------------------
+
+# at today's fastest speed both renderers draw at the same moments, so their pictures can be compared at every step
+PAPER_AT_20 = functools.partial(push.PaperRenderer, fps_cap=20)
+STEP = 0.01
+
+
+class Lockstep:
+    """Today's renderer and the paper one, stepped at the same moments of two clocks that read the same."""
+
+    def __init__(self, rotation=90):
+        self.old, self.new = Stepped(render_mod.Renderer, rotation), Stepped(PAPER_AT_20, rotation)
+        self.both = (self.old, self.new)
+
+    def do(self, call, *args):
+        for side in self.both:
+            getattr(side.renderer, call)(*args)
+
+    def run(self, seconds):
+        for _ in range(round(seconds / STEP)):
+            for side in self.both:
+                side.renderer.step()
+            now = round(self.old.clock.now - T0, 3)
+            assert np.array_equal(self.new.panel.picture, self.old.panel.picture), f"the pictures differ at {now} s"
+            for side in self.both:
+                side.clock.advance(STEP)
+
+
+def gradient(n):
+    y, x = np.mgrid[0:128, 0:160]
+    return Image.fromarray((np.dstack([x + 37 * n, y * 2 + 11 * n, x + y + 53 * n]) % 256).astype(np.uint8), "RGB")
+
+
+class EveryKind:
+    """One frame of each way today's screens hand a picture over."""
+
+    name, after = "EveryKind", None
+
+    def __init__(self, rotation):
+        ready = [display_mod.pack565(viz.to_panel(gradient(5).crop((x, y, x + w, y + h)), x, y)) for x, y, w, h in BOXES]
+        self.frames = [
+            anim.Frame(gradient(1)),
+            anim.Frame(gradient(2), anim.ROWS),
+            anim.Frame(gradient(3), BOXES),
+            anim.Frame(lambda: gradient(4)),
+            anim.Frame(gradient(5), BOXES, ready=ready),
+            anim.Frame(gradient(6), panel=display_mod.pack_panel(gradient(6), rotation)),
+            anim.Frame(None, packed=noise(7)),
+            anim.Frame(gradient(8), anim.ROWS),
+            anim.Frame(gradient(9), BOXES),
+        ]
+
+    def start(self, shared):
+        frames = self.frames
+
+        class Run:
+            rate, length = 20.0, len(frames)
+
+            def frame(self, i):
+                return frames[i]
+
+        return Run()
+
+
+@pytest.mark.parametrize("rotation", (90, 270))
+@pytest.mark.parametrize("held", (False, True), ids=("plain", "held"))
+def test_r3_every_kind_of_frame_ends_as_todays_picture(rotation, held):
+    pair = Lockstep(rotation)
+    kinds = EveryKind(rotation)
+    pair.do("post", kinds)
+    pair.run(0.12)
+    if held:
+        pair.do("hold", BAR_TEXT)
+    pair.run(0.8)
+    pair.do("release")
+    pair.run(0.1)
+    pair.do("post", plain())  # another kind of request: blends, then its own frame
+    pair.run(0.3)
+    pair.do("post", kinds)
+    pair.run(0.8)
+    assert not pair.old.problems and not pair.new.problems
+    assert {box for box, _ in pair.new.panel.blocks} == {(0, 0, 127, 159)}  # always the whole panel
+
+
+# --- the paper renderer: resend, light, trouble and shutdown, stepped ---------------------------------------
+
+
+@pytest.fixture
+def paper():
+    stepped = Stepped(push.PaperRenderer, 90)
+    stepped.shown = []
+    stepped.renderer._pusher._on_shown = stepped.shown.append
+    return stepped
+
+
+def tries(stepped):
+    """The list to which every push to the Display adds (time, whether it was taken)."""
+    made, real = [], stepped.display.push
+
+    def noted(data, *box):
+        ok = real(data, *box)
+        made.append((round(stepped.clock.now - T0, 3), ok))
+        return ok
+
+    stepped.display.push = noted
+    return made
+
+
+class Counted:
+    """A running picture whose frame `i` is filled with the number i + 1; `drawn` lists the frames made."""
+
+    name, after = "Counted", None
+
+    def __init__(self, rate=20.0, watch=None, take=None):
+        self.rate, self.watch, self.take = rate, watch, take or (lambda: None)
+        self.drawn = []
+
+    def start(self, shared):
+        request = self
+
+        class Run:
+            rate, length, watch = request.rate, None, request.watch
+
+            def frame(self, i):
+                request.take()
+                request.drawn.append(i)
+                return anim.Frame(None, packed=picture(i + 1))
+
+        return Run()
+
+
+class Last(Packed):
+    """A shutdown: its frames, then dark."""
+
+    dark_after, moves_tier = True, False
+
+
+class LastBroken(Broken):
+    dark_after, moves_tier = True, False
+
+
+def still(number, name="Packed"):
+    request = Packed(picture(number))
+    request.name = name
+    return request
+
+
+def test_r7_a_push_that_fails_once_is_sent_again_a_second_later(paper):
+    paper.renderer.post(still(1))
+    paper.run(0.5)
+    made = tries(paper)
+    panel_takes_nothing(paper)
+    paper.renderer.post(still(2))
+    paper.run(0.1)
+    panel_takes_nothing(paper, False)
+    paper.run(2.0)
+    shows(paper, picture(2))
+    assert [ok for _, ok in made] == [False, True] and made[1][0] - made[0][0] == pytest.approx(1.0)
+
+
+def test_r7_five_seconds_of_failure_with_a_still_and_with_a_running_picture(paper):
+    paper.renderer.post(still(1))
+    paper.run(0.5)
+    made = tries(paper)
+    panel_takes_nothing(paper)
+    paper.renderer.post(still(2))
+    paper.run(5.0)
+    assert len(made) in (5, 6) and not any(ok for _, ok in made)
+    panel_takes_nothing(paper, False)
+    paper.run(1.1)
+    shows(paper, picture(2))
+
+    running = Counted()
+    paper.renderer.post(running)
+    paper.run(0.5)
+    panel_takes_nothing(paper)
+    made.clear()
+    paper.run(5.0)
+    assert len(made) >= 90  # every newer frame is tried: the older one is not sent again
+    panel_takes_nothing(paper, False)
+    paper.run(0.1)
+    shows(paper, picture(running.drawn[-1] + 1))
+
+
+def test_r7_a_new_request_during_the_failure_is_what_arrives_and_dark_ends_the_tries(paper):
+    paper.renderer.post(still(1))
+    paper.run(0.5)
+    made = tries(paper)
+    panel_takes_nothing(paper)
+    paper.renderer.post(still(2))
+    paper.run(0.5)
+    paper.renderer.post(still(3))
+    paper.run(0.5)
+    panel_takes_nothing(paper, False)
+    paper.run(1.5)
+    shows(paper, picture(3))
+    panel_takes_nothing(paper)
+    paper.renderer.post(still(4))
+    paper.run(0.1)
+    paper.renderer.sleep()
+    paper.run(1.0)
+    count = len(made)
+    panel_takes_nothing(paper, False)
+    paper.run(3.0)
+    assert len(made) == count and paper.light.value == 0
+    shows(paper, picture(3))
+
+
+def test_r6_neither_a_failed_push_nor_a_frame_drawn_asleep_is_counted(paper):
+    panel_takes_nothing(paper)
+    paper.renderer.post(still(1))
+    paper.run(0.5)
+    panel_takes_nothing(paper, False)
+    paper.run(1.5)
+    shows(paper, picture(1))
+    assert paper.renderer.stats()["animations"] == {}  # the resend reports nothing either
+    running = Counted()
+    paper.renderer.post(running)
+    paper.run(1.0)
+    awake = len(running.drawn)
+    paper.renderer.sleep()
+    paper.run(1.0)
+    assert len(running.drawn) > awake
+    assert paper.renderer.stats()["animations"]["Counted"]["frames"] == awake
+
+
+@pytest.mark.parametrize("plan", (
+    (("post", 1.0), ("sleep", 1.0), ("wake", 1.0)),
+    (("post", 1.0), ("sleep", 0.2), ("wake", 1.0)),  # woken during the fade out
+), ids=("first-sleep-wake", "wake-in-the-fade"))
+def test_r8_the_light_does_what_it_does_today(plan):
+    pair = Lockstep()
+    for call, seconds in plan:
+        pair.do(call, *((still(1),) if call == "post" else ()))
+        pair.run(seconds)
+    assert [(t, v) for t, _, v in pair.new.light.trace] == [(t, v) for t, _, v in pair.old.light.trace]
+    assert pair.new.light.trace[0][1] >= 1 and pair.new.light.value == pytest.approx(0.8)
+
+
+def test_r8_a_wake_whose_picture_fails_twice_lights_up_only_with_it(paper):
+    paper.renderer.post(still(1))
+    paper.run(1.0)
+    paper.renderer.sleep()
+    paper.run(1.0)
+    made = tries(paper)
+    panel_takes_nothing(paper)
+    paper.renderer.wake(still(2))
+    paper.run(1.5)
+    assert [ok for _, ok in made] == [False, False] and paper.light.value == 0
+    panel_takes_nothing(paper, False)
+    paper.run(1.5)
+    assert made[-1][1] and paper.light.value == pytest.approx(0.8)
+    shows(paper, picture(2))
+
+
+def test_r9_once_for_each_posting_and_not_for_a_blend_or_a_frame_drawn_asleep(paper):
+    first, running = still(1), Counted()
+    paper.renderer.post(first)
+    paper.run(0.2)
+    paper.renderer.post(first)
+    paper.run(0.2)
+    assert paper.shown == [first, first]
+    other = plain()
+    paper.renderer.post(other)
+    paper.renderer.step()  # the first blend
+    assert paper.shown == [first, first]
+    paper.run(0.5)
+    assert paper.shown == [first, first, other]
+    panel_takes_nothing(paper)
+    paper.renderer.post(running)
+    paper.run(0.3)
+    paper.renderer.sleep()
+    paper.renderer.step()
+    panel_takes_nothing(paper, False)
+    before = len(running.drawn)
+    paper.run(1.0)
+    assert len(running.drawn) > before and paper.shown == [first, first, other]
+
+
+NOTICE = ("Screen trouble", "Could not draw this screen", "Turn the box off and on.")
+
+
+def sorted_pushes(stepped, refused):
+    """A list to which every picture that reaches `Display` adds (time, kind, taken); kinds in `refused` are not."""
+    notice, grey = dithered(screens.notice(*NOTICE)), np.full((128, 160), render_mod.GREY, ">u2")
+    made, real = [], stepped.display._send
+
+    def send(pixels, box, rect, wire):
+        kind = "notice" if np.array_equal(pixels, notice) else "grey" if np.array_equal(pixels, grey) else "other"
+        ok = kind not in refused and real(pixels, box, rect, wire)
+        made.append((round(stepped.clock.now - T0, 3), kind, ok))
+        return ok
+
+    stepped.display._send = send
+    return made
+
+
+@pytest.mark.parametrize("first, later, drawable", (
+    (("notice",), ("notice",), True),
+    (("notice", "grey"), (), True),
+    (("grey",), (), False),
+), ids=("notice-refused", "both-then-the-notice", "no-notice"))
+def test_r10_screen_trouble_goes_as_today(monkeypatch, first, later, drawable):
+    pair = Lockstep()
+    refused = [set(first), set(first)]
+    made = [sorted_pushes(side, what) for side, what in zip(pair.both, refused)]
+    if not drawable:
+        def broken(*args):
+            raise RuntimeError("no font")
+
+        monkeypatch.setattr(screens, "notice", broken)
+    pair.do("post", Broken(BAD_ARRAYS["short"]))
+    pair.run(1.5)
+    for what in refused:
+        what.intersection_update(later)
+    pair.run(2.0)
+    assert made[1] == made[0] and made[0]
+    assert [(t, v) for t, _, v in pair.new.light.trace] == [(t, v) for t, _, v in pair.old.light.trace]
+    assert pair.new.light.value == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize("case", ("taken", "refused", "undrawable"))
+def test_r11_a_shutdown_ends_dark_after_its_last_push(paper, case):
+    paper.renderer.post(still(1))
+    paper.run(1.0)
+    order, real_fade = [], paper.display.fade
+    made = tries(paper)
+    paper.display.fade = lambda to, seconds: order.append((len(made), to)) or real_fade(to, seconds)
+    if case == "refused":
+        panel_takes_nothing(paper)
+    paper.renderer.post(LastBroken(BAD_ARRAYS["short"]) if case == "undrawable" else Last(picture(2), picture(3)))
+    paper.run(3.0)
+    assert paper.light.value == 0 and order[-1][1] == 0.0
+    if case == "undrawable":
+        assert order == [(0, 0.0)]  # nothing to send: the last good picture stays lit until the fade out
+        shows(paper, picture(1))
+    else:
+        assert len(made) >= 2 and order == [(order[0][0], 0.0)] and order[0][0] >= 2
+
+
+def test_r11_a_fade_up_that_was_still_waiting_does_not_come_back(paper):
+    panel_takes_nothing(paper)
+    paper.renderer.post(still(1))
+    paper.run(0.5)
+    paper.renderer.post(Last(picture(2)))
+    paper.run(2.0)
+    panel_takes_nothing(paper, False)
+    paper.run(3.0)
+    assert paper.light.value == 0 and paper.light.trace == []
+
+
+def test_r13_a_push_that_raises_is_logged_and_sent_again(paper, caplog):
+    real, errors = paper.display.push, [RuntimeError("spi")]
+
+    def raising(data, *box):
+        if errors:
+            raise errors.pop()
+        return real(data, *box)
+
+    paper.display.push = raising
+    paper.renderer.post(still(1))
+    paper.run(2.0)
+    shows(paper, picture(1))
+    assert [r.exc_info[0] for r in caplog.records] == [RuntimeError] and not paper.problems
+
+
+# --- the paper renderer: speeds -----------------------------------------------------------------------------
+
+
+def test_r15_the_steps_and_limits_of_the_paper_look():
+    cls = push.PaperRenderer
+    assert cls.STEPS == (30, 20, 15, 10) and cls.FASTEST == 30
+    assert (cls.DOWN, cls.UP) == LIMITS["paper"]
+
+
+@pytest.mark.parametrize("paper_fps, run_rate, a_second", ((1, 30, 1), (12, 30, 12), (30, 30, 30), (30, 20, 20)))
+def test_r15_neither_paper_fps_nor_the_rate_of_a_run_is_passed(paper_fps, run_rate, a_second):
+    stepped = Stepped(functools.partial(push.PaperRenderer, fps_cap=paper_fps), 90)
+    running = Counted(rate=float(run_rate))
+    stepped.renderer.post(running)
+    stepped.run(1.99)
+    assert len(running.drawn) == 2 * a_second
+    assert stepped.renderer.stats()["tier"] == paper_fps
+
+
+@pytest.mark.parametrize("draw, sending, fps", (
+    (0.025, 0.011, 30), (0.030, 0.030, 30), (0.032, 0.005, 20), (0.005, 0.032, 20), (0.050, 0.005, 15),
+    (0.005, 0.070, 10),
+))
+def test_r15_the_cost_of_a_frame_is_the_larger_of_draw_and_push(paper, draw, sending, fps):
+    paper.panel.block_seconds = sending
+    paper.renderer.post(Counted(rate=30.0, take=lambda: paper.clock.advance(draw)))
+    paper.run(3.0)
+    assert paper.renderer.stats()["tier"] == fps
+
+
+@pytest.mark.parametrize("renderer_class", RENDERERS, ids=lambda cls: cls.__name__)
+def test_r15_a_slow_watched_scene_is_called_slow_once(renderer_class):
+    stepped = Stepped(renderer_class, 90)
+    scene = object()
+    stepped.renderer.post(Counted(watch=scene, take=lambda: stepped.clock.advance(0.1)))
+    stepped.run(12.0)
+    assert [name for name, _ in stepped.problems] == ["Counted"]
+
+
+# --- the paper renderer: two threads ------------------------------------------------------------------------
+
+
+class HeldDisplay(display_mod.Display):
+    """The real Display: a test can hold its pushes or refuse pictures, and it notes the thread of every use.
+
+    `seen` lists the pictures pushed, read after a hold ends; `fades` the values the light was asked for.
+    """
+
+    def __init__(self, **kwargs):
+        self.threads, self.seen, self.fades = set(), [], []
+        self.gate = None
+        self.entered = threading.Event()
+        self.refuse = lambda pixels: False
+        super().__init__(**kwargs)
+        self.threads.clear()
+
+    def _note(self):
+        self.threads.add(threading.current_thread().name)
+
+    @property
+    def shown(self):
+        self._note()
+        return self._shown
+
+    @shown.setter
+    def shown(self, value):
+        self._shown = value
+
+    def push(self, data, x, y, w, h):
+        self._note()
+        gate = self.gate
+        if gate is not None:
+            self.entered.set()
+            assert gate.wait(LIMIT)
+        self.seen.append(np.array(data, ">u2"))
+        return not self.refuse(self.seen[-1]) and super().push(data, x, y, w, h)
+
+    def push_image(self, im, x=0, y=0):
+        self._note()
+        return super().push_image(im, x, y)
+
+    def push_rotated(self, data, x, y, w, h):
+        self._note()
+        return super().push_rotated(data, x, y, w, h)
+
+    def fade(self, to, seconds):
+        self._note()
+        self.fades.append(to)
+        super().fade(to, seconds)
+
+    def tick(self):
+        self._note()
+        return super().tick()
+
+    def hold(self):
+        self.entered.clear()
+        self.gate = threading.Event()
+
+    def let_go(self):
+        gate, self.gate = self.gate, None
+        if gate is not None:
+            gate.set()
+
+
+class Live:
+    """A PaperRenderer over a HeldDisplay, on the real clock."""
+
+    def __init__(self):
+        self.panel = FakeBlockST7735R("fake-spi", rotation=90, x_offset=0, y_offset=0)
+        self.display = HeldDisplay(panel=self.panel, light=FakePWMLED(19), psychedelic_row=False, bgr=False)
+        self.shown, self.errors = [], []
+        self.on_shown = self.shown.append
+        self.on_error = lambda name, error: self.errors.append(name)
+        self.renderer = push.PaperRenderer(
+            self.display, on_shown=lambda request: self.on_shown(request),
+            on_error=lambda *args: self.on_error(*args))
+
+    def placed(self, number):
+        """True once the picture filled with `number` waits for its turn."""
+        place = self.renderer._pusher._place
+        return place is not None and place.pixels[0, 0] == number
+
+    def pushed(self):
+        return [int(pixels[0, 0]) for pixels in self.display.seen]
+
+
+@pytest.fixture
+def live():
+    it = Live()
+    it.renderer.start()
+    try:
+        yield it
+    finally:
+        it.display.let_go()
+        assert it.renderer.stop(LIMIT)
+
+
+def test_r4_the_next_frame_is_drawn_while_one_is_in_hand_and_no_further(live, monkeypatch):
+    monkeypatch.setattr(push, "SEND_WAIT", LIMIT)
+    running = Counted()
+    live.display.hold()
+    live.renderer.post(running)
+    assert live.display.entered.wait(LIMIT)
+    wait_until(lambda: len(running.drawn) == 2)
+    time.sleep(0.12)  # two more frames would be due
+    assert len(running.drawn) == 2
+    live.display.let_go()
+    wait_until(lambda: len(live.pushed()) >= 2)
+    assert live.pushed()[:2] == [1, running.drawn[1] + 1]  # the first is still what it was when handed over
+
+
+def test_r4_after_the_wait_only_the_newest_picture_follows_the_one_in_hand(live, monkeypatch):
+    monkeypatch.setattr(push, "SEND_WAIT", 0.01)
+    requests = [still(n) for n in (1, 2, 3, 4)]
+    live.display.hold()
+    live.renderer.post(requests[0])
+    assert live.display.entered.wait(LIMIT)
+    for number, request in enumerate(requests[1:], 2):
+        live.renderer.post(request)
+        wait_until(lambda: live.placed(number))
+    live.display.let_go()
+    wait_until(lambda: len(live.shown) == 2)
+    assert live.renderer.stop(LIMIT)
+    assert live.pushed() == [1, 4] and live.shown == [requests[0], requests[3]]
+
+
+def test_r5_only_ui_push_uses_the_display_once_started(live, monkeypatch):
+    monkeypatch.setattr(push, "RESEND_EVERY", 0.02)
+    live.renderer.post(still(1))
+    wait_until(lambda: live.shown)
+    live.renderer.hold(BAR_TEXT)
+    wait_until(lambda: len(live.pushed()) >= 3)
+    live.renderer.release()
+    live.renderer.sleep()
+    wait_until(lambda: live.display.fades[-1] == 0.0)
+    live.renderer.wake(still(2))
+    wait_until(lambda: len(live.shown) == 2)
+    live.display.refuse = lambda pixels: True
+    before = len(live.pushed())
+    live.renderer.post(still(3))
+    wait_until(lambda: len(live.pushed()) >= before + 2)
+    live.renderer.post(Broken(BAD_ARRAYS["short"]))
+    wait_until(lambda: live.errors)
+    assert live.renderer.stop(LIMIT)
+    assert live.display.threads == {"ui-push"}
+
+
+def test_r9_on_shown_and_the_numbers_come_after_the_push(live, monkeypatch):
+    monkeypatch.setattr(push, "SEND_WAIT", 0.01)
+    first, second = still(1, "A"), still(2, "B")
+    live.display.hold()
+    live.renderer.post(first)
+    assert live.display.entered.wait(LIMIT)
+    live.renderer.post(second)
+    wait_until(lambda: live.placed(2))  # the renderer is done with the first frame
+    assert live.shown == [] and live.renderer.stats()["animations"] == {}
+    live.display.let_go()
+    wait_until(lambda: len(live.renderer.stats()["animations"]) == 2)
+    assert live.shown == [first, second]
+
+
+def test_r6_a_late_result_counts_for_its_name_and_not_for_the_new_speed(live, monkeypatch):
+    monkeypatch.setattr(push, "SEND_WAIT", 0.01)
+    judged, real = [], live.renderer._judge
+    live.renderer._judge = lambda run, request, *times: judged.append(request) or real(run, request, *times)
+    first, second = still(1, "A"), still(2, "B")
+    live.display.hold()
+    live.renderer.post(first)
+    assert live.display.entered.wait(LIMIT)
+    live.renderer.post(second)  # A has no result yet when B takes over
+    wait_until(lambda: live.placed(2))
+    live.display.let_go()
+    wait_until(lambda: len(live.renderer.stats()["animations"]) == 2)
+    animations = live.renderer.stats()["animations"]
+    assert [animations[name]["frames"] for name in ("A", "B")] == [1, 1]
+    assert judged == [second]
+
+
+@pytest.mark.parametrize("taken", (True, False), ids=("taken", "refused"))
+def test_r10_an_error_while_the_first_picture_is_in_hand(live, monkeypatch, taken):
+    monkeypatch.setattr(push, "SEND_WAIT", LIMIT)
+    if not taken:
+        live.display.refuse = lambda pixels: pixels[0, 0] == 1
+    live.display.hold()
+    live.renderer.post(still(1))
+    assert live.display.entered.wait(LIMIT)
+    broken = Broken(BAD_ARRAYS["short"])
+    broken.crossfades = False  # or the post itself would wait for the first picture, before anything is drawn
+    live.renderer.post(broken)
+    wait_until(lambda: live.errors)
+    live.display.let_go()
+    assert live.renderer.stop(LIMIT)
+    assert np.array_equal(live.panel.picture, picture(1) if taken else dithered(screens.notice(*NOTICE)))
+    assert len(live.pushed()) == (1 if taken else 2)
+
+
+def test_r8_a_sleep_during_the_wakes_push_keeps_it_dark(live, monkeypatch):
+    monkeypatch.setattr(push, "SEND_WAIT", 0.01)
+    live.renderer.post(still(1))
+    wait_until(lambda: live.shown)
+    live.renderer.sleep()
+    wait_until(lambda: live.display.fades == [1.0, 0.0])
+    live.display.hold()
+    live.renderer.wake(still(2))
+    assert live.display.entered.wait(LIMIT)
+    live.renderer.sleep()
+    wait_until(lambda: getattr(live.renderer._pusher._wish, "to", None) == 0.0)
+    live.display.let_go()
+    wait_until(lambda: len(live.display.fades) == 3)
+    assert live.renderer.stop(LIMIT)
+    assert live.display.fades == [1.0, 0.0, 0.0]
+
+
+def test_r12_stop_sends_the_frame_in_hand_before_it_says_yes(live, monkeypatch):
+    monkeypatch.setattr(push, "SEND_WAIT", 0.01)
+    live.display.hold()
+    live.renderer.post(still(1))
+    assert live.display.entered.wait(LIMIT)
+    live.renderer.post(still(2))
+    wait_until(lambda: live.placed(2))
+    thread, returned = on_a_thread(lambda: live.renderer.stop(LIMIT))
+    thread.join(0.05)
+    assert thread.is_alive()
+    live.display.let_go()
+    thread.join(LIMIT)
+    assert returned == [True] and np.array_equal(live.panel.picture, picture(2))
+    assert not [t for t in threading.enumerate() if t.name.startswith("ui-")]
+    assert live.renderer.stop(LIMIT)  # a second stop
+
+
+@pytest.mark.parametrize("callback", ("on_shown", "on_error"), ids=("on-ui-push", "on-ui-renderer"))
+def test_r12_stop_on_either_thread_says_no_and_both_end(live, callback):
+    said = []
+    setattr(live, callback, lambda *args: said.append((threading.current_thread().name, live.renderer.stop(LIMIT))))
+    live.renderer.post(still(1) if callback == "on_shown" else Broken(BAD_ARRAYS["short"]))
+    wait_until(lambda: said)
+    assert said == [("ui-push" if callback == "on_shown" else "ui-renderer", False)]
+    wait_until(lambda: not [t for t in threading.enumerate() if t.name.startswith("ui-")])
+
+
+@pytest.mark.parametrize("when", ("before", "during"))
+def test_r12_stop_before_or_during_start_leaves_no_thread(when):
+    it = Live()
+    if when == "before":
+        assert it.renderer.stop()
+    else:
+        real = it.renderer._pusher.start
+        it.renderer._pusher.start = lambda: it.renderer.stop() and real()
+    it.renderer.start()
+    assert it.renderer.stop(LIMIT) and it.renderer.stop(LIMIT)
+    assert not [t for t in threading.enumerate() if t.name.startswith("ui-")]
+
+
+def test_r13_a_panel_that_never_answers_holds_nobody(live, monkeypatch):
+    monkeypatch.setattr(push, "SEND_WAIT", 0.02)
+    running = Counted()
+    live.display.hold()
+    live.renderer.post(running)
+    assert live.display.entered.wait(LIMIT)
+    started = time.monotonic()
+    live.renderer.post(running)
+    assert time.monotonic() - started < 0.1
+    wait_until(lambda: len(running.drawn) >= 4)
+    started = time.monotonic()
+    assert not live.renderer.stop(0.2)
+    assert time.monotonic() - started < 0.4
+
+
+# --- the paper renderer: 30 a second ------------------------------------------------------------------------
+
+
+def busy(seconds):
+    """Take this long without a timer: timers run late in some sessions."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        time.sleep(0)
+
+
+class BusyEvent(threading.Event):
+    def wait(self, timeout=None):
+        if timeout is None:
+            return super().wait()
+        end = time.monotonic() + timeout
+        while not self.is_set() and time.monotonic() < end:
+            time.sleep(0)
+        return self.is_set()
+
+
+def frames_a_second(draw, sending, seconds=3.0):
+    it = Live()
+    arrived = []
+    it.panel.on_block = lambda rect, data: busy(sending) or arrived.append(time.monotonic())
+    it.renderer._wake = BusyEvent()
+    it.renderer.start()
+    try:
+        it.renderer.post(Counted(rate=30.0, take=lambda: busy(draw)))
+        wait_until(lambda: arrived)
+        end = arrived[0] + seconds
+        time.sleep(seconds)  # a late end does no harm: only what arrived within the window counts
+        wait_until(lambda: time.monotonic() > end)
+    finally:
+        assert it.renderer.stop(LIMIT)
+    return sum(1 for when in arrived[1:] if when <= end) / seconds
+
+
+@pytest.mark.parametrize("draw, sending", ((0.025, 0.011), (0.025, 0.025)), ids=("25+11ms", "25+25ms"))
+def test_r16_thirty_a_second_reach_the_panel(draw, sending):
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(0.0005)
+    try:
+        rates = []
+        while len(rates) < 3 and max(rates, default=0) < 27:
+            rates.append(frames_a_second(draw, sending))
+    finally:
+        sys.setswitchinterval(interval)
+    print(f"{1000 * draw:.0f} + {1000 * sending:.0f} ms: {[round(rate, 1) for rate in rates]} a second")
+    assert max(rates) >= 27
