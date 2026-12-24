@@ -7,22 +7,24 @@ import datetime
 import gc
 import json
 import pathlib
+import shutil
 import sys
 import threading
 import weakref
+from io import BytesIO
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import timemachine.ui
 from timemachine.ui import anim, artpack, paper, paper_art, prebuild, scenes, screens, theme, viz
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Closing, Landing, Opening, RandomTrip, Spin, Travel
 from timemachine.ui.papermoon import core, favorites, gallery, program
-from timemachine.ui.papermoon.night import Night
+from timemachine.ui.papermoon.night import Night, View
 from timemachine.ui.text import clean_track
 
-from .test_art_packs import png_bytes, put_pack
+from .test_art_packs import png_bytes, put_pack, tool  # noqa: F401  `tool` is a fixture
 from .test_paper_lists import a_list, say
 from . import ui_samples
 from .test_paper_engine import levels, no_ui_thread_left  # noqa: F401  the guard runs for every test here
@@ -2031,3 +2033,122 @@ def test_r23_the_venues_go_from_the_app_to_the_drive_on_the_panel(monkeypatch, u
         picture = reference.draw(t)
     same(box.scene.picture, picture)
     shows(box.g, core.to565(box.scene.picture))
+
+
+# ---------------------------------------------------------------- the art tool's sheet
+SHEET_BANDS = ("GratefulDead", CODE)  # sorted, as the sheet's rows are
+
+
+def art_folder(folder, color, box):
+    """An art folder with a pack for each band: a stencil of the shape `box`, a color sprite and an icon."""
+    shape = Image.new("RGBA", (60, 60), (0, 0, 0, 0))
+    ImageDraw.Draw(shape).rectangle(box, fill=(255, 255, 255, 255))
+    out = BytesIO()
+    shape.save(out, "PNG")
+    manifest = {"pack": 1, "stencils": [{"file": "s.png"}], "sprites": [{"file": "a.png"}], "icon": "s.png"}
+    for band in SHEET_BANDS:
+        put_pack(folder, band, manifest, {"s.png": out.getvalue(), "a.png": png_bytes((40, 24), color)})
+    return folder
+
+
+def home_with(tmp_path, name, color, box):
+    """A home folder whose art folder holds `art_folder`, and a ui.json with colors of its own."""
+    home = tmp_path / name
+    art_folder(home / ".gizzstream" / "art", color, box)
+    (home / ".gizzstream" / "ui.json").write_text(json.dumps(
+        {"bands": {CODE: {"palette": ["#ff00ff", "#00ffff", "#ffff00", "#000000"]}}}), encoding="utf-8")
+    return home
+
+
+def sheet_png(tool, rows, path):
+    """The file the sheet makes of these rows of tiles: the grid, enlarged twice."""
+    step_x, step_y = viz.W + tool.GAP, viz.H + tool.GAP
+    im = Image.new("RGB", (max(map(len, rows)) * step_x, len(rows) * step_y), (24, 24, 28))
+    for j, row in enumerate(rows):
+        for i, tile in enumerate(row):
+            im.paste(tile, (i * step_x + tool.GAP // 2, j * step_y + tool.GAP // 2))
+    im.resize((im.width * 2, im.height * 2), Image.NEAREST).save(path)
+    return path.read_bytes()
+
+
+def paper_rows(tool):
+    """Band art and the icon of each band at second 6, drawn by the package as it draws them on a box: from the
+    art folder of the home folder that is set."""
+    artpack.clear()
+    rows = []
+    for band in SHEET_BANDS:
+        date = tool.SHEET_DATES.get(band, tool.SHEET_DATE)
+        stage = Night(View(band=theme.band(band)[0], code=band, date=date))
+        rows.append([core.panel(program.make(kind, stage).draw(6.0)) for kind in ("art", "bounce")])
+    artpack.clear()
+    return rows
+
+
+def test_r28_the_sheet_draws_each_look_from_its_folder_and_no_other_art(tool, tmp_path, monkeypatch, capsys):
+    root = art_folder(tmp_path / "mine", (30, 200, 60, 255), (20, 5, 40, 55))
+    out = tmp_path / "sheet.png"
+
+    # What each sheet has to be: the paper one drawn with the folder's packs as a home folder's, today's one
+    # by today's code.
+    oracle = tmp_path / "oracle"
+    shutil.copytree(root, oracle / ".gizzstream" / "art")
+    monkeypatch.setenv("HOME", str(oracle))
+    paper_sheet = sheet_png(tool, paper_rows(tool), tmp_path / "paper.png")
+    with artpack.preview(str(root)):
+        now_sheet = sheet_png(tool, [tool._sheet_row(band) for band in SHEET_BANDS], tmp_path / "now.png")
+    assert paper_sheet != now_sheet
+
+    # Other art where the sheet is run, already read and fitted by this process.
+    monkeypatch.setenv("HOME", str(home_with(tmp_path, "home", (220, 30, 30, 255), (5, 20, 55, 40))))
+    assert sheet_png(tool, paper_rows(tool), tmp_path / "other.png") != paper_sheet
+    real = artpack.pack_for
+    theirs = [gallery.band_art(band) for band in SHEET_BANDS]
+
+    for words, expected in (([], paper_sheet), (["--look", "paper"], paper_sheet), (["--look", "now"], now_sheet)):
+        assert tool.main(["sheet", str(root), str(out), *words]) == 0
+        assert capsys.readouterr().out.strip() == f"wrote {out}"
+        assert out.read_bytes() == expected, words
+        assert artpack.pack_for is real and artpack.PREVIEW_ROOTS is None
+    assert tool.sheet(str(root), str(out)) == 0 and out.read_bytes() == paper_sheet
+    assert tool.sheet(str(root), str(out), look="now") == 0 and out.read_bytes() == now_sheet
+
+    # Nothing of the sheet stays behind: who asks afterwards gets the home folder's art again.
+    for before, band in zip(theirs, SHEET_BANDS):
+        own, art = gallery.band_art(band)
+        assert own and len(art) == len(before[1])
+        assert all((a[0] == b[0]).all() for a, b in zip(art, before[1]))
+
+
+def test_r28_another_folder_drawn_before_does_not_show(tool, tmp_path):
+    first = art_folder(tmp_path / "first", (30, 200, 60, 255), (20, 5, 40, 55))
+    out = tmp_path / "sheet.png"
+    assert tool.sheet(str(first), str(out)) == 0
+    before = out.read_bytes()
+    shutil.rmtree(first)
+    art_folder(first, (220, 30, 30, 255), (5, 20, 55, 40))  # the same path, other pictures
+    assert tool.sheet(str(first), str(out)) == 0
+    assert out.read_bytes() != before
+
+
+def test_r28_after_an_error_pack_for_and_the_preview_are_as_before(tool, tmp_path, monkeypatch):
+    root = art_folder(tmp_path / "mine", (30, 200, 60, 255), (20, 5, 40, 55))
+    out = tmp_path / "sheet.png"
+    real, seen = artpack.pack_for, []
+
+    def failing(kind, stage, stops=None):
+        seen.append((artpack.pack_for is real, artpack.PREVIEW_ROOTS))
+        raise RuntimeError("drawing failed")
+
+    monkeypatch.setattr(program, "make", failing)
+    with pytest.raises(RuntimeError):
+        tool.main(["sheet", str(root), str(out)])
+    assert seen == [(False, (str(root), artpack.BUILTIN_ROOT))]
+    assert artpack.pack_for is real and artpack.PREVIEW_ROOTS is None and not out.exists()
+    # A later call draws today's row, not the paper one that failed.
+    with artpack.preview(str(root)):
+        assert len(tool._sheet_row(CODE)) > 2
+
+
+def test_r28_a_look_of_neither_name_is_a_bad_command_line(tool, tmp_path, capsys):
+    assert tool.main(["sheet", str(tmp_path), str(tmp_path / "s.png"), "--look", "old"]) == 2
+    assert "--look" in capsys.readouterr().err

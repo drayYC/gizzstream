@@ -12,7 +12,8 @@ Three commands, in this order:
          band inside your art folder, and writes the files and the pack.json that go with it. Repeat for each
          picture. Put `stencil` or `sprite` after the picture to use it one way only, a number for a strip of
          that many frames, and `dark` if its lines are navy or another dark color, not black.
-  sheet  draws a picture of how everything will look on the panel.
+  sheet  draws a picture of how the art will look on the panel: each band's Band art and bouncing icon in the
+         paper look, or with `--look now` everything in today's look.
   push   checks the folder, copies it to the box, and restarts the box's screen.
 
 and one to use any time:
@@ -27,6 +28,7 @@ Exit codes: 0 done, 1 refused or failed (one plain line says why), 2 the command
 This file imports the timemachine package only inside functions, as tools/pi_bench.py does.
 """
 import argparse
+import contextlib
 import json
 import logging
 import os
@@ -261,10 +263,47 @@ def check(root):
 SHEET_DATES = {"GratefulDead": (5, 8, 1977)}
 SHEET_DATE = (10, 10, 2022)
 GAP = 4  # pixels round each tile on the sheet
+PAPER_SECOND = 6.0  # the moment of a paper look scene that the sheet shows
+_drawn_look = "now"  # the look `_sheet_row` draws; `sheet` sets it for the time of its drawing
+
+
+@contextlib.contextmanager
+def _paper_drawing(root):
+    """Draw the paper look with `root` standing in for the home art folder. Band art asks `artpack.pack_for` for
+    folders it names itself, the home one among them, so `artpack.preview` alone does not reach it."""
+    global _drawn_look
+    from timemachine.ui import artpack
+
+    real = artpack.pack_for
+    home = os.path.expanduser(os.path.join("~", ".gizzstream", "art"))
+
+    def pack_for(collection, roots=None):
+        if roots is not None:
+            roots = tuple(root if folder == home else folder for folder in roots)
+        return real(collection, roots)
+
+    artpack.pack_for, _drawn_look = pack_for, "paper"
+    try:
+        yield
+    finally:
+        artpack.pack_for, _drawn_look = real, "now"
+
+
+def _paper_row(band):
+    """The paper look's two tiles of one band: Band art, then the icon that bounces."""
+    from timemachine.ui import theme
+    from timemachine.ui.papermoon import core, night, program
+
+    date = SHEET_DATES.get(band, SHEET_DATE)
+    stage = night.Night(night.View(band=theme.band(band)[0], code=band, date=date))
+    return [core.panel(program.make(kind, stage).draw(PAPER_SECOND)) for kind in ("art", "bounce")]
 
 
 def _sheet_row(band):
-    """The tiles of one band: its stencils and sprites over its scenes, then the scenes made of its own art."""
+    """The tiles of one band. Paper look: see `_paper_row`. Today's look: its stencils and sprites over its
+    scenes, then the scenes made of its own art."""
+    if _drawn_look == "paper":
+        return _paper_row(band)
     from timemachine.ui import artpack, overlay, scenes, screens, theme, viz
 
     date = SHEET_DATES.get(band, SHEET_DATE)
@@ -296,9 +335,10 @@ def _sheet_row(band):
     return tiles
 
 
-def sheet(root, out_path):
-    """Write a PNG of how every stencil and sprite looks on the panel. Reads `root`, then the built-in art, and
-    never the art folder of whoever runs it. Returns the exit code."""
+def sheet(root, out_path, look="paper"):
+    """Write a PNG of how the art of each band looks on the panel: in the paper look its Band art and bouncing
+    icon, in today's look (`look="now"`) every stencil and sprite. Reads `root`, then the built-in art, and never
+    the art folder or the ui.json of whoever runs it. Returns the exit code."""
     from PIL import Image
 
     from timemachine.ui import artpack, viz
@@ -308,7 +348,8 @@ def sheet(root, out_path):
     if not bands:
         print(f"no band folder with a pack.json in {root}")
         return 1
-    with artpack.preview(root):  # always reset on the way out, so a failure cannot leave the Mac reading `root`
+    drawing = _paper_drawing(root) if look == "paper" else contextlib.nullcontext()
+    with artpack.preview(root), drawing:  # both reset on the way out, so a failure cannot leave `root` being read
         rows = [_sheet_row(band) for band in bands]
     width = max(len(row) for row in rows)
     im = Image.new("RGB", (width * (viz.W + GAP), len(rows) * (viz.H + GAP)), (24, 24, 28))
@@ -392,6 +433,8 @@ def build_parser():
     sheeter = commands.add_parser("sheet", help="draw a picture of how the art will look on the panel")
     sheeter.add_argument("root")
     sheeter.add_argument("out", help="the PNG to write, for example ~/Desktop/sheet.png")
+    sheeter.add_argument("--look", choices=("now", "paper"), default="paper",
+                         help="which look to draw: paper (the default) or now, today's")
     pusher = commands.add_parser("push", help="check, copy to the box and restart its screen")
     pusher.add_argument("root")
     pusher.add_argument("host", type=_host, help="USER@BOX")
@@ -432,7 +475,7 @@ def main(argv=None, run=subprocess.run):
         if args.command == "check":
             return check(args.root)
         if args.command == "sheet":
-            return sheet(args.root, args.out)
+            return sheet(args.root, args.out, args.look)
         if args.command == "push":
             return push(args.root, args.host, run, args.dry_run)
         parser.print_help()
