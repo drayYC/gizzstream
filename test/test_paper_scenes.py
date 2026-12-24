@@ -3,14 +3,21 @@
 A test is named `test_r<n>_...`. No network and no real clock; what is written goes into the test's own folder.
 """
 import json
+import sys
 
 import pytest
 
-from timemachine.ui import paper, paper_art, scenes, screens, theme, viz
+import timemachine.ui
+from timemachine.ui import anim, paper, paper_art, scenes, screens, theme, viz
 from timemachine.ui import settings as ui_settings
+from timemachine.ui.anim import Ambient, Landing, Opening, Spin
 from timemachine.ui.papermoon import program
 from timemachine.ui.papermoon.night import Night
 from timemachine.ui.text import clean_track
+
+from .test_paper_engine import no_ui_thread_left  # noqa: F401  the guard runs for every test here
+from .test_paper_stage import FIRST, looks_app, one_evening
+from .ui_fakes import MENU_TITLES, MenuRig
 
 # ---------------------------------------------------------------- shared helpers
 CODE = "Phish"
@@ -314,3 +321,329 @@ def test_r27_an_owners_band_art_row_leaves_the_packages_own_rows_to_answer(tmp_p
     view, titles = a_view(), ("Scarlet Begonias",)
     assert chooser_for(bands={CODE: band})(view, titles, 0, 1).names[0] == "art"
     assert chooser_for(art=False, bands={CODE: band})(view, titles, 0, 1).names[0] == "rose"
+
+
+# ---------------------------------------------------------------- when the choice is made
+CARRIES = (Spin, Landing, Opening, Ambient)
+
+
+class Choices:
+    """Stands in for the Chooser: a choice that says the song and part it was made for, and a list of all of them."""
+
+    def __init__(self):
+        self.made = []
+
+    def __call__(self, view, titles, elapsed, step):
+        part = (view.n, int(elapsed // 180))
+        self.made.append(anim.Art(step, part, (f"song{part[0]}-part{part[1]}",)))
+        return self.made[-1]
+
+    @property
+    def parts(self):
+        return [art.part for art in self.made]
+
+
+def playing(**settings):
+    """A MenuRig on Playing whose Controller has `Choices`."""
+    choices = Choices()
+    rig = MenuRig(extra={"art_for": choices, "paper": True}, **settings).start_show()
+    rig.choices = choices
+    return rig
+
+
+def art_on(**settings):
+    """The same with the art open, about 46 s into the first song."""
+    rig = playing(**settings)
+    rig.run(46)
+    assert rig.ctl.state == "ambient"
+    return rig
+
+
+def sent(rig):
+    """The choice on the newest request that carries one."""
+    return [r for r in rig.renderer.requests() if isinstance(r, CARRIES)][-1].data
+
+
+def seek(rig, to):
+    """The position is `to` at the next reading."""
+    rig.pos = to - 1.0
+    rig.run(1)
+
+
+def silent(rig, seconds, pos=None):
+    """Time goes by with every reading `pos`; None is a position that cannot be read."""
+    for _ in range(int(seconds)):
+        rig.clock.advance(1.0)
+        rig.ctl.on_position(pos, 200.0, rig.clock())
+        rig.ctl.step()
+
+
+def test_r1_without_art_for_no_request_has_data_and_the_requests_are_the_same_with_it():
+    posted = {}
+    for name, extra in (("without", {}), ("with", {"art_for": Choices(), "paper": True})):
+        rig = MenuRig(extra=extra).start_show()
+        rig.run(190)  # into the second part, with the bar still moving: a post a second either way
+        rig.press("play_pause")
+        rig.run(2)
+        posted[name] = [r for r in rig.renderer.requests() if isinstance(r, CARRIES)]
+    assert {type(r) for r in posted["without"]} == set(CARRIES)
+    assert all(r.data is None for r in posted["without"])
+    assert all(isinstance(r.data, anim.Art) for r in posted["with"])
+    assert posted["with"] == posted["without"]
+
+
+def test_r1_todays_look_never_loads_the_chooser(monkeypatch):
+    monkeypatch.delattr(timemachine.ui, "paper_art")
+    monkeypatch.setitem(sys.modules, "timemachine.ui.paper_art", None)  # an import of it would now raise
+    app, _ = looks_app("now")
+    assert app.controller.art_for is None
+    with pytest.raises(ImportError):
+        looks_app("paper")
+
+
+def test_r2_the_app_sends_the_choosers_answer_on_all_four_requests():
+    app, renderer = looks_app("paper", ambient_delay_s=3)
+    assert isinstance(app.controller.art_for, paper_art.Chooser)
+    one_evening(app)
+    requests = [r.message.request for r in renderer.requests() if isinstance(r, paper.Screen) and r.message]
+    carried = [r for r in requests if isinstance(r, CARRIES)]
+    assert {type(r) for r in carried} >= {Spin, Landing, Opening}
+    for request in carried:
+        assert isinstance(request.data, anim.Art) and request.data.names
+        assert "Art(" not in repr(request)
+    # the Opening brings the scene itself: the Ambient that follows it is not sent
+    opening = next(r for r in carried if isinstance(r, Opening))
+    view = opening.show
+    assert opening.data.part[0] == view.n
+    assert opening.data.names[0] == app.controller.art_for(view, (), 0.0, 0).names[0]
+    steps = [r.data.step for r in carried]
+    assert steps == sorted(steps) and len(set(steps)) > 1
+    assert app.controller.art_for._venue_of(FIRST) == app._venue_of(FIRST)
+    assert app.controller.art_for._artists() is app._snap.artists
+
+
+def test_r2_a_new_opening_is_a_new_choice_with_a_higher_step():
+    rig = playing()
+    rig.run(46)
+    first = next(r for r in rig.renderer.requests() if isinstance(r, Opening)).data
+    rig.press("select")  # any control closes the art
+    rig.run(46)
+    second = [r for r in rig.renderer.requests() if isinstance(r, Opening)][-1].data
+    assert second.part == first.part and second.step > first.step
+
+
+def test_r2_with_the_art_closed_a_new_song_or_part_chooses_and_a_pause_keeps_the_last():
+    rig = playing(visuals=True, ambient_delay_s=10_000)
+    assert rig.choices.parts == [(1, 0)]  # the Landing
+    rig.run(100)
+    assert rig.choices.parts == [(1, 0)]
+    seek(rig, 400.0)  # nothing is on to keep: the newest moment counts
+    assert sent(rig).part == (1, 2)
+    rig.ctl.on_position(410.0, 900.0, rig.clock(), track=2)
+    rig.ctl.step()
+    assert sent(rig).part == (3, 0)  # second 0: what was read may be the old song's
+    rig.run(1)
+    made = len(rig.choices.made)
+    rig.press("play_pause")
+    rig.ctl.call_done("pause")
+    rig.ctl.on_position(rig.pos, 200.0, rig.clock(), track=4)
+    rig.run(5)
+    assert rig.ctl.state == "paused" and len(rig.choices.made) == made
+    assert sent(rig) == rig.choices.made[-1]
+
+
+@pytest.mark.parametrize("off", ["switch", "guard"])
+def test_r2_with_the_art_off_there_is_no_choice(off):
+    rig = playing(visuals=off != "switch")
+    if off == "guard":
+        rig.ctl.on_slow_scene("Ambient", 5.0)
+    made = len(rig.choices.made)
+    rig.run(200)
+    rig.press("play_pause")
+    assert sent(rig) is None
+    assert len(rig.choices.made) == made
+
+
+def test_r5_three_minutes_of_playing_is_a_step():
+    rig = art_on()
+    opened = sent(rig)
+    rig.run(179 - rig.pos)
+    assert sent(rig) == opened
+    rig.run(2)
+    assert sent(rig).part == (1, 1) and sent(rig).step == opened.step + 1
+    rig.run(361 - rig.pos)
+    assert sent(rig).part == (1, 2) and sent(rig).step == opened.step + 2
+    assert rig.choices.parts[-2:] == [(1, 1), (1, 2)]
+
+
+def test_r5_the_clock_alone_is_no_step():
+    rig = art_on()
+    silent(rig, 1, pos=178.0)  # a jump, so the next boundary is near
+    made = len(rig.choices.made)
+    silent(rig, 400, pos=178.0)  # the position stands still
+    assert rig.ctl.offline and len(rig.choices.made) == made
+
+
+def test_r5_a_new_song_is_a_step_at_second_0():
+    rig = art_on()
+    opened = sent(rig)
+    rig.pos = 200.0
+    rig.run(1, track=1)  # the reading that brings the song still has the old song's position
+    assert sent(rig).part == (2, 0) and sent(rig).step == opened.step + 1
+    rig.pos = 0.0
+    rig.run(5, track=1)
+    assert len(rig.choices.made) == 3  # landing, opening, song
+    rig.run(181 - rig.pos, track=1)
+    assert sent(rig).part == (2, 1)
+
+
+def test_r5_a_choice_that_changes_alone_goes_out_within_a_second():
+    rig = art_on()
+    rig.run(170 - rig.pos)
+    rig.ctl.on_position(170.0, 0.0, rig.clock())  # no duration: the bar stands still from here
+    rig.ctl.step()
+    posted = []
+    for second in range(171, 200):
+        count = len(rig.renderer.posts)
+        rig.clock.advance(1.0)
+        rig.ctl.on_position(float(second), 0.0, rig.clock())
+        rig.ctl.step()
+        if len(rig.renderer.posts) > count:
+            posted.append((second, sent(rig).part))
+    assert posted[-1] == (180, (1, 1))
+    assert [second for second, _ in posted] in ([180], [171, 180])  # 171: the bar going to 0
+
+
+@pytest.mark.parametrize("to", [200.0, 800.0], ids=["one-boundary", "four"])
+def test_r6_a_seek_forward_keeps_the_scene_until_the_next_boundary_is_played_through(to):
+    rig = art_on()
+    opened = sent(rig)
+    seek(rig, to)
+    rig.run(5)
+    assert sent(rig) == opened
+    boundary = (to // 180 + 1) * 180
+    rig.run(boundary - rig.pos - 1)
+    assert sent(rig) == opened
+    rig.run(2)
+    assert sent(rig).part == (1, int(boundary // 180)) and sent(rig).step == opened.step + 1
+
+
+@pytest.mark.parametrize("back_to", [170.0, 5.0], ids=["one-boundary", "three"])
+def test_r6_a_seek_back_keeps_the_scene_and_playing_through_again_changes_it(back_to):
+    rig = art_on()
+    seek(rig, 560.0)
+    rig.run(160)  # through 720
+    opened = sent(rig)
+    assert opened.part == (1, 4)
+    seek(rig, back_to)
+    rig.run(5)
+    assert sent(rig) == opened
+    boundary = (back_to // 180 + 1) * 180
+    rig.run(boundary - rig.pos + 1)
+    assert sent(rig).part == (1, int(boundary // 180)) and sent(rig).step == opened.step + 1
+
+
+def test_r6_the_menu_over_the_art_follows_the_part_and_coming_back_chooses_nothing():
+    rig = art_on()
+    rig.press("month")
+    assert rig.ctl.state == "menu"
+    seek(rig, 170.0)
+    made = len(rig.choices.made)
+    rig.run(20)  # through 180 under the menu
+    assert rig.choices.parts[made:] == [(1, 1)]
+    rig.press("month")
+    while rig.ctl.state != "ambient":
+        rig.press("stop")
+    assert sent(rig) == rig.choices.made[-1] and len(rig.choices.made) == made + 1
+
+
+def test_r6_a_song_that_changes_under_a_menu_is_chosen_for_and_there_on_the_way_back():
+    rig = art_on()
+    rig.press("month")
+    rig.run(3, track=1)
+    made = rig.choices.made[-1]
+    assert made.part == (2, 0)
+    while rig.ctl.state != "ambient":
+        rig.press("stop")
+    assert sent(rig) == made == rig.choices.made[-1]
+
+
+def test_r7_an_unknown_position_makes_no_step_and_its_return_is_a_seek():
+    rig = art_on()
+    opened = sent(rig)
+    silent(rig, 400)  # nothing can be read
+    assert sent(rig) == opened and len(rig.choices.made) == 2
+    rig.pos = 600.0
+    rig.run(1)
+    assert sent(rig) == opened  # no step, and no deep list, from the return
+    rig.run(721 - rig.pos)
+    assert sent(rig).part == (1, 4)
+
+
+def test_r7_a_stream_that_drops_out_and_comes_back_raises_no_step():
+    rig = art_on()
+    silent(rig, 1, pos=170.0)
+    made = len(rig.choices.made)
+    silent(rig, 30, pos=170.0)
+    assert rig.ctl.offline
+    rig.pos = 182.0
+    rig.run(1)
+    rig.run(5)
+    assert not rig.ctl.offline and len(rig.choices.made) == made
+
+
+def test_r7_with_the_art_closed_an_unknown_position_is_not_second_0():
+    rig = playing(ambient_delay_s=10_000)
+    seek(rig, 400.0)
+    last, made = sent(rig), len(rig.choices.made)
+    assert last.part == (1, 2)
+    silent(rig, 30)
+    assert sent(rig) == last and len(rig.choices.made) == made
+
+
+def test_r7_an_opening_with_no_position_chooses_for_second_0():
+    rig = playing()
+    silent(rig, 46)
+    assert rig.ctl.state == "ambient"
+    assert next(r for r in rig.renderer.requests() if isinstance(r, Opening)).data.part == (1, 0)
+    rig.pos = 600.0
+    rig.run(3)
+    assert sent(rig).part == (1, 0)  # just become known, which is not the same as just begun
+
+
+def test_r7_the_old_songs_position_after_a_skip_raises_no_step():
+    """A skip from the menu over the art: the room goes on naming the old track, then cannot say, then the new one.
+
+    1. The art is on, near a boundary; the menu opens over it and skips.
+    2. The room reports the old track, playing across the boundary.
+    3. It reports nothing, then the new track from its start: only the skip itself has chosen.
+    """
+    rig = art_on()
+    silent(rig, 1, pos=178.0)
+    rig.press("month")
+    rig.press("ffwd")
+    rig.clock.advance(1.0)
+    rig.ctl.step()
+    assert ("jump_to", 1) in rig.commands()
+    assert rig.choices.made[-1].part == (2, 0)
+    made = len(rig.choices.made)
+    rig.ctl.call_done("jump_to")
+    for pos in (179.0, 180.0, 181.0):  # all inside the time the Controller gives a jump to land
+        rig.clock.advance(0.5)
+        rig.ctl.on_position(pos, 200.0, rig.clock(), 0)
+        rig.ctl.step()
+    silent(rig, 1)
+    rig.pos = 0.0
+    rig.run(10, track=1)
+    assert rig.ctl.track == 1 and len(rig.choices.made) == made
+    assert len(rig.ctl.tape.titles) == len(MENU_TITLES)
+
+
+def test_r7_a_new_show_is_chosen_for_afresh():
+    rig = art_on()
+    seek(rig, 500.0)
+    made = len(rig.choices.made)
+    rig.turn("day")  # to the Dial
+    rig.start_show("1977-05-08")
+    assert rig.choices.parts[made:] == [(1, 0)]
+    assert sent(rig) == rig.choices.made[-1]

@@ -259,15 +259,18 @@ class App:
         self._players_post = _PlayerPost(self)
         # The one choice of the look. The paper look draws live: it takes no frames or scenes made ahead
         self._paper = getattr(settings, "look", "now") == "paper"
+        art_for = None
         if self._paper:
-            from timemachine.ui import paper  # inside: today's look never loads it or the drawing code behind it
+            # inside: today's look never loads them or the drawing code behind them
+            from timemachine.ui import paper, paper_art
+            art_for = paper_art.Chooser(settings, lambda: self._snap.artists, self._venue_of)
             renderer = paper.Front(renderer, builder, clock, self._venue_of, datetime.date.today,
                                    lambda: self.settings.visuals)  # asked each time: the menu changes it as we run
         self._poster = _Poster(renderer)
         self.controller = Controller(self._poster, clock, self.lookup, settings, tapes_of=self.tapes_of,
                                      pre_for=None if self._paper else self.pre_for, artists_of=self.artists_of,
                                      pre_ahead=None if self._paper else self.pre_ahead, tape_rows=self.tape_rows,
-                                     warm_for=None if self._paper else self.warm_scene,
+                                     warm_for=None if self._paper else self.warm_scene, art_for=art_for,
                                      facts_known=lambda iso: iso in self._facts, paper=self._paper)
         self.favorites = favorites
         if favorites is not None:

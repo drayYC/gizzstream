@@ -44,6 +44,7 @@ CLOSE_WAIT = 0.6 # a paused or stopped Spin waits this long for Closing, which a
 AMBIENT_STEP = 180.0  # a new ambient scene this often when no track change brought one
 MELT_GAP = 1.0  # a melt is 20 frames at 20 a second: the next one is posted no sooner after it, so none is cut
 CAPTION_SHOWN = 7.0  # the track name stays on ambient for this long
+PLAYED_SLACK = 5.0  # a position that moved as far as the clock did, within this, was played to and not sought to
 DIAL_WAIT = 3.0  # Loading or Collecting waits this long for the saved date's facts before the Dial opens without them
 TAPES_IDLE = 30.0  # the tape list closes after this long without input
 MENU_IDLE = 30.0  # so do the menu levels that wait for a choice
@@ -160,6 +161,11 @@ class Controller:
 
     `paper` is True for the paper look: it has its own menu, and its requests say in `data` what they show.
 
+    `art_for(view, titles, elapsed, step)` gives the `anim.Art` for a moment of a show: which scenes the
+    full-screen art may show. With it, `Spin`, `Landing`, `Opening` and `Ambient` carry the newest one in `data`.
+    It is asked again for a new song and for a new 3-minute part of one; while the art is on, only a part
+    that was reached by playing counts, not one that was sought to.
+
     The hold bar belongs to the controller: it calls `renderer.hold`, and `renderer.release` when the bar ends
     with nothing newer to show, so the app must not."""
 
@@ -169,8 +175,15 @@ class Controller:
 
     def __init__(self, renderer, clock, lookup, settings=None, today=datetime.date.today, tapes_of=None, rng=None,
                  pre_for=None, artists_of=None, pre_ahead=None, tape_rows=None, warm_for=None, facts_known=None,
-                 paper=False):
+                 paper=False, art_for=None):
         self.renderer, self.clock, self.lookup, self.today = renderer, clock, lookup, today
+        self.art_for = art_for
+        # The newest choice, and the show and track it was made for. `_art_open`: the art is on, or under a cover.
+        self._art_last, self._art_show, self._art_track, self._art_open = None, None, 0, False
+        self._art_count = 0  # the step of the newest choice; it only rises
+        # While the art is on: the last reading of the position (None when unknown) and the part it was in
+        self._art_mark, self._art_part = None, 0
+        self._art_after = float("-inf")  # a reading taken no later than this may still be the previous song's
         self._paper = paper  # before the first post below: the look is told once, and every request follows it
         self.pre_for, self.pre_ahead, self.warm_for = pre_for, pre_ahead, warm_for
         # iso -> True once the facts of that date are read; None opens the Dial at once, as a rig with no facts does
@@ -427,7 +440,9 @@ class Controller:
             self._dial_to_show()  # a tape picked from the list may be another artist's
             self._enter("playing")
             view = self._view(now)
-            self._post(Landing(view, self._pre("landing", view)))  # the track is known now: its text frames build
+            self._last_art = self._art(now)
+            # the track is known now: its text frames build
+            self._post(Landing(view, self._pre("landing", view), data=self._last_art))
             if self.visuals and not self._ambient_off:
                 self._ahead("opening", view)  # the record and the scene are built while the show plays
             self._last_view = view
@@ -660,6 +675,10 @@ class Controller:
         if state not in ("loading", "collecting"):
             self._dial_wait = None  # a notice, Wi-Fi setup or sleep that took the screen is not given the Dial back
         self._drop_want()  # every way out of ambient passes here
+        if state == "ambient":
+            self._art_open = True
+        elif state in ("playing", "paused", "dial", "travel"):  # every other screen is a cover: the art stays open
+            self._art_open = False
         self._n += 1
         self.state = state
         self.screen = f"{state}:{self._n}"
@@ -715,6 +734,7 @@ class Controller:
         self._chip, self._chip_until, self._seek_total = None, None, 0.0
         self.offline, self._known, self._last_pos, self._last_move = False, False, None, 0.0
         self._last_view, self._last_post, self._last_seek = None, 0.0, None
+        self._last_art = None
 
     def _emit(self, name, *args, counted=True):
         self._commands.append((name, *args))
@@ -972,18 +992,19 @@ class Controller:
         seek = None
         if self._chip is not None:
             seek = (self._seek_total, self._chip[0], self._chip[1])
-        last = self._last_view
+        last, art = self._last_view, self._art(now)
         if not bump and last is not None and seek == self._last_seek:
-            if view == last:
+            if view == last and art == self._last_art:
                 return
-            # Only the bar moved: once a second is enough for a bar.
+            # Only the bar or the choice of the art moved: once a second is enough for either.
             if now - self._last_post < 1.0 and replace(view, frac=0) == replace(last, frac=0):
                 return
-        self._last_view, self._last_post, self._last_seek = view, now, seek
+        self._last_view, self._last_post, self._last_seek, self._last_art = view, now, seek, art
         if self.state == "ambient":
-            self._post(Ambient(view, self._amb_step, now < self._caption_until, self._amb_scene, self._amb_warm))
+            self._post(Ambient(view, self._amb_step, now < self._caption_until, self._amb_scene, self._amb_warm,
+                               data=art))
         else:
-            self._post(Spin(view, state=self.play_state, seek=seek))
+            self._post(Spin(view, state=self.play_state, seek=seek, data=art))
 
     def _step_play(self, now):
         if not self.tape:
@@ -1002,6 +1023,7 @@ class Controller:
             self.offline = True
         if self._chip is not None and now >= self._chip_until:
             self._chip, self._seek_total = None, 0.0
+        self._art(now)  # on every screen, so a song or a part that passes under a cover is followed
         if self.state == "ambient":
             self._step_ambient(now)
         if self.state in ("playing", "paused", "ambient"):
@@ -1321,14 +1343,69 @@ class Controller:
         # The Opening hands over to the home scene, which counts as a melt: no step comes in its first second.
         self._amb_scene, self._amb_warm, self._amb_count, self._amb_melt = "", None, 0, now
         self._last_view, self._last_post = view, now
-        self._post(Opening(view, self._pre("opening", view)))
-        self._post(Ambient(view, 0))
+        self._last_art = art = self._art(now, opening=True)
+        self._post(Opening(view, self._pre("opening", view), data=art))
+        self._post(Ambient(view, 0, data=art))
 
     def _post_ambient(self, now, caption, knob=False):
         view = self._view(now)
-        self._last_view, self._last_post = view, now
+        self._last_view, self._last_post, self._last_art = view, now, self._art(now)
         self._caption_until = now + CAPTION_SHOWN if caption else 0.0
-        self._post(Ambient(view, self._amb_step, caption, self._amb_scene, self._amb_warm), knob=knob)
+        self._post(Ambient(view, self._amb_step, caption, self._amb_scene, self._amb_warm, data=self._last_art),
+                   knob=knob)
+
+    # ---- The choice of the full-screen art: which song, part and position it was made for
+
+    def _art(self, now, opening=False):
+        """The `anim.Art` for what plays now, chosen again when it is due. None without `art_for`, and while the
+        art is off. A call costs nothing and changes nothing when no song, part or reading is new."""
+        if self.art_for is None or self.tape is None or not self.visuals or self._ambient_off:
+            return None
+        show = (self.tape.collection, self.tape.date)
+        reading = self._art_reading()
+        if opening or self._art_last is None or show != self._art_show:
+            self._choose(now, show, reading)
+        elif self._art_open:
+            if self.track != self._art_track:
+                self._choose_new_song(now, show)
+            elif reading is None:
+                self._art_mark = None  # when it is known again, that counts as a seek
+            else:
+                pos, read_at = reading
+                part = int(pos // AMBIENT_STEP)
+                mark = self._art_mark
+                played = mark is not None and abs((pos - mark[0]) - (read_at - mark[1])) <= PLAYED_SLACK
+                higher = part > self._art_part
+                self._art_mark, self._art_part = reading, part
+                if played and higher:
+                    self._choose(now, show, reading)
+        elif self.play_state == "play":  # paused or stopped keeps the last choice
+            if self.track != self._art_track:
+                self._choose_new_song(now, show)
+            elif reading is not None and int(reading[0] // AMBIENT_STEP) != self._art_last.part[1]:
+                self._choose(now, show, reading)
+        return self._art_last
+
+    def _art_reading(self):
+        """`(position, when it was read)`, or None while the position is not known to be this track's: paused,
+        stalled, unread, with a command or a skip still under way, or read before the track came."""
+        if (self.play_state != "play" or not self._known or self.offline or self.busy or self._burst is not None
+                or self._player_track not in (None, self.track) or self._read_at <= self._art_after):
+            return None
+        return self._pos, self._read_at
+
+    def _choose_new_song(self, now, show):
+        """A new song starts at second 0: a position read by now may still be the old song's."""
+        self._art_after = now
+        self._choose(now, show, None)
+
+    def _choose(self, now, show, reading):
+        """Ask for a choice at the position of `reading`, at second 0 when there is none."""
+        elapsed = 0.0 if reading is None else max(0.0, reading[0])
+        self._art_count += 1
+        self._art_last = self.art_for(self._view(now), self.tape.titles, elapsed, self._art_count)
+        self._art_show, self._art_track = show, self.track
+        self._art_mark, self._art_part = reading, int(elapsed // AMBIENT_STEP)
 
     def _drop_want(self):
         """Forget the scene being made. Its holder is cancelled: nothing has posted it, so no renderer can hold it."""
