@@ -2292,3 +2292,9 @@ def test_r22_the_art_switched_on_while_the_box_runs_gets_its_rose(tmp_path):
     assert playing_for(2.0) == ["dial"]
     app._do_visuals(True)  # what ui-menu runs for the VISUALS row
     assert playing_for(0.1) == ["dial", "rose"]
+
+
+def test_r27_the_docs_say_what_draws_the_paper_look():
+    text = (ROOT / "docs" / "UI.md").read_text()
+    assert "ui/paper.py" in text
+    assert "No request calls it yet" not in text

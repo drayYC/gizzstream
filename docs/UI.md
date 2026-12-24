@@ -14,8 +14,8 @@ the board, the archive and the players, and the menus. Two classic files changed
 In `timemachine/controls.py`, `_getfontsize` can now measure text that has a line break, where a newer `raqm` text
 layout refused to, and the panel flags come from `screen_flags` in `display.py`. Fonts, sizes and drawing are the same.
 The new UI landed as six builds (GZ-D-021); the sixth added the menus and made `gizz` the default. A later build added
-19 scenes, colors by era and a smarter choice of the next ambient scene. A new look, "Paper Moon", is being built
-beside this one; see "The paper look".
+19 scenes, colors by era and a smarter choice of the next ambient scene. A new look, "Paper Moon", stands beside
+this one and is off by default; see "The paper look".
 
 Everything is a pixel-exact port of the design package in `plans/ui-engine/design/` (`gizz_viz.py` and part of
 `gizz_ui.py`). Where code and the design differ on a pixel, the design wins (GZ-D-025). The 19 later scenes are a port
@@ -42,6 +42,7 @@ The package is `timemachine/ui/` (GZ-D-022).
 | `display.py` | The panel: pushing pictures in blocks, the backlight, the screen flags. | exists |
 | `render.py` | The renderer: one thread that draws; in today's look it also pushes and fades the light. | exists |
 | `push.py` | The paper look's way of sending: `PaperRenderer` draws while the thread `ui-push` sends. | exists |
+| `paper.py` | The paper look's screens: turns the app's posts into pictures drawn by `papermoon/`. | exists |
 | `papermoon/` | The drawing code of the paper look. See "The paper look". | exists |
 | `anim.py` | The requests the renderer takes, and the animation each one runs. | exists |
 | `app.py` | The program for `UI: gizz`: the threads and the wiring. | exists |
@@ -65,7 +66,8 @@ libraries load when `main` runs. Nothing in the package imports `livemusic`, whi
 The one link back from `viz` to `scenes` is made inside `show_scenes` and `make_scene`, so there is no import circle.
 `scenes` imports `artpack` inside the methods that need it, so importing `scenes` opens no image. `overlay` imports
 `artpack` and `viz`; `anim` and `settings` import `overlay`. Importing `overlay` converts nothing.
-`push.py` and `papermoon/` are loaded only in the paper look (and by `tools/ui_demo.py --look paper`).
+`push.py`, `paper.py` and `papermoon/` are loaded only in the paper look. `tools/ui_demo.py --look paper` loads
+`push.py` too: it sends today's screens the paper way.
 
 ## Bands
 
@@ -605,11 +607,15 @@ In the paper look:
 `anim.Frame` can carry `packed`: a (128, 160) array of 16-bit RGB565 pixels, in either byte order. It is sent bit for
 bit, with no dither, in both ways of sending. It goes as one whole push, and `image` is ignored and may be `None`. The
 renderer keeps a copy of the array. Under the hold bar only the pixels the bar changes are dithered. An array of
-another shape or type is a drawing error (`ValueError`). No request makes a packed frame yet.
+another shape or type is a drawing error (`ValueError`). The paper look's screens make such frames (see "The paper
+look"); today's requests make none.
 
 ### The requests
 
 A request is a frozen, cheap object. Build it on any thread. The renderer makes the scene and draws on its own thread.
+
+The table is today's look. In the paper look the app posts the same requests, and some of them are drawn another way
+(see "The paper look").
 
 | Request | Shows |
 | --- | --- |
@@ -650,6 +656,8 @@ so it ends the bar. The app must not post progress while a button is held.
 Over a spinning record the bar and the spin box are both pushed. `hold()` while the box sleeps is dropped. `sleep()`
 ends a bar.
 
+Today's bar is 17 rows high. Over a screen of the paper look it is a strip of paper, 24 rows high.
+
 ### Sleep and wake
 
 `sleep()` fades the light out over 0.6 s, then draws nothing. A post while the box sleeps is kept and not drawn.
@@ -662,6 +670,9 @@ When the kind of request changes and `knob=False`, three blends at 1/4, 2/4 and 
 starts. A crossfade runs on posts only, never on a hand-over from one request to the next. It does not run for
 `Landing`, `Opening`, `Closing`, `ShutDown` and `Collecting`, which have their own way in, nor after `wake()`, nor when there is no
 earlier picture. The blends are not counted in the numbers or the slow-scene guard.
+
+All screens of the paper look are one kind of request, so there is no crossfade between two of them. A change between
+a screen of the paper look and one of today's fades by the rules above.
 
 ### Frame rate
 
@@ -680,7 +691,8 @@ There are three tiers: 20, 15 and 10 frames a second. The paper look has its own
 Each change logs one INFO line: `Frame rate now N a second (frames took N ms on average)`.
 
 `on_slow_scene` fires once per scene shown when `Ambient` or `Travel` average under 12 pushed frames a second over 5 s.
-It is off when `fps_cap` is under 12.
+It is off when `fps_cap` is under 12. In the paper look only the full-screen picture (`Ambient`) is watched, and only
+once it has opened.
 
 `stats()` returns the tier and, per animation name, `frames`, `fps`, `draw_avg_ms`, `draw_worst_ms`, `push_avg_ms`,
 `push_worst_ms` and `tier`. The same values are logged at DEBUG when an animation ends.
@@ -688,12 +700,13 @@ It is off when `fps_cap` is under 12.
 **In the paper look** (GZ-D-050) the tiers are 30, 20, 15 and 10. The cost of a frame is the longer of draw and push,
 because the two run side by side. Down when the average is over 31, 45 or 60 ms; up when it is at or under 26, 38 or
 52 ms. The windows are the same 2 s and 5 s. The top is `paper_fps`; `fps_cap` does not count. A request never runs
-faster than its own rate, and today's requests run at 20, so they stay at 20 frames a second here too.
+faster than its own rate. Today's requests run at 20, so they stay at 20 frames a second here too. The screens of the
+paper look run at 30, and all of them move the tier, the landing, the opening and the closing too.
 
 ### What is pushed
 
-The paper look always sends the whole picture. The rules below are about today's look, and in the paper look about
-what is drawn into the canvas.
+The paper look always sends the whole picture. The rules below are about today's look. In the paper look they are
+about what today's screens draw into the canvas; a picture of a paper screen is finished and goes as it is.
 
 The first push always covers the whole picture. On a psychedelic panel one black block goes first. After that only
 what changed is pushed.
@@ -966,14 +979,14 @@ handler returns in a few milliseconds even when the player is stuck.
 
 | Thread | Does |
 | --- | --- |
-| `ui-app` | Reads the input queue (50 ms timeout) and the inbox of the workers, runs `Controller.handle` and `step`, posts to the renderer. An error logs one line and calls `os._exit(1)`, so systemd restarts the program. The main thread waits on it |
+| `ui-app` | Reads the input queue (50 ms timeout) and the inbox of the workers, runs `Controller.handle` and `step`, posts to the renderer. In the paper look a post also goes through `paper.Front`, which queues a message for the scene. An error logs one line and calls `os._exit(1)`, so systemd restarts the program. The main thread waits on it |
 | `ui-player` | Runs every player call in order, reads the position every 1 s when idle, and does the archive reads under `archive_lock`. The menus add `switch`, `artist`, `halt` and `power` |
 | `ui-menu` | The menus' slow work, in its own queue: speaker discovery, the Info reads, the update check, the Visuals save |
 | `ui-loader` | Waits for an address, loads the archive with a progress callback, builds the Dial snapshot and the date model, wires the knobs and input, starts the updater and the refresh, then ends |
 | `ui-refresh` | Once after the archive loads: refreshes the downloaded show lists in the background and swaps them in while no show plays, then ends. A failure is logged and the old lists stay |
-| `ui-renderer` | The renderer. `on_slow_scene` only puts a message in the inbox. In the paper look it draws and does not touch the panel |
+| `ui-renderer` | The renderer. `on_slow_scene` only puts a message in the inbox. In the paper look it takes the scene's messages and draws, and does not touch the panel |
 | `ui-push` | Paper look only: sends the pictures to the panel and works the light |
-| `ui-prebuild` | Builds the pre-built frames, one at a time, and makes and warms the next ambient scene and the band's art pack (`ArtWarm`) |
+| `ui-prebuild` | Builds the pre-built frames, one at a time, and makes and warms the next ambient scene and the band's art pack (`ArtWarm`). In the paper look it does none of that: it makes the paper look's stage, Dial, full-screen picture and postmark ahead |
 | `wifi-setup`, `wifi-web` | The Wi-Fi setup machine (menu start; at boot it runs on `ui-loader`) and the phone page's server. They post `("wifi", ...)` messages and never draw; see "The phone page: adding a page" |
 | `ui-input-tick` | The input model's timer |
 | `fav-copier`, `fav-probe`, `fav-server`, `fav-server-request` | Favorites: the copy, the check of archive.org, and the file server for a room; see `docs/ARCHITECTURE.md` |
@@ -983,6 +996,8 @@ thread's hold alone) and no screen. New shows reach the Dial when the update end
 skips wait for it.
 
 ### Pre-built transitions
+
+This is today's look only; the paper look builds none of it.
 
 These frames are built ahead, as panel bytes: `Landing` 4 to 15, `Opening` 0 to 21 and `Closing` 3 to 11. `Landing`
 0 to 3 and `Closing` 0 to 2 blend the panel's last picture, so they are drawn live. Every pushed frame equals the live
@@ -1061,13 +1076,87 @@ new version fails to start, the box rolls back and shows `Rolled back` once.
 "Paper Moon" is the new look of the screen: a cut-paper stage with one lamp behind it. Its design is
 `plans/paper-engine/design/SPEC-OVERHAUL.md`, whose rulings are `OV-1` to `OV-54`.
 
-**What exists so far.** The engine, the drawing code and the switch. No screen of the paper look is shown: with `look`
-set to `paper` the box shows today's screens, sent the paper way ("Two ways of sending").
+**Where it stands.** With `look` set to `paper`, the Dial, the flight to a show, the landing, Playing and one
+full-screen picture, the rose, are drawn in the paper look. Menus and messages keep today's look, and so do the boot
+screen and Wi-Fi setup. The default stays `now`. The owner has not checked the paper look on a real box.
 
-- `timemachine/ui/papermoon/` is the drawing code, 29 modules. No request calls it yet. `gel`, `palette` and `eras`
-  from `ui.json` choose its colors; `accent` is read and not used there (OV-16).
+- `timemachine/ui/paper.py` decides what each post of the app shows. `timemachine/ui/papermoon/`, 29 modules, draws
+  it. `gel`, `palette` and `eras` from `ui.json` choose its colors; `accent` is read and not used there (OV-16).
 - At start, in the paper look, the app sets the interpreter's switch interval to 0.5 ms. After the archive has loaded
   it collects garbage once and freezes what lives (`push.freeze_memory`).
+
+### Who does what
+
+- **`Front`** (on `ui-app`) stands where the app's renderer was. It turns the posts in the table below into a
+  `Screen` request and queues a message for each. Every other request goes on to the renderer unchanged. `App` builds
+  it only in the paper look, and gives it no pre-built frames to ask for.
+- **The queue.** The renderer keeps only the newest request. The queue keeps every message, so no knob turn and no
+  landing is lost: 30 Dial posts in one round are 30 turns. A request of today's look, or sleep, empties it and tells
+  the scene to forget what is on. While the box sleeps only the newest message is kept.
+- **`Scene`** (on `ui-renderer`) is what is on screen. A `Screen`'s run takes the messages, draws, and returns the
+  picture as finished 16-bit pixels. The two threads share the queue and one reference, the stage on show.
+- **Jobs** (on `ui-prebuild`) make the slow things. The renderer looks whether one is finished and never waits.
+
+| Request | Message | What follows by itself |
+| --- | --- | --- |
+| `Dial` | dial | |
+| `Travel`, `RandomTrip` | flight | |
+| `Landing` | landing | `Spin` |
+| `Spin` | playing | |
+| `Opening`, `Ambient` | art | `Ambient` after `Opening` |
+| `Closing` | closing | `Spin` |
+| `Static` with `about` set, after one of the above | saving | |
+| any other | none: the renderer gets it as it is | as it is |
+
+**Names.** A paper screen keeps the name of the request it came from (GZ-D-052), so the healthy-start mark, the
+slow-scene guard and `stats()` work as before.
+
+The scene reads the clock itself and does not count frames, so a slow box shows fewer pictures of the same move. A
+picture that will not change any more ends its run, and nothing is drawn or sent until the next post. An error in
+drawing forgets what is on; the next post starts afresh.
+
+### The screens
+
+- **Dial.** The date turns with the knobs. The venue shows at once when it is already known. A small moon shows when
+  another show plays.
+- **Flight and landing.** The street falls away from the Dial that was on. The landing starts when the sound is ready
+  and the stage of the show is made, 5 s later at the latest. It hands over to Playing without a cut. If the show is
+  paused, stopped, over or being sought, Playing comes on at once.
+- **Playing.** Pause lowers the lamp, stop and the end put it out, and a sign says which. When nothing moves any more,
+  nothing is drawn. A new stage (another show, speaker, "saved" or recording kind) is made aside; the old picture stays
+  for 1 s at most.
+- **Saving.** The notice and the hint come over Playing or the Dial, with the show's postmark. The postmark is cut
+  ahead while YEAR is held. If it is not ready, the notice comes without it and the heart still appears.
+- **The full-screen picture** is the rose, whatever scene the controller names. It opens out of the record and closes
+  back into it. The song's name rises when the song changes. Playing stays on until the rose is made, and stays if it
+  cannot be made. With Visuals off no rose is made.
+- **Hold bar.** A strip of paper over the picture, 24 rows high.
+
+Made ahead on `ui-prebuild`: the stage during a flight, and a new stage for Playing; the Dial of the playing show and
+then the rose, after 1.2 s of Playing; the postmark while YEAR is held. Nothing is made at load.
+
+### The line in the log
+
+While the picture moves, the paper look logs one line a minute:
+
+```text
+paper: Ambient 29.9 a second, 3 late, slowest 48 ms
+```
+
+- `Ambient` is the name of the screen on when the line is written.
+- `29.9 a second` is the pictures of that minute over its length.
+- `3 late` counts the picture numbers passed over. At a lower tier, and with `--fps 20`, the pictures left out by
+  design count too, so read the rate.
+- `slowest 48 ms` is the longest time between two pictures.
+
+A still picture, sleep or a screen of today's look ends the count with no line.
+
+To watch a box, run this on it until Ctrl+C. It prints the line, the temperature and the program's memory once a
+minute. Put `sudo` before `journalctl` if no line comes after two minutes of motion.
+
+```text
+while sleep 60; do journalctl -u timemachine --since=-70s -o cat --no-pager | grep ' paper: ' | tail -n 1; vcgencmd measure_temp; grep VmRSS /proc/$(systemctl show -p MainPID --value timemachine)/status; done
+```
 
 ### Switching it on
 
@@ -1110,6 +1199,12 @@ In `tools/papermoon/`:
 - **GZ-D-051.** OV-49 is corrected: the switch interval is set in `app.main`, before the loader starts, and the memory
   is collected and frozen once, after the first load, on `ui-loader` and not on the threads that draw, send or take
   input.
+- **GZ-D-052.** The names stay. The paper look's runs count under today's names (`Dial`, `Travel`, `RandomTrip`,
+  `Landing`, `Spin`, `Opening`, `Ambient`, `Closing`), so the healthy-start mark, the slow-scene guard and `stats()`
+  keep working.
+- **GZ-D-057.** The paper look sits between the app and the renderer, as `paper.Front`, and the renderer is not
+  taught the screens. A queue of messages goes beside the renderer's one request slot, because the slot keeps only the
+  newest post and no turn or landing may be lost.
 
 ## The menus
 

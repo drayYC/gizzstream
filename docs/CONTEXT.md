@@ -33,7 +33,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - **Artist list**: the list shipped with the program (`timemachine/metadata/artists.json`) of the artists every box offers. An artist is found on archive.org by collection, by phish.in, or by the performer's name (Jerry Garcia Band, Osees, Gov't Mule).
 - **Set break**: the pause between sets. The box plays silence there. On Sonos it is skipped. Encore, location and record-flip breaks work the same way.
 - **Staged date**: the date the knobs are set to. Select loads and plays it.
-- **Playing date** (or selected date): the date of the loaded show. After 20 s without a turn, the screen shows it again in place of the staged date.
+- **Playing date** (or selected date): the date of the loaded show. After 30 s without a turn, the screen shows it again in place of the staged date (20 s on the classic screen).
 - **Today in history**: pressing the Year knob moves to today's month and day, then to the next year with a show.
 - **78 rpm mode**: upstream's second app, which plays old 78 rpm records by decade. Not maintained here.
 - **This day**: the shows any band gave on today's month and day, in any year.
@@ -61,7 +61,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 
 - Calibration and the options-page services are not adapted. Wi-Fi setup exists only on the new screen (a box with no network makes its own Wi-Fi, and you pick your network from a phone); the classic screen has none. The owner has not yet checked it on a real box.
 - The Power button showing the Restart / Shut down confirm.
-- The screens of "Paper Moon", the next look. The box has its drawing code and the switch (`tools/ui_look.py`); with the switch on it still shows today's screens.
+- "Paper Moon" in menus and messages: they keep today's look. The paper look also has only one full-screen picture, a rose, in place of the art scenes.
 
 ## New screen: design intent
 
@@ -74,3 +74,4 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - The new screen is the default. The classic screen stays as a choice, for at least one release. The option `UI` chooses between them.
 - Full design: `plans/ui-engine/design/`. The design code decides pixels; the written spec decides behaviour.
 - "Paper Moon" is the chosen new look: a cut-paper stage with one lamp behind it. Its design is `plans/paper-engine/design/`. The points above describe today's look.
+- A box shows "Paper Moon" only when its owner switches it on (`tools/ui_look.py`); today's look stays the default. Switched on, it draws the date knobs' screen, the way to a show, the playing screen and the rose. The owner has not yet checked this on a real box.
