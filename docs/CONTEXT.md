@@ -61,7 +61,6 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 
 - Calibration and the options-page services are not adapted. Wi-Fi setup exists only on the new screen (a box with no network makes its own Wi-Fi, and you pick your network from a phone); the classic screen has none. The owner has not yet checked it on a real box.
 - The Power button showing the Restart / Shut down confirm.
-- "Paper Moon" has only one full-screen picture, a rose, in place of the art scenes.
 
 ## New screen: design intent
 
@@ -74,4 +73,4 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - The new screen is the default. The classic screen stays as a choice, for at least one release. The option `UI` chooses between them.
 - Full design: `plans/ui-engine/design/`. The design code decides pixels; the written spec decides behaviour.
 - "Paper Moon" is the chosen new look: a cut-paper stage with one lamp behind it. Its design is `plans/paper-engine/design/`. The points above describe today's look.
-- A box shows "Paper Moon" only when its owner switches it on (`tools/ui_look.py`); today's look stays the default. Switched on, it draws the date knobs' screen, the way to a show, the playing screen, the rose, the menus and the messages. Its menu is shorter: ten rows, with Visuals, Wi-Fi, Info, Update, Restart and Shut down under Settings. The owner has not yet checked this on a real box.
+- A box shows "Paper Moon" only when its owner switches it on (`tools/ui_look.py`); today's look stays the default. Switched on, it draws the date knobs' screen, the way to a show, the playing screen, sixteen art scenes of its own, the menus and the messages. A scene that runs too slowly is left out until the next start, and the third such scene turns the art off. Its menu is shorter: ten rows, with Visuals, Wi-Fi, Info, Update, Restart and Shut down under Settings. The owner has not yet checked this on a real box.

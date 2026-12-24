@@ -7,6 +7,7 @@ import datetime
 import gc
 import json
 import pathlib
+import re
 import shutil
 import sys
 import threading
@@ -31,6 +32,7 @@ from .test_paper_engine import levels, no_ui_thread_left  # noqa: F401  the guar
 from .test_paper_stage import (BAND, DESIGN, Desk, FIRST, GD, PHISH, box_on_dial, closing_frame, kinds_of,
                                landed_box, look, looks_app, names_of, one_evening, pick, playing_desk, rose_on, same,
                                shows, unslept)  # noqa: F401  `unslept` is a fixture
+from .test_paper_stage import test_r27_the_docs_table_of_requests_is_the_code_s as the_table_is_the_code_s
 from .test_ui_app import (FLOW_DATES, SavedArchive, SavedPlayer, SavedTape, fl_adapters, flow_tape, make_app,
                           saved_archive)
 from .ui_fakes import AppClock, MENU_TITLES, MenuRig, RecordingRenderer
@@ -2152,3 +2154,50 @@ def test_r28_after_an_error_pack_for_and_the_preview_are_as_before(tool, tmp_pat
 def test_r28_a_look_of_neither_name_is_a_bad_command_line(tool, tmp_path, capsys):
     assert tool.main(["sheet", str(tmp_path), str(tmp_path / "s.png"), "--look", "old"]) == 2
     assert "--look" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- the docs
+ROOT = pathlib.Path(__file__).parents[1]
+
+
+def doc(name, heading=None):
+    """A file of the repo as one line, or the part of it under `heading`, up to the next heading of its level."""
+    text = (ROOT / name).read_text(encoding="utf-8")
+    if heading:
+        level = len(heading) - len(heading.lstrip("#"))
+        text = re.split(r"\n#{2,%d} " % level, text.split("\n" + heading + "\n")[1])[0]
+    return " ".join(text.split())
+
+
+def test_r29_the_docs_table_of_requests_is_the_code_s():
+    the_table_is_the_code_s()
+    fields = [request for request in (Spin, Landing, Opening, Ambient)
+              if "data" in {f.name for f in dataclasses.fields(request)}]
+    assert len(fields) == 4
+    said = "`Spin`, `Landing`, `Opening` and `Ambient` carry a field `data` too"
+    assert said in doc("docs/UI.md", "## The paper look")
+
+
+@pytest.mark.parametrize("heading, words", [
+    ("## Adding a scene", ["program.SCENES", "program.NAMES", "scenes.PAPER_ONLY", "poured paint"]),
+    ("### Overrides", ["`%s`" % name for name in scenes.PAPER_ONLY + BOTH]),
+    ("## Art packs", ["sheet <root> <out.png> [--look now|paper]"]),
+    ("### The full-screen art", list(program.NAMES.values()) + ["`paper_art.Chooser`", "left out"]),
+], ids=["adding", "overrides", "packs", "art"])
+def test_r29_the_docs_have_the_sections(heading, words):
+    section = doc("docs/UI.md", heading).lower()
+    assert [word for word in words if word.lower() not in section] == []
+
+
+def test_r29_the_docs_keep_the_decisions_and_the_change():
+    decided = (ROOT / "docs" / "UI.md").read_text(encoding="utf-8")
+    for number in (54, 62, 63, 64):
+        assert "\n- **GZ-D-%03d.** " % number in decided
+    assert "### 2026-12-24 paper-scenes" in (ROOT / "agents" / "IMPLEMENTATION.md").read_text(encoding="utf-8")
+
+
+def test_r29_the_code_map_names_the_new_files():
+    assert "| `paper_art.py` |" in doc("docs/UI.md")
+    listed = (ROOT / "docs" / "CODEMAP.md").read_text(encoding="utf-8")
+    for name in ("paper_art.py", "test_paper_scenes.py", "test_paper_scenes_long.py"):
+        assert "\n- `%s`: " % name in listed

@@ -15,6 +15,12 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
 
+### 2026-12-24 paper-scenes
+
+With `"look": "paper"` the full-screen art is now sixteen scenes of its own, not only the rose. `ui/paper_art.py` chooses them for a show and a song, `ui-prebuild` makes them behind what the controls need, and the record opens onto the next one. A scene that runs too slowly is left out until the next start, and the third turns the art off. A band's `scenes` and `cues` in `ui.json` take the names of either look, and `tools/art_pack.py sheet` draws the paper look unless given `--look now`. Today's look is unchanged, and the default stays `now`.
+
+The owner's checks on a real box are still to do. Details: `plans/paper-scenes/` (decisions GZ-D-054, GZ-D-062 to GZ-D-064).
+
 ### 2026-12-24 paper-lists
 
 With `"look": "paper"` every list, question and message is now drawn in the paper look, over a screen that is kept under it, and the menu has ten rows and a Settings level. Requests carry what they say as `data`; `ui/paper_lists.py` draws it, and a list that fails is shown in today's picture. Restart goes dark there, as Shut down does. Today's look is unchanged, and the default stays `now`.
