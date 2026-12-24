@@ -45,6 +45,9 @@ STANDING = {"pause": ("Paused", None), "stop": ("Stopped", "PLAY starts over"),
 STAGE = ("code", "band", "date", "venue", "kind", "room", "flac", "saved", "part")  # what `adapter.same_stage` compares
 STAGE_LATE = 1.0  # seconds the stage on show stays at most while the next one is made aside
 SETTLED = -math.inf  # since when a lamp or a sign that did not have to move has been as it is
+# Seconds of flight before the stage of the show is made: the street falls away in them, a move that gets the box to itself
+FLIGHT_ALONE = 0.45
+LANDING_LATE = 5.0  # seconds the flight waits at most for that stage, once the sound is ready
 
 _DROP = object()  # in the queue: forget what is on before taking what follows
 
@@ -85,6 +88,13 @@ def _on_stage(view, night):
 def _made_stage(view):
     night = adapter.stage(view)
     playing(night, 0.0)  # its town, its sign and its words are drawn with it, off the renderer's thread
+    return night
+
+
+def _prepared(view, night):
+    """The Night of a landing with every piece of it drawn, off the renderer's thread. `night` None: a new one."""
+    night = night or adapter.stage(view)
+    trip.Trip(night).prepare()  # it draws on the Night's own shelf, where the flight's Trip finds the pieces
     return night
 
 
@@ -201,6 +211,10 @@ class Part:
     def picture(self, now):
         raise NotImplementedError
 
+    def current(self, now):
+        """The part that draws at `now`: one that has run out puts the next one on."""
+        return self
+
     def cancel(self):
         """The part goes: cancel the jobs it asked for."""
 
@@ -276,6 +290,107 @@ class DialPart(Part):
         image = self.dialer.frame(dt, now=self._moon, **self._words)
         self.night = self.dialer.now["st"]
         return image
+
+
+class FlightPart(Part):
+    """The way to a show, as one `trip.Trip`: the flight while the show is loaded, then the landing on its stage.
+    Its frames are twentieths of a second by the clock, so it is as long on a slow box as on a fast one."""
+
+    kind = "flight"
+    moving = True
+
+    def __init__(self, scene, view, days=(), counts=None, label=None):
+        self.scene, self.start = scene, scene.clock()
+        self.of = view.code, view.date  # the show the flight is to
+        self.view = view  # what the flight was started with, then what the landing says
+        self.latest = view  # the last thing said of the show
+        self.trip = trip.Trip(adapter.stage(view), scene.today().year, days, counts, label)
+        self.night = self.trip.st
+        self.landed = None  # when the sound was ready: the time of the first landing post
+        self.land = None  # the frame the landing starts at
+        self._down = False  # the stage of the landing is on
+        self._job = self._asked = None  # the stage being made aside, and the view it is for
+
+    def landing(self, view, at):
+        """The sound is ready and the whole view of the show is known."""
+        if self.landed is None:
+            self.landed = at
+        self.view = view
+        self.say(view)
+        if self.land is None:  # later, a stage made aside would come too late for the landing
+            self._ask()
+
+    def say(self, view):
+        """`view` says more of the show: what needs no other stage goes on at once, the rest with Playing."""
+        self.latest = view
+        if self._down:
+            self._put_words()
+
+    def cut(self, view, state="play", seek=None):
+        """Playing comes on at once, without the landing."""
+        job = self._job
+        ready = job is not None and job.finished.is_set() and not job.failed and adapter.same_stage(self._asked, view)
+        self.scene.play(_on_stage(view, job.result if ready else self.trip.st), state, seek)
+
+    def cancel(self):
+        if self._job is not None:
+            self._job.cancel()
+
+    def _ask(self):
+        """Have the stage of `view` made aside, unless the job that is out is for it."""
+        if self._job is not None:
+            if adapter.same_stage(self._asked, self.view):
+                return
+            self._job.cancel()
+        night = self.trip.st if adapter.same_stage(self.trip.st.v, self.view) else None
+        self._job, self._asked = Job("stage", functools.partial(_prepared, self.view, night)), self.view
+        self.scene.builder.queue(self._job)
+
+    def _come_down(self):
+        """The landing's stage takes over from the flight's. When the job for it is late or has failed, it is made
+        here, and its pieces are drawn as the landing comes to them."""
+        job = self._job
+        ready = job.finished.is_set() and not job.failed
+        night = job.result if ready else self.trip.st
+        if not adapter.same_stage(night.v, self.view):
+            night = adapter.stage(self.view)
+        self.trip.st = self.night = night
+        self._down = True
+        self._put_words()
+
+    def _put_words(self):
+        night = self.trip.st
+        view = self.latest if adapter.same_stage(night.v, self.latest) else self.view
+        if view == night.v or not adapter.same_stage(night.v, view):
+            return
+        night.v = view
+        # What is kept under a key that does not name all of the view. Only these: the pieces of the landing stay.
+        for key in [key for key in list(night.shelf.have) if key[0] in ("words", "name")]:
+            night.shelf.have.pop(key, None)
+
+    def _frames(self, now):
+        return (now - self.start) * 20
+
+    def current(self, now):
+        if self.land is None or self._frames(now) < trip.Trip.length(self.land):
+            return self
+        if not self._down:
+            self._come_down()
+        # The record and the weather go on from where the landing has them: they have turned since the flight began
+        self.scene.play(self.trip.st, t0=self.start)
+        self.scene.part.update(self.latest, "play", None)
+        return self.scene.part
+
+    def picture(self, now):
+        i = self._frames(now)
+        if self._job is None and now - self.start >= FLIGHT_ALONE:
+            self._ask()
+        if self.land is None and self.landed is not None:
+            if self._job.finished.is_set() or now - self.landed >= LANDING_LATE:
+                self.land = max(trip.SHORT, i)
+        if not self._down and self.land is not None and i >= self.land:
+            self._come_down()
+        return self.trip.frame(i, self.land)
 
 
 class PlayingPart(Part):
@@ -495,17 +610,36 @@ class Scene:
 
     def _to_flight(self, message):
         """The flight to another date: a Travel, or a RandomTrip."""
-        raise NotImplementedError("the paper look's flight")
+        view = view_of(message.request.show)
+        part = self.part
+        if part is not None and part.kind == "flight" and part.of == (view.code, view.date):
+            return
+        days, counts = (), None  # the street is the Dial's that is on
+        if part is not None and part.kind == "dial":
+            days, counts = part.dialer.s.lit, part.dialer.s.counts
+        label = "Random show" if isinstance(message.request, anim.RandomTrip) else None
+        self._bring(FlightPart(self, view, days, counts, label))
 
     def _to_landing(self, message):
-        """The flight comes down on its show."""
-        raise NotImplementedError("the paper look's landing")
+        """The flight comes down on its show. With no flight to it on, one starts that has no street."""
+        view = view_of(message.request.show)
+        part = self.part
+        if part is None or part.kind != "flight" or part.of != (view.code, view.date):
+            part = FlightPart(self, view)
+            self._bring(part)
+        part.landing(view, message.at)
 
     def _to_playing(self, message):
         """Playing, in any of its states."""
         request = message.request
         view = view_of(request.show)
-        if self.part is None or self.part.kind != "playing":
+        part = self.part
+        if part is not None and part.kind == "flight" and part.of == (view.code, view.date):
+            if part.landed is not None and request.state == "play" and not request.seek:
+                part.say(view)  # the landing goes on
+            else:
+                part.cut(view, request.state, request.seek)
+        elif part is None or part.kind != "playing":
             self.play(_on_stage(view, self.kept_night), request.state, request.seek)
         else:
             self.part.update(view, request.state, request.seek)
@@ -549,8 +683,9 @@ class Scene:
     def draw(self):
         """One picture of what is on, as the panel takes it, and the part it is of."""
         try:
-            part = self.part
-            self.picture = part.picture(self.clock())
+            now = self.clock()
+            part = self.part.current(now)
+            self.picture = part.picture(now)
             self.night = part.night
             return core.to565(self.picture), part
         except Exception:

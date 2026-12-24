@@ -21,6 +21,7 @@ from timemachine.ui import render as render_mod
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Closing, Dial, Landing, Opening, RandomTrip, Spin, Static, Travel
 from timemachine.ui.papermoon import core
+from timemachine.ui.papermoon.playing import playing
 from timemachine.ui.screens import ShowView
 
 from . import ui_samples
@@ -794,9 +795,9 @@ def test_r25_the_move_ends_its_run_and_what_follows_takes_nothing(stage, applied
 
 def test_r25_a_part_that_is_not_there_yet_is_a_drawing_error():
     stage = Paper()
-    stage.front.post(Travel(show_of(1), 1968))
+    stage.front.post(Ambient(show_of(1)))
     stage.run()
-    assert [(name, type(error)) for name, error in stage.g.problems] == [("Travel", NotImplementedError)]
+    assert [(name, type(error)) for name, error in stage.g.problems] == [("Ambient", NotImplementedError)]
 
 
 def minute_lines(caplog):
@@ -1470,3 +1471,269 @@ def test_r25_playing_comes_back_on_the_night_it_had(monkeypatch):
     desk.scene.drop()
     desk.post(Spin(PHISH))  # with nothing on there is nothing to show while a job runs
     assert [view.code for view in nights] == ["Phish"] and not desk.scene.builder.jobs
+
+
+# --- The flight and the landing ------------------------------------------------------------------------------------
+
+# the show flown to, at its start as it is when the sound has just come
+FAR = on((8, 16, 1981), "The Other Hall, Boston, MA", frac=0.0)
+OFFICE = dataclasses.replace(FAR, room="Office")  # the same show on another stage
+
+
+@pytest.fixture
+def unslept(monkeypatch):
+    """`Trip.prepare` rests between its pieces; the test waits for nothing."""
+    monkeypatch.setattr(paper.trip, "time", types.SimpleNamespace(sleep=lambda seconds: None))
+
+
+def asked(show=FAR):
+    """What a flight's post says of the show it is to."""
+    return ShowView(show.collection, show.date, venue=show.venue)
+
+
+def flying(desk=None, show=FAR):
+    desk = desk or playing_desk()
+    desk.post(Travel(asked(show), 1977))
+    look(desk)
+    return desk, desk.scene.part
+
+
+def passes(desk, seconds, step=0.1, made=True):
+    """Pictures for `seconds`, one every `step`; with `made`, ui-prebuild gets to its jobs after each."""
+    end = desk.now + seconds
+    while desk.now < end - 1e-6:
+        look(desk, min(step, end - desk.now))
+        if made:
+            desk.scene.builder.step()
+
+
+def comes_down(desk, part, made=True):
+    """Pictures until the flight has decided when it lands: the frame."""
+    for _ in range(100):
+        passes(desk, 0.1, made=made)
+        if part.land is not None:
+            return part.land
+    pytest.fail("never came down")
+
+
+def trip_of(show, part, days=(), counts=None, label=None):
+    """A fresh Trip to `show`, to say what `part` should have drawn."""
+    view = paper.view_of(show)
+    return paper.trip.Trip(paper.adapter.stage(view), datetime.date.today().year, days, counts, label)
+
+
+@pytest.mark.parametrize("load", [0.2, 1.3, 5, 60])
+def test_r11_the_flight_lasts_as_long_as_the_load(load, unslept):
+    desk = playing_desk()
+    desk.post(Spin(BARTON))
+    look(desk)
+    start = desk.now
+    desk.post(Travel(asked(), 1977))
+    part = desk.scene.part
+    passes(desk, load, step=min(0.5, load))
+    assert desk.scene.part is part and part.moving and not part.still and part.land is None
+    assert desk.scene.night is part.trip.st and not part.trip.counts  # from Playing there is no street
+    desk.post(Landing(FAR))
+    land = comes_down(desk, part)
+    assert land == pytest.approx(max(24, (desk.now - start) * 20))  # frames are the clock's, however many were drawn
+    end = start + paper.trip.Trip.length(land) / 20
+    while desk.scene.part is part:
+        before = desk.now
+        passes(desk, 0.1)
+    assert before < end <= desk.now + 1e-6
+    scene = desk.scene
+    assert scene.part.kind == "playing" and scene.night is part.trip.st and scene.night.v == paper.view_of(FAR)
+    assert (scene.t0, scene.up) == (start, desk.now) and scene.kept_night is scene.night
+
+
+@pytest.mark.parametrize("trip_asked, label", [(Travel(asked(), 1968), None),
+                                               (RandomTrip(asked(), (1968, 1969)), "Random show")])
+def test_r12_the_street_of_the_dial_that_was_on_falls_away(trip_asked, label, unslept):
+    desk = playing_desk()
+    desk.post(posted())
+    look(desk)
+    desk.post(trip_asked)
+    start, part = desk.now, desk.scene.part
+    for i in (3, 8, 30):
+        desk.now = start + i / 20
+        picture = look(desk)
+        same(picture, trip_of(asked(), part, MAY77, YEARS, label).frame((desk.now - start) * 20))
+    desk.now = start + 3 / 20
+    assert (look(desk) != trip_of(asked(), part, label=label).frame((desk.now - start) * 20)).any()
+
+
+def test_r12_a_second_post_of_the_flight_changes_nothing_and_another_show_starts_again(unslept):
+    desk = playing_desk()
+    desk.post(posted())
+    look(desk)
+    desk, part = flying(desk)
+    passes(desk, 0.6, made=False)
+    desk.post(Travel(asked(), 1977))
+    assert desk.scene.part is part and part.trip.counts
+    other = on((2, 3, 1978))
+    desk.post(Travel(asked(other), 1981))
+    assert desk.scene.part is not part and not desk.scene.part.trip.counts
+    assert [job.cancelled for job in desk.scene.builder.jobs] == [True]
+    assert desk.scene.part.trip.st.v.date == other.date
+
+
+def test_r13_the_stage_is_asked_for_a_moment_into_the_flight(unslept):
+    desk, part = flying()
+    passes(desk, 0.4, made=False)
+    assert not desk.scene.builder.jobs
+    passes(desk, 0.1, made=False)
+    assert len(desk.scene.builder.jobs) == 1
+    desk.post(Landing(FAR))  # the same stage: the job that is out will do
+    assert len(desk.scene.builder.jobs) == 1 and not desk.scene.builder.jobs[0].cancelled
+
+    desk, part = flying()
+    desk.post(Landing(FAR))
+    assert len(desk.scene.builder.jobs) == 1  # the sound was sooner
+
+
+def test_r13_a_landing_on_another_stage_gets_it_when_it_comes_down(unslept):
+    desk, part = flying()
+    passes(desk, 2.0, made=False)
+    old = part.trip.st
+    desk.post(Landing(OFFICE))
+    first, second = desk.scene.builder.jobs
+    assert first.cancelled and not second.cancelled and part.trip.st is old
+    comes_down(desk, part)
+    assert part.trip.st is second.result and desk.scene.night is second.result is not old
+    assert second.result.v == paper.view_of(OFFICE)
+
+
+@pytest.mark.parametrize("show", [FAR, OFFICE], ids=["same stage", "another stage"])
+@pytest.mark.parametrize("how", ["made", "late", "failed"])
+def test_r13_a_stage_that_is_late_or_failed_is_drawn_live(show, how, unslept, monkeypatch):
+    if how == "failed":
+        monkeypatch.setattr(paper.trip.Trip, "prepare", lambda self: 1 / 0)
+    desk, part = flying()
+    start = desk.now
+    passes(desk, 2.0, made=how != "late")
+    posted_at = desk.now
+    desk.post(Landing(show))
+    if how == "late":
+        passes(desk, 4.9, made=False)
+        assert part.land is None
+    comes_down(desk, part, made=how != "late")
+    if how == "late":
+        assert 5 <= desk.now - posted_at < 5.2
+    else:
+        assert desk.now - posted_at < 0.3
+    land = part.land
+    desk.now = start + (land + 33) / 20  # the record is down, the words and the strip are on
+    picture = look(desk)
+    monkeypatch.undo()
+    same(picture, trip_of(show, part).frame((desk.now - start) * 20, land))
+    desk.now = start + paper.trip.Trip.length(land) / 20
+    look(desk, 0.1)
+    assert desk.scene.part.kind == "playing" and desk.scene.night.v == paper.view_of(show)
+
+
+def test_r25_a_landing_with_no_flight_on_flies_without_a_street(unslept):
+    desk = playing_desk()
+    desk.post(posted())
+    look(desk)
+    desk, part = flying(desk)
+    passes(desk, 0.6, made=False)
+    desk.scene.drop()  # in the middle of the flight
+    assert desk.scene.builder.jobs[0].cancelled
+    desk.post(Landing(FAR))
+    landing = desk.scene.part
+    assert landing is not part and landing.kind == "flight" and not landing.trip.counts
+    assert len(desk.scene.builder.jobs) == 2
+    assert comes_down(desk, landing) == 24
+
+
+def test_r14_the_same_landing_again_goes_on_and_another_show_s_starts_again(unslept):
+    desk, part = flying()
+    desk.post(Landing(FAR))
+    landed = part.landed
+    passes(desk, 1.0, made=False)
+    desk.post(Landing(FAR))
+    assert desk.scene.part is part and part.landed == landed and len(desk.scene.builder.jobs) == 1
+    other = on((2, 3, 1978))
+    desk.post(Landing(other))
+    assert desk.scene.part is not part and desk.scene.part.of == (other.collection, other.date)
+    assert desk.scene.builder.jobs[0].cancelled
+
+
+@pytest.mark.parametrize("before", [0.6, 2.0], ids=["before the stage", "on the stage"])
+def test_r14_a_song_that_plays_on_leaves_the_landing_be(before, unslept):
+    desk, part = flying()
+    start = desk.now
+    desk.post(Landing(FAR))
+    passes(desk, before)
+    said = dataclasses.replace(FAR, n=13, track="Fire on the Mountain")
+    desk.post(Spin(said))
+    assert desk.scene.part is part
+    passes(desk, 2.8 - before)
+    assert desk.scene.part is part and part.trip.st.v == paper.view_of(said)
+    same(desk.scene.picture, trip_of(said, part).frame((desk.now - start) * 20, part.land))
+
+
+@pytest.mark.parametrize("state, seek", [("pause", None), ("stop", None), ("ended", None), ("play", (30, 40, 200))])
+def test_r14_anything_but_playing_on_cuts_to_playing(state, seek, unslept):
+    desk, part = flying()
+    desk.post(Landing(FAR))
+    passes(desk, 0.6, made=False)
+    desk.post(Spin(FAR, state, seek))
+    playing_part = desk.scene.part
+    assert (playing_part.kind, playing_part.state, playing_part.seek) == ("playing", state, seek)
+    assert playing_part.night.v == paper.view_of(FAR) and (desk.scene.t0, desk.scene.up) == (desk.now, desk.now)
+    assert desk.scene.builder.jobs[0].cancelled
+
+
+def test_r25_what_ends_a_flight_cancels_its_stage(unslept):
+    for ends, kind in ((Spin(FAR), "playing"), (Spin(PHISH), "playing"), (posted(), "dial")):
+        desk, part = flying()  # the sound is not ready yet, so playing of this show cuts too
+        passes(desk, 0.6, made=False)
+        desk.post(ends)
+        assert desk.scene.part.kind == kind and desk.scene.builder.jobs[0].cancelled
+        look(desk, 0.1)
+
+
+@pytest.mark.parametrize("show", [FAR, dataclasses.replace(FAR, date=(1, 7, 1978), n=13, N=20, fav=True)],
+                         ids=["summer", "winter"])
+def test_r11_playing_takes_over_from_the_landing_without_a_cut(show, unslept):
+    desk, part = flying(show=show)
+    start = part.start
+    desk.post(Landing(show))
+    comes_down(desk, part)
+    passes(desk, 2.0)
+    before, after = None, []
+    while len(after) < 31:
+        picture = look(desk, 1 / 30).copy()
+        if desk.scene.part is part:
+            before, at = picture, desk.now - start
+        else:
+            after.append(picture)
+
+    # The lit windows of the far town are in Playing's drawing and not in the landing's, so they come on here
+    windows = part.trip.st.town()[4]
+    rest = 1 if windows is None else (windows == 0)[:, :, None]
+
+    def step(a, b):
+        return float((np.abs(a - b) * rest).sum())
+
+    # The last of the landing is what Playing draws for that moment, and the step from it is one of Playing's own
+    assert step(before, playing(part.trip.st, at)) < 1
+    assert step(before, after[0]) <= max(step(a, b) for a, b in zip(after, after[1:]))
+
+
+def test_r14_a_landing_and_playing_taken_in_one_round_still_lands(unslept):
+    stage = Paper()
+    stage.scene.builder = HandBuilder()
+    stage.front.post(Travel(asked(), 1977))
+    stage.run(1.0)
+    stage.front.post(Landing(FAR))
+    stage.front.post(Spin(FAR))
+    stage.run(0.2)
+    assert stage.scene.part.kind == "flight" and stage.scene.part.landed is not None
+    stage.scene.builder.step()
+    stage.run(4.0)  # past the hand-over, where the landing's `after` takes no message
+    assert stage.scene.part.kind == "playing" and not stage.g.problems
+    last = stage.g.panel.picture.copy()
+    stage.run(1.0)
+    assert (stage.g.panel.picture != last).any() and not stage.g.problems
