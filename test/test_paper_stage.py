@@ -23,8 +23,9 @@ from timemachine.ui.anim import Ambient, Closing, Dial, Landing, Opening, Random
 from timemachine.ui.papermoon import core
 from timemachine.ui.screens import ShowView
 
-from .test_paper_engine import (BAR_TEXT, Packed, Stepped, dithered, levels, noise, panel_takes_nothing, plain, shows,
-                                under_bar)
+from . import ui_samples
+from .test_paper_engine import (BAR_TEXT, Packed, Stepped, dithered, levels, load_file, noise, panel_takes_nothing,
+                                plain, shows, under_bar)
 from .test_ui_app import make_app, open_dial, select
 from .test_ui_menus import TH_HOME, sp_go, sp_open, sp_world, th_press
 from .ui_fakes import AppClock, MenuRig, RecordingRenderer
@@ -793,9 +794,9 @@ def test_r25_the_move_ends_its_run_and_what_follows_takes_nothing(stage, applied
 
 def test_r25_a_part_that_is_not_there_yet_is_a_drawing_error():
     stage = Paper()
-    stage.front.post(dial(1))
+    stage.front.post(Travel(show_of(1), 1968))
     stage.run()
-    assert [(name, type(error)) for name, error in stage.g.problems] == [("Dial", NotImplementedError)]
+    assert [(name, type(error)) for name, error in stage.g.problems] == [("Travel", NotImplementedError)]
 
 
 def minute_lines(caplog):
@@ -927,3 +928,225 @@ def test_r22_the_paper_look_makes_nothing_ahead(monkeypatch):
     app.controller.model.set_date(datetime.date(1969, 3, 5))
     select(app)
     assert any(name == "play" for name, *_ in app.work.queue)
+
+
+# --- the Dial ------------------------------------------------------------------------------------------------------
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DESIGN = load_file(ROOT / "tools" / "papermoon" / "samples.py", "paper_samples")  # what the references were drawn from
+MAY77, YEARS = frozenset(DESIGN.MAY77), DESIGN.YEARS
+BARTON = dataclasses.replace(ui_samples.GD, sbd=False)
+
+
+def on(date, venue=BARTON.venue, **over):
+    return dataclasses.replace(BARTON, date=date, venue=venue, **over)
+
+
+def posted(show=BARTON, days=MAY77, years=YEARS, hot=None, direction=-1, **options):  # the drawn bus looks left
+    return Dial(show, days, years, hot=hot, direction=direction, **options)
+
+
+class Desk:
+    """The scene alone: each post is applied at once, and a picture is taken when the test asks for one."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.scene = paper.Scene(None, lambda: self.now, datetime.date.today)
+
+    def post(self, request, venue=None):
+        kind = paper.KINDS[type(request)]
+        venue = request.show.venue if venue is None else venue
+        message = paper.Message(kind, request, kind, self.now, venue)
+        self.scene.put(message)
+        self.scene.take(message)
+
+    def picture(self, frames=1):
+        """The last of `frames` pictures, 30 a second."""
+        for _ in range(frames):
+            self.now += 1 / 30
+            self.scene.draw()
+        return self.scene.picture
+
+    @property
+    def dialer(self):
+        return self.scene.part.dialer
+
+
+def same(a, b):
+    assert np.array_equal(a, b), f"{int((a != b).any(axis=2).sum())} pixels differ"
+
+
+def samples():
+    """S04a to S04h and a heart, as the app would post them."""
+    bands = dict(combined=DESIGN.ALL_YEARS, days=frozenset(range(1, 32)), hot=1)
+    stadium = dict(venue="Rich Stadium, Orchard Park, NY", collection="TimeMachine", tapes=1)
+    days_78 = frozenset({2, 12, 15, 16, 17, 19, 21, 22, 27, 28, 29, 30, 31})
+    days_70 = frozenset({5, 12, 21, 22, 23, 26, 27, 28, 31})
+    panic = dataclasses.replace(ui_samples.WSP_DIAL, tapes=9)
+    panic_years = {1990: 4, 1992: 9, 1993: 11, 1994: 12, 1995: 8, 1998: 12, 2001: 6, 2006: 4, 2015: 3}
+    return {
+        "S04a-dial-first-run": posted(hint=True),
+        "S04b-dial": posted(hot=1),
+        "S04c-dial-noshow": posted(on((5, 6, 1977), "", tapes=1), hot=1),
+        "S04d-dial-noyear": posted(on((6, 6, 2001), "", collection="TheOtherOnes", tapes=1), frozenset(),
+                                   {1998: 24, 2000: 24, 2002: 21}, hot=2),
+        "S04e-dial-while-playing": posted(on((12, 31, 1978), "Winterland, San Francisco, CA", tapes=6), days_78,
+                                          hot=0, now_playing=BARTON),
+        "S04f-dial-today": posted(on((12, 23, 1970), "Winterland, San Francisco, CA", tapes=4), days_70, hot=2,
+                                  top_left="TODAY IN HISTORY"),
+        "S04g-dial-all-bands": posted(on((7, 4, 1986), **stadium), **bands),
+        "S04h-dial-two-bands": posted(on((7, 4, 1989), bands=2, **stadium), **bands),
+        "S25c-dial-heart-tapes": posted(panic, {3, 4, 17, 18, 19}, panic_years, hot=1),
+    }
+
+
+@pytest.mark.parametrize("name", samples())
+def test_r6_a_posted_dial_is_its_reference_on_the_panel(name):
+    stage = Paper()
+    stage.front.post(samples()[name])
+    stage.run(0.01)
+    assert not stage.g.problems
+    reference = Image.open(pathlib.Path(__file__).parent / "reference" / "papermoon" / "screens" / f"{name}.png")
+    difference = ui_samples.compare(reference.convert("RGB"), levels(stage.g.panel.picture))
+    assert difference.ok, difference
+
+
+@pytest.mark.parametrize("frames", (0, 2, 5, 8, 13, 30))
+@pytest.mark.parametrize("late", ({"venue": BARTON.venue}, {"fav": True}, {"tapes": 9}),
+                         ids=("venue", "heart", "tapes"))
+def test_r7_what_is_learned_after_a_turn_looks_as_if_it_had_been_known(late, frames):
+    unknown = {"venue": "", "fav": False, "tapes": 1}
+    desks = []
+    for first in ({**unknown, **late}, unknown):
+        desk = Desk()
+        desk.post(posted(on((5, 7, 1977)), hot=1))
+        desk.picture(3)
+        desk.post(posted(on((5, 8, 1977), **first), hot=1, settled=False))
+        desk.picture(frames + 1)
+        desks.append(desk)
+    knew, learned = desks
+    moving = learned.dialer.at
+    learned.post(posted(on((5, 8, 1977), **{**unknown, **late}), hot=1))
+    assert learned.dialer.at == moving  # no turn
+    for _ in range(3):
+        same(knew.picture(), learned.picture())
+    same(knew.picture(30), learned.picture(30))
+
+
+def test_r5_thirty_clicks_are_thirty_turns_and_the_moon_turns_over_once(monkeypatch):
+    turns = []
+    real = paper.motion.Dialer.turn
+    monkeypatch.setattr(paper.motion.Dialer, "turn",
+                        lambda dialer, date, hot: (turns.append(date), real(dialer, date, hot))[1])
+    desk = Desk()
+    desk.post(posted(on((5, 1, 1977)), hot=1))
+    desk.picture()
+    first = desk.dialer.face
+    for day in range(2, 32):
+        desk.post(posted(on((5, day, 1977), ""), hot=1, settled=False))
+        desk.picture()
+        assert desk.dialer.face is first  # the knob has not rested
+    desk.picture(30)
+    assert [date[1] for date in turns] == list(range(2, 32)) and desk.dialer.face is desk.dialer.now["st"]
+
+
+def test_r5_a_second_post_of_the_date_moves_nothing():
+    once, twice = Desk(), Desk()
+    for desk in (once, twice):
+        desk.post(posted(on((5, 7, 1977)), hot=1))
+        desk.picture()
+        desk.post(posted(hot=1))
+        desk.picture(3)
+    twice.post(posted(hot=1))
+    twice.post(posted())  # without a hot part, as after Today in history: the one that is stays
+    for _ in range(20):
+        same(once.picture(), twice.picture())
+
+
+@pytest.mark.parametrize("before", (True, False), ids=("after a Dial", "no Dial before"))
+def test_r5_a_knob_opens_the_dial_at_the_show_that_plays(before):
+    desk = Desk()
+    if before:
+        desk.post(posted(on((5, 7, 1977)), hot=1))
+        desk.scene.drop()
+    desk.scene.show, desk.scene.part = BARTON, Stand("playing")
+    stand = desk.scene.part
+    days = frozenset({9, 10})
+    desk.post(posted(on((5, 9, 1977)), days, {1977: 2}, hot=1, direction=1, settled=False))
+    dialer = desk.dialer
+    assert stand.cancelled and dialer.old["st"].v.date == (5, 8, 1977) and dialer.now["st"].v.date == (5, 9, 1977)
+    assert (dialer.s.lit, dialer.s.counts, dialer.hot, dialer.at) == (days, {1977: 2}, 1, 0)
+    assert dialer.old["on"] == before  # lit by the days of the Dial before, when there was one
+    desk.picture(10)
+
+
+@pytest.mark.parametrize("what", ("nothing", "flight", "dropped"))
+def test_r25_a_dial_that_comes_on_otherwise_does_not_turn_or_blink(what):
+    desk = Desk()
+    if what == "flight":
+        desk.scene.part = Stand("flight")
+    elif what == "dropped":
+        desk.post(posted(on((5, 7, 1977)), hot=1))
+        desk.scene.drop()
+    flight = desk.scene.part
+    desk.post(posted(on((5, 6, 1977), ""), hot=2, direction=-1, flash_off=True))
+    dialer = desk.dialer
+    assert (dialer.at, dialer.tried, dialer.hot, dialer.dir) == (-99, -99, 2, -1)
+    assert dialer.now["st"].v.date == (5, 6, 1977) and (what != "flight" or flight.cancelled)
+
+
+def test_r8_select_on_an_empty_date_blinks_once_for_its_four_posts(monkeypatch):
+    blinks = []
+    monkeypatch.setattr(paper.motion.Dialer, "blink", lambda dialer: blinks.append(desk.now))
+    desk = Desk()
+    empty = on((5, 6, 1977), "")
+    desk.post(posted(empty, hot=1))
+    for _ in range(2):  # a second press blinks again
+        for flash_off in (True, False, True, False):
+            desk.post(posted(empty, hot=1, flash_off=flash_off))
+            desk.picture(4)
+            desk.now += 0.15 - 4 / 30
+        desk.now += 1.0
+    assert len(blinks) == 2 and blinks[1] - blinks[0] > 1.0
+
+
+def test_r9_the_words_and_the_all_bands_line():
+    desk = Desk()
+    desk.post(posted(hint=True, top_left="TODAY IN HISTORY"))
+    assert desk.scene.part._words == {"label": "Today in history", "say_over": paper.HINT}
+    desk.post(posted(on((5, 6, 1977), "", collection=""), combined=DESIGN.ALL_YEARS))
+    assert desk.scene.part._words == {"label": None, "say_over": None}
+    view = desk.dialer.s.v
+    assert (view.band, view.code, desk.dialer.s.counts) == ("All bands", "TimeMachine", DESIGN.ALL_YEARS)
+    assert desk.picture(12) is not None
+
+
+def test_r9_the_small_moon_is_there_only_for_another_show_and_follows_its_song():
+    def moon(track, n, playing=BARTON):
+        return posted(on((5, 7, 1977)), hot=1, now_playing=dataclasses.replace(playing, track=track, n=n))
+
+    followed, fresh, without = Desk(), Desk(), Desk()
+    followed.post(moon("Scarlet Begonias", 3))
+    without.post(posted(on((5, 7, 1977)), hot=1))
+    assert (followed.picture() != without.picture()).any()
+    night = followed.scene.part._moon
+    followed.post(moon("Fire on the Mountain", 4))
+    assert followed.scene.part._moon is night  # one show, one Night
+    fresh.post(moon("Fire on the Mountain", 4))
+    fresh.picture()
+    without.picture()
+    same(followed.picture(), fresh.picture())
+    for desk in (followed, without):
+        desk.post(posted(on((5, 7, 1977)), hot=1, now_playing=on((5, 7, 1977))))  # the Dial's own show
+    assert followed.scene.part._moon is None
+    same(followed.picture(), without.picture())
+
+
+def test_r7_a_venue_that_is_known_is_there_on_the_first_picture():
+    at_once, settled = Paper(), Paper()
+    at_once.front.post(posted(on((3, 5, 1969), ""), {5}, settled=False))
+    settled.front.post(posted(on((3, 5, 1969), "Venue of 1969-03-05"), {5}))
+    for stage in (at_once, settled):
+        stage.run(0.01)
+    assert at_once.scene.part.dialer.s.v.venue == "Venue of 1969-03-05"
+    shows(at_once.g, settled.g.panel.picture)

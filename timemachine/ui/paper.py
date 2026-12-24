@@ -9,10 +9,11 @@ two threads share, apart from the one reference `scene.night`.
 import collections
 import dataclasses
 import logging
+import math
 import threading
 
 from timemachine.ui import anim
-from timemachine.ui.papermoon import adapter, core
+from timemachine.ui.papermoon import adapter, core, motion
 from timemachine.ui.text import KIND_NAMES, clean_track
 from timemachine.ui.theme import band
 
@@ -28,6 +29,11 @@ KINDS = {anim.Dial: "dial", anim.Travel: "flight", anim.RandomTrip: "flight", an
 AFTER = {anim.Landing: "Spin", anim.Opening: "Ambient", anim.Closing: "Spin"}
 SHOWS = ("landing", "playing", "art", "closing")  # the kinds whose show is the one to come back to
 
+HINT = ("Turn MONTH, DAY and YEAR", "Press SELECT to play")  # on the Dial until a knob has been turned once
+# The app says SELECT found nothing to play by posting the Dial four times, the lamp off in the first and third,
+# within this many seconds. The lamp's two tries are one move of the drawing, so only the first post starts it.
+BLINK_SPAN = 0.45
+
 _DROP = object()  # in the queue: forget what is on before taking what follows
 
 
@@ -35,6 +41,26 @@ def view_of(show):
     """A ShowView as `papermoon` draws it."""
     view = adapter.view(show, band(show.collection)[0], clean=clean_track, kind=KIND_NAMES.get(show.kind))
     return dataclasses.replace(view, saved=show.saved, kept=show.fav)
+
+
+def _dial_view(show, venue, combined):
+    """The show of a Dial as `papermoon` draws it. `combined`: the years of all bands, when several are loaded."""
+    if combined is None:
+        name = band(show.collection)[0]
+    else:
+        name = "All bands"
+        show = dataclasses.replace(show, collection=show.collection or "TimeMachine")  # a date that no band has
+    return adapter.view(dataclasses.replace(show, venue=venue), name)
+
+
+def _days_and_counts(request):
+    """The days with a show in the Dial's month, and the shows of each year that its hills are made of."""
+    combined = request.options.get("combined")
+    return request.show_days, request.year_counts if combined is None else combined
+
+
+def _new_dialer(view, days, counts):
+    return motion.Dialer(adapter.Posted(view, days, counts), view.date)
 
 
 class Job:
@@ -119,6 +145,7 @@ class Part:
     `picture(now)` returns the float RGB picture at `now` and leaves the three facts below as they are in it.
     """
 
+    kind = ""  # the screen it is, for what a later message makes of it
     night = None  # the Night on show
     moving = False  # a move is under way, which `after` waits for
     still = False  # the picture will not change any more
@@ -128,6 +155,79 @@ class Part:
 
     def cancel(self):
         """The part goes: cancel the jobs it asked for."""
+
+
+class DialPart(Part):
+    """The Dial. The app posts one date at a time; the Dialer turns from each to the next and keeps the time."""
+
+    kind = "dial"
+
+    def __init__(self, dialer):
+        self.dialer = dialer
+        self._drawn = None  # the time of the last picture
+        self._blinked = -math.inf  # the time of the post that last began a blink
+        self._words = {}
+        self._song = self._moon = None  # the song that plays on elsewhere, and the Night its small moon comes from
+
+    def post(self, message, fresh):
+        """Bring the Dial to what `message` says. `fresh`: the Dial was not on, so there is nothing to blink."""
+        request = message.request
+        view = _dial_view(request.show, message.venue, request.options.get("combined"))
+        days, counts = _days_and_counts(request)
+        dialer = self.dialer
+        if view.date != dialer.now["st"].v.date:
+            dialer.s.take(view, days, counts)
+            dialer.turn(view.date, request.hot)
+        else:
+            self._correct(view, days, counts)
+            if request.hot is not None:
+                dialer.hot = request.hot
+        if request.options.get("flash_off") and message.at - self._blinked > BLINK_SPAN:
+            self._blinked = message.at
+            if not fresh:
+                dialer.blink()
+        self._words = {"label": "Today in history" if request.options.get("top_left") else None,
+                       "say_over": HINT if request.options.get("hint") else None}
+        self._set_moon(request.show, request.options.get("now_playing"))
+
+    def _correct(self, view, days, counts):
+        """Take in what was learned about the date on show. A turn would roll the reels and drive the bus for a
+        date that did not change, so the Dialer's state is replaced where it stands."""
+        dialer = self.dialer
+        shows, now = dialer.s, dialer.now
+        facts = (view, frozenset(days), dict(counts))
+        if facts == (shows.v, shows.lit, shows.counts):
+            return
+        heart_only = facts == (dataclasses.replace(shows.v, kept=view.kept), shows.lit, shows.counts)
+        shows.take(view, days, counts)
+        if heart_only:  # a heart changes nothing of the stage
+            now["st"].v = dataclasses.replace(now["st"].v, kept=view.kept)
+            return
+        dialer.now = new = dialer._state(view.date)
+        if dialer.old is now:
+            dialer.old = new
+        if dialer.face is now["st"]:
+            dialer.face = new["st"]
+
+    def _set_moon(self, show, playing):
+        song = None
+        if playing is not None and (playing.collection, tuple(playing.date)) != (show.collection, tuple(show.date)):
+            view = view_of(playing)
+            song = (view.code, view.date, view.track, view.n)
+        if song == self._song:
+            return
+        self._song = song
+        self._moon = adapter.stage(view, self._moon) if song else None
+        # `papermoon` keeps the words by the identity of the small moon's Night, which stays the same for the next
+        # song of a show and may be reused for a new one: what it kept has to go.
+        self.dialer.now["st"].shelf = core.Shelf(32)
+
+    def picture(self, now):
+        dt = 0.0 if self._drawn is None else (now - self._drawn) * 20  # the Dialer counts twentieths of a second
+        self._drawn = now
+        image = self.dialer.frame(dt, now=self._moon, **self._words)
+        self.night = self.dialer.now["st"]
+        return image
 
 
 class Scene:
@@ -192,17 +292,44 @@ class Scene:
         kind = message.kind
         if kind != "saving":
             self.last = message
-        if kind == "dial":
-            self.dial = message
-        elif kind in SHOWS:  # noted before the part is made: an `after` needs it when that fails
+        if kind in SHOWS:  # noted before the part is made: an `after` needs it when that fails
             self.show, self.state = message.request.show, getattr(message.request, "state", "play")
         getattr(self, "_to_" + kind)(message)
+
+    def _bring(self, part):
+        """`part` comes on in place of what was there."""
+        if self.part is not None:
+            self.part.cancel()
+        self.part = part
 
     # ---- one method for each kind of message: it sets `part`, or tells the part that is on
 
     def _to_dial(self, message):
         """The Dial comes on, or turns to the message's date."""
-        raise NotImplementedError("the paper look's Dial")
+        last, self.dial = self.dial, message
+        fresh = self.part is None or self.part.kind != "dial"
+        if fresh:
+            if self.part is not None and self.part.kind in ("playing", "art"):  # only a knob opens it from these
+                dialer = self._dialer_ahead() or self._playing_dialer(last)
+            else:
+                request = message.request
+                view = _dial_view(request.show, message.venue, request.options.get("combined"))
+                dialer = _new_dialer(view, *_days_and_counts(request))
+                dialer.hot, dialer.dir = request.hot, request.direction
+            self._bring(DialPart(dialer))
+        self.part.post(message, fresh)
+
+    def _dialer_ahead(self):
+        """The Dialer of the show that plays, made before a knob asks for it, or None."""
+        return None  # nothing is made ahead yet
+
+    def _playing_dialer(self, last):
+        """A Dialer at the show that plays, for the turn away from it. `last`: the Dial message before, if any."""
+        combined, days, counts = None, (), {}
+        if last is not None:
+            combined = last.request.options.get("combined")
+            days, counts = _days_and_counts(last.request)
+        return _new_dialer(_dial_view(self.show, self.show.venue, combined), days, counts)
 
     def _to_flight(self, message):
         """The flight to another date: a Travel, or a RandomTrip."""
