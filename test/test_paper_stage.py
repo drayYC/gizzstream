@@ -23,7 +23,9 @@ from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Closing, Dial, Landing, Opening, RandomTrip, Spin, Static, Travel
 from timemachine.ui.papermoon import core, favorites
 from timemachine.ui.papermoon.dial import dial as paper_dial
+from timemachine.ui.papermoon.night import KIND
 from timemachine.ui.papermoon.playing import playing
+from timemachine.ui.papermoon.words import fit_sign
 from timemachine.ui.screens import ShowView
 
 from . import ui_samples
@@ -745,6 +747,18 @@ def test_r7_a_dial_has_its_venue_at_once():
     front.post(dial(5, venue="The Barn"))
     front.post(Dial(show_of(5), frozenset({6}), {}))  # no show on that date
     assert [screen.message.venue for screen in renderer.requests()] == ["Venue of 1969-03-05", "The Barn", ""]
+
+
+def test_r18_the_sign_has_a_line_for_the_kind_and_for_a_saved_show_and_none_for_what_is_not_known():
+    def said(kind, saved):
+        show = dataclasses.replace(ui_samples.GD, sbd=False, kind=kind, saved=saved)
+        return paper.adapter.stage(paper.view_of(show)).turns
+
+    bare = said("", False)
+    assert said("unknown", False) == bare and "SAVED ON THIS BOX" not in [text for text, _ in bare]
+    assert not {text for text, _ in bare} & set(KIND.values())
+    assert said("aud", False) == [*bare, *fit_sign(KIND["aud"])]
+    assert said("", True) == [*bare, *fit_sign("Saved on this box")]
 
 
 def test_r18_a_kind_of_source_and_a_saved_show_reach_the_drawing():
@@ -1546,19 +1560,35 @@ def test_r21_the_hold_bar_over_playing_is_its_reference(name, show, text):
     assert np.array_equal(under[24:], core.to565(np.array(blend, np.float32))[24:])
 
 
-def test_r21_a_still_playing_gets_the_24_row_bar_from_the_renderer():
+@pytest.mark.parametrize("state", ("pause", "play"), ids=("still", "moving"))
+def test_r21_playing_gets_the_24_row_bar_from_the_renderer(state):
     stage = Paper()
-    stage.front.post(Spin(ui_samples.GD, state="pause"))
+    stage.front.post(Spin(ui_samples.GD, state=state))
     stage.run(1.0)
-    still = stage.g.panel.picture.copy()
     stage.g.renderer.hold("Random show")
     stage.run(0.7)
     shows(stage.g, stage.scene.held(None, "Random show", 1.0))
-    assert (stage.g.panel.picture[17:24] != still[17:24]).any()
+    assert (stage.g.panel.picture[17:24] != core.to565(stage.scene.picture)[17:24]).any()
     stage.g.renderer.release()
     stage.run(0.1)
-    shows(stage.g, still)
+    shows(stage.g, core.to565(stage.scene.picture))
     assert not stage.g.problems
+
+
+def test_r21_over_a_menu_in_the_paper_look_the_bar_is_todays():
+    stage = Paper()
+    stage.front.post(Spin(ui_samples.GD))
+    stage.run(0.5)
+    stage.front.post(plain())
+    stage.run(1.0)
+    sent = boxes_of(stage.g)
+    stage.front.hold("Random show")
+    stage.run(1.0)
+    shows(stage.g, dithered(screens.hold_bar(plain().draw(), "Random show", 1.0)))
+    stage.front.release()
+    stage.run(0.1)
+    shows(stage.g, dithered(plain().draw()))
+    assert {height for _, _, _, height in sent} == {17} and not stage.g.problems
 
 
 def test_r21_a_hold_with_nothing_on_is_still_drawn():
@@ -1570,36 +1600,88 @@ def test_r21_a_hold_with_nothing_on_is_still_drawn():
     assert np.array_equal(desk.scene.held(None, "Screen off", 0.5)[24:], core.to565(desk.scene.picture)[24:])
 
 
-def test_r16_a_paused_playing_comes_to_rest_and_nothing_is_drawn_or_due_after():
+@pytest.mark.parametrize("state", ("pause", "stop", "ended"))
+def test_r16_a_playing_that_stands_comes_to_rest_and_nothing_is_drawn_or_sent_after(state):
     stage = Paper()
     stage.front.post(Spin(ui_samples.GD))
     stage.run(1.0)
-    stage.front.post(Spin(ui_samples.GD, state="pause"))
+    stage.front.post(Spin(ui_samples.GD, state=state))
     stage.run(1.0)
     assert stage.scene.part.still and stage.g.renderer.step() is None
     pushed = stage.g.panel.picture.copy()
     frames = stage.g.renderer.stats()["animations"]["Spin"]["frames"]
+    sent = boxes_of(stage.g)
     stage.run(60.0)
-    assert stage.g.renderer.stats()["animations"]["Spin"]["frames"] == frames
+    assert stage.g.renderer.stats()["animations"]["Spin"]["frames"] == frames and not sent
     shows(stage.g, pushed)
 
 
-def test_r16_play_goes_on_from_where_the_record_stood():
+@pytest.mark.parametrize("state", ("pause", "stop", "ended"))
+def test_r16_play_goes_on_from_where_the_record_stood(state):
     desk = playing_desk()
     desk.post(Spin(ui_samples.GD))
     look(desk, 2.0)
-    desk.post(Spin(ui_samples.GD, state="pause"))
+    desk.post(Spin(ui_samples.GD, state=state))
     part = desk.scene.part
     lamps, pictures = [], []
     for _ in range(12):
         pictures.append(look(desk, 0.05))
         lamps.append(part._lit(desk.now))
-    assert lamps[0] > lamps[4] and lamps[-1] == 0.38 and max(lamps) == lamps[0] and part.still
+    assert lamps[0] > lamps[4] and lamps[-1] == paper.LAMPS[state] and max(lamps) == lamps[0] and part.still
     assert look(desk, 100.0) is pictures[-1]  # not drawn again
     desk.post(Spin(ui_samples.GD))
     assert desk.now - desk.scene.t0 == pytest.approx(2.0)
     lamps = [(look(desk, 0.05), part._lit(desk.now))[1] for _ in range(12)]
-    assert lamps == sorted(lamps) and lamps[-1] == 1.0 and not part.still
+    assert lamps == sorted(lamps) and lamps[0] < lamps[4] and lamps[-1] == 1.0 and not part.still
+    # the record is at the angle of the seconds it has turned, not of the seconds gone by
+    up = desk.now - desk.scene.up
+    turn, flip = paper.motion.sign(up, len(part.night.turns))
+    same(desk.scene.picture, playing(part.night, desk.now - desk.scene.t0, turn, flip, page=paper.motion.page(up)))
+
+
+SAVES = {"S25g-favorite-added": "copy", "M15-favorite-audience": "audience", "S25g3-favorite-failed": "failed"}
+
+
+@pytest.mark.parametrize("name", [*references(), *SAVES])
+def test_r15_every_playing_state_is_its_reference_on_the_panel(name):
+    request, turned, up = (Spin(ui_samples.GD), 4, 0) if name in SAVES else references()[name]
+    stage = Paper()
+    stage.scene.builder = HandBuilder()
+    stage.front.post(request)
+    stage.run(0.01)
+    ago = 0.8 if name in SAVES else 0.0  # how far into the saving notice the reference was drawn
+    stand_at(types.SimpleNamespace(scene=stage.scene, now=stage.g.clock() + ago), turned, up)
+    if name in SAVES:
+        about = "failed" if SAVES[name] == "failed" else states.SAVED_HINTS[SAVES[name]]
+        if about != "failed":  # the hold on YEAR that asked for the save: its job cuts the postmark
+            stage.front.hold(SAVE_HOLD)
+            stage.scene.builder.step()
+            stage.front.release()
+        stage.front.post(Static("Notice", lambda: None, about=about))
+        stage.g.clock.advance(ago)
+    else:
+        if name == "M23-playing-one-file":  # its song has been on longer than Playing: no post says that
+            stage.scene.part._song_after = -paper.motion.PAGE
+        stage.front.post(request)  # a picture that stands is drawn again only for a post
+    stage.g.renderer.step()
+    assert not stage.g.problems
+    on_panel(stage.g.panel.picture, name)
+
+
+@pytest.mark.parametrize("request_, sign, song, lamp", [
+    (Spin(GIZZ, state="pause", seek=(30.0, 761.0, 1082.0)), "+30 sec", "12:41 of 18:02", 0.38),
+    (Spin(dataclasses.replace(GIZZ, offline=True), seek=(30.0, 761.0, 1082.0)), "+30 sec", "12:41 of 18:02", 1.0),
+    (Spin(dataclasses.replace(GIZZ, offline=True), state="pause"), "Paused", None, 0.38),
+], ids=("seek before paused", "seek before offline", "paused before offline"))
+def test_r15_of_two_states_at_once_the_first_of_the_table_is_drawn(request_, sign, song, lamp):
+    desk = playing_desk()
+    desk.post(request_)
+    stand_at(desk, 4, 0)
+    _, picture = drawn(desk)
+    frac = 761.0 / 1082.0 if song else None
+    same(picture, playing(night_on(desk), 4.0, notice=sign, foot=song, lamp=lamp, frac=frac))
+    loser = "Offline. Waiting." if request_.show.offline else "Paused"
+    assert (picture != playing(night_on(desk), 4.0, notice=loser, lamp=lamp)).any()
 
 
 def test_r15_every_state_is_reached_by_what_the_controller_posts():
@@ -1659,6 +1741,73 @@ def test_r17_progress_and_skips_make_no_night(monkeypatch):
     look(desk, 1 / 30)
     assert not nights and not desk.scene.builder.jobs and desk.scene.part.night is night
     assert (night.v.n, night.v.track, night.v.kept) == (22, "Song 22", True)
+
+
+def stage_alone(picture):
+    """A picture of Playing without the song at the lower left and the strip at the foot, which do follow the player:
+    what is left holds the record, the sign and the weather."""
+    left = picture[:105].copy()
+    left[86:, :100] = 0
+    return left
+
+
+def test_r17_through_the_controller_skips_and_progress_move_neither_record_sign_nor_weather(monkeypatch):
+    """One Controller posts; the disturbed screen gets every post, the calm one only the first. Both are drawn at
+    the same moments of the same clock.
+
+    1. A show starts and the landing is over: both screens get the same Playing.
+    2. Six skips forward and six back, as fast as a thumb goes, so the player is asked once for where it ended.
+    3. A thousand readings of the player's place, each a post for the strip.
+
+    rig (Controller) -> disturbed desk: every Spin
+    rig (Controller) -> calm desk: the first Spin only
+    """
+    rig = FlowRig(ui_settings.Settings(visuals=False)).start_show()
+    rig.after(2.0)  # the landing is over: Playing is posted
+    disturbed, calm = playing_desk(), playing_desk()
+    disturbed.now = calm.now = rig.clock()
+    for desk in (disturbed, calm):
+        desk.post(rig.last)
+        look(desk)
+    clocks = disturbed.scene.t0, disturbed.scene.up, disturbed.scene.part.night
+    nights, taken = made(monkeypatch), len(rig.renderer.posts)
+
+    def feed():
+        nonlocal taken
+        new = rig.renderer.requests()[taken:]
+        taken += len(new)
+        for request in new:
+            assert isinstance(request, Spin)
+            disturbed.post(request)
+            assert (disturbed.scene.t0, disturbed.scene.up, disturbed.scene.part.night) == clocks
+        return len(new)
+
+    def compare():
+        disturbed.now = calm.now = rig.clock()
+        a, b = drawn(disturbed)[1], drawn(calm)[1]
+        same(stage_alone(a), stage_alone(b))
+        return (a != b).any()
+
+    songs, moved = [], []
+    for control in ["ffwd"] * 6 + ["rewind"] * 6:
+        rig.clock.advance(0.1)
+        rig.press(control)
+        feed()
+        songs.append(disturbed.scene.part.night.v.n)
+        moved.append(compare())
+    assert max(songs) == len(FLOW_TITLES) and songs[-1] < max(songs) and any(moved)  # the skips did reach the screen
+    rig.after(1.0)
+    rig.ctl.call_done("jump_to")
+    posts = 0
+    for i in range(1000):
+        rig.clock.advance(1.05)
+        rig.ctl.on_position(1.0 + i, 2000.0, rig.clock())
+        rig.ctl.step()
+        posts += feed()
+        if i % 50 == 0:
+            compare()
+    assert posts >= 1000 and compare()  # the strip has gone on
+    assert not nights and not [job for job in disturbed.scene.builder.jobs if job.kind == "stage"]
 
 
 def test_r15_a_new_song_starts_at_its_first_page():
@@ -3108,6 +3257,105 @@ def test_r14_a_stage_that_is_slow_fails_or_never_comes_ends_on_the_same_picture(
         pictures[how] = drawn(desk)[0]
     for how in ("slow", "raises", "never"):
         assert np.array_equal(pictures[how], pictures["made"]), how
+
+
+def hold_year(box, seconds=0.45):
+    """YEAR held on the screen that is on: the bar comes up, and after `seconds` the hold fires."""
+    give(box.app, "hold_progress", "year", label=SAVE_HOLD)
+    box.run(seconds)
+    give(box.app, "hold", "year", label=SAVE_HOLD)
+    box.run(0.1)
+
+
+def saves_asked(box):
+    return [command for command in box.app.work.queue if command[0] == "fav_save"]
+
+
+def after_the_notice(box, seconds):
+    """The panel `seconds` after the notice that was just posted, and on the Dial the count of pictures it had when
+    that panel was drawn: its record turns with the count, which the drawing itself moves on."""
+    box.app.tick()
+    box.g.clock.advance(seconds)
+    turned = getattr(getattr(box.scene.part, "dialer", None), "t", None)
+    box.g.renderer.step()
+    return box.panel, turned
+
+
+@pytest.mark.parametrize("screen", ("playing", "dial"))
+def test_r19_a_held_year_ends_in_the_postmark_and_the_heart_for_every_hint(screen, unslept):
+    box = playing_box() if screen == "playing" else box_on_dial()
+    if screen == "dial":
+        box.app.controller.model.set_date(datetime.date.fromisoformat(FIRST))
+    box.app.inbox.put(("favorites", ()))  # without it nothing can be saved
+    box.run(1.0)
+    for hint in (*states.SAVED_HINTS, "failed"):
+        hold_year(box)
+        assert len(saves_asked(box)) == 1, hint
+        box.app.work.queue.clear()
+        night = night_on(box)
+        box.app.controller.on_fav_saved(BAND, FIRST, hint)
+        say = (paper.NOT_ADDED, "") if hint == "failed" else (favorites.ADDED, states.SAVED_HINTS[hint])
+        past = 0.0
+        for s in (0.8, favorites.LENGTH):  # the postmark is down, then the heart is where it stays
+            panel, turned = after_the_notice(box, s - past)
+            past = s
+            if screen == "playing":
+                t = box.g.clock() - box.scene.t0
+
+                def draw(**date):
+                    return playing(night, t, notice=say[0], foot=say[1] or None, **date)
+            else:
+
+                def draw(flip=None, **date):  # the Dial's notice has no sign to turn
+                    dialer = box.scene.part.dialer
+                    dialer.t = turned
+                    return dialer.frame(0.0, say_over=say, **date)
+
+            want = draw() if hint == "failed" else favorites.saving(night, s, draw)
+            assert not differs(panel, core.to565(want)), (hint, s)
+        if hint != "failed":
+            assert "postmark" in night.shelf.have
+            assert differs(panel, core.to565(draw(date=True, kept=False)), slice(0, 20))  # the heart, top left
+        box.run(states.SAVED_SECONDS)
+        assert box.app.controller.state == screen and box.scene.part._saving is None, hint
+
+
+def test_r19_a_hold_let_go_early_asks_for_no_save_and_shows_no_notice(unslept):
+    box = playing_box()
+    box.app.inbox.put(("favorites", ()))
+    box.run(0.5)
+    give(box.app, "hold_progress", "year", label=SAVE_HOLD)
+    box.run(0.1, made=False)
+    job = next(job for job in box.builder.jobs if job.kind == "postmark")
+    give(box.app, "hold_cancel", "year")
+    box.run(1.0)
+    assert job.cancelled and not saves_asked(box) and "Notice" not in names_of(box)
+    right_show(box, FIRST)
+
+
+@pytest.mark.parametrize("then", ("a menu", "left"))
+def test_r19_a_save_asked_from_a_menu_is_todays_notice_and_from_a_screen_left_is_none(then, unslept):
+    box = playing_box()
+    box.app.inbox.put(("favorites", ()))
+    box.run(0.5)
+    if then == "left":
+        hold_year(box)
+        box.press("month")
+    else:
+        box.press("month")
+        box.app.controller._emit_save(BAND, FIRST, box.app.controller.state)  # as a row of a menu does
+    box.run(1.0)
+    menu = box.panel.copy()
+    del box.shown[:]
+    box.app.controller.on_fav_saved(BAND, FIRST, "copy")
+    box.run(1.0)
+    if then == "left":
+        assert not box.shown
+        shows(box.g, menu)
+    else:
+        notice = box.shown[-1]
+        assert type(notice) is Static and notice.about == states.SAVED_HINTS["copy"]
+        shows(box.g, dithered(notice.draw()))
 
 
 def test_r27_the_docs_say_what_draws_the_paper_look():
