@@ -76,11 +76,16 @@ def _kept(frame):
     """`frame`, and when it is a finished picture: its array checked and copied, its picture made only if asked for."""
     if frame.packed is None:
         return frame
-    packed = np.asarray(frame.packed)
+    packed = _checked(frame.packed)
+    return anim.Frame(functools.partial(_unpacked, packed), packed=packed)
+
+
+def _checked(packed):
+    """A finished picture's array, checked and copied: what drew it may draw the next one into the same array."""
+    packed = np.asarray(packed)
     if packed.shape != (HEIGHT, WIDTH) or packed.dtype.kind != "u" or packed.dtype.itemsize != 2:
         raise ValueError(f"a packed frame of shape {packed.shape} and type {packed.dtype}")
-    packed = packed.astype(">u2")  # a copy: the run may draw its next frame into the same array
-    return anim.Frame(functools.partial(_unpacked, packed), packed=packed)
+    return packed.astype(">u2")
 
 
 def _over(packed, base, barred):
@@ -296,6 +301,7 @@ class Renderer:
         self._sent = None  # what the last push meant the panel to show: the picture with the bar if there is one; None: `_base()`
         self._bar = None  # (text, time of hold()) while a hold bar is up
         self._bar_fill = None  # the fill, in pixels, last pushed; None while the bar is not on the panel
+        self._bar_rows = 0  # rows from the top that the bar last pushed covers: not every bar is as high
         self._bar_at = 0.0  # when the bar may be pushed again
         self._drawn = False  # a picture has reached the panel
         self._resend_at = None  # when to send the picture whole again: a push failed
@@ -439,7 +445,7 @@ class Renderer:
         if light == "sleep":
             self._fall_asleep(now)
         if request is not None:
-            self._bar = self._bar_fill = None  # a new picture ends the bar; its first frame draws over the rows
+            self._end_bar()  # a new picture ends the bar; its first frame draws over the rows
         if light == "wake":
             self._wake_up(request, now, posted)
         elif request is not None:
@@ -527,7 +533,7 @@ class Renderer:
             self._held = waiting  # what the transition was going to end in is what the screen wakes to
         self._pending = self._follow = None
         self._asleep, self._light_after, self._dark_at = True, None, now + SLEEP_OUT
-        self._bar = self._bar_fill = None  # nobody holds a button in the dark; the light is going out
+        self._end_bar()  # nobody holds a button in the dark; the light is going out
         self._display.fade(0.0, SLEEP_OUT)
         self._tiers.reset()
         self._guard.reset()
@@ -860,15 +866,15 @@ class Renderer:
                 ok = self._display.push(data, *box) and ok
             return ok, False
         image = self._picture()
-        fill = None
+        fill = rows = None
         if self._bar is not None:
             # The bar is part of every picture while it is up, so a box that crosses its rows keeps it right
-            image, fill = self._barred(image)
+            image, fill, rows = self._barred(image)
             self._bar_at = self._clock() + 1 / self._fps()
         self._sent = image
         ok, whole = self._push_picture(image, mode, new_fill=fill is not None and fill != self._bar_fill)
         if fill is not None and ok:
-            self._bar_fill = fill  # shown only when the push worked: else the next one sends the bar again
+            self._bar_fill, self._bar_rows = fill, rows  # shown only when the push worked: else the bar goes again
         return ok, whole
 
     def _push_picture(self, image, mode, new_fill):
@@ -915,7 +921,8 @@ class Renderer:
             return
         if hold[0] == "release":
             on_panel = self._bar_fill is not None  # some of the bar has been pushed
-            self._bar = self._bar_fill = None
+            rows = self._bar_rows
+            self._end_bar()
             if self._image is None:
                 return
             self._sent = None  # the picture underneath: that is what a resend owed meanwhile must send, not the bar
@@ -923,21 +930,36 @@ class Renderer:
                 self._resend_push = self._resend_whole
             if on_panel:
                 try:
-                    self._push_strip(self._base())  # its top rows
+                    self._push_strip(self._base(), rows)  # its top rows
                 except Exception as error:
                     self._drop_picture(self._request, error)
             return
         if not self._asleep:
             self._bar, self._bar_fill = (hold[1], hold[2]), None
 
+    def _end_bar(self):
+        self._bar = self._bar_fill = None
+        self._bar_rows = 0
+
     def _barred(self, image):
-        """The picture to send for `image`, the last frame's, under the bar as it is now; and the bar's fill in pixels."""
+        """The picture to send for `image`, the last frame's, under the bar as it is now; the bar's fill in pixels;
+        and the rows from the top that it covers.
+
+        A request may draw the bar in its own look, with `hold_bar(blend, text, frac)` and `bar_rows`. It returns
+        the whole finished picture, which is sent as it is. `blend` is `image` when that is no finished picture,
+        as between two requests: else the request knows better what is on show than these levels do.
+        """
         text, started = self._bar
         frac = min(1.0, (self._clock() - started) / HOLD_FILL)
-        barred = screens.hold_bar(image, text, frac)
-        if self._packed is not None:
-            barred = _over(self._packed, image, barred)
-        return barred, int((WIDTH - 1) * frac)
+        own = getattr(self._request, "hold_bar", None)
+        if own is not None:
+            barred = _checked(own(image if self._packed is None else None, text, frac))
+            rows = self._request.bar_rows
+        else:
+            barred, rows = screens.hold_bar(image, text, frac), BAR_BOX[3]
+            if self._packed is not None:
+                barred = _over(self._packed, image, barred)
+        return barred, int((WIDTH - 1) * frac), rows
 
     def _bar_due(self):
         """Push the bar when its fill moved, at most once a frame. Seconds until it is next due, or None.
@@ -952,25 +974,26 @@ class Renderer:
         if self._bar_fill is not None and now < end and now + GRID_EPS < self._bar_at:
             return min(self._bar_at, end) - now  # pushed a moment ago
         try:
-            image, fill = self._barred(self._picture())
+            image, fill, rows = self._barred(self._picture())
         except Exception as error:
             self._drop_picture(self._request, error)
             return 0.0  # what follows the dropped request is due now, and this round has done its drawing
         if fill != self._bar_fill:
             self._sent = image
-            if self._push_strip(image):
-                self._bar_fill = fill  # counted as shown only when it went
+            # A higher bar may still be there, of a request that has handed over: its rows are written over too
+            if self._push_strip(image, max(rows, self._bar_rows)):
+                self._bar_fill, self._bar_rows = fill, rows  # counted as shown only when it went
         self._bar_at = now + 1 / self._fps()
         return None if now >= end else max(0.0, min(self._bar_at, end) - now)
 
-    def _push_strip(self, image):
-        """Push the top 17 rows of `image`, a picture to send, or all of it while no whole picture has reached the panel.
+    def _push_strip(self, image, rows):
+        """Push the top `rows` of `image`, a picture to send, or all of it while no whole picture has reached the panel.
 
         If the panel takes nothing, the whole of it goes again later; only a whole picture that got through
         cancels that.
         """
         whole = not self._drawn
-        ok = self._send_picture(image, None if whole else BAR_BOX)
+        ok = self._send_picture(image, None if whole else (0, 0, WIDTH, rows))
         self._pushed(ok and whole)
         if not ok:
             self._resend_push = functools.partial(self._send_picture, image)
@@ -983,7 +1006,7 @@ class Renderer:
         """The last frame's picture cannot be made: the request is dropped like any drawing error, and the picture with it."""
         self._image = self._packed = self._sent = None
         self._resend_at = None
-        self._bar = self._bar_fill = None
+        self._end_bar()
         self._fail(request, error)
 
     def _push_rows(self, image):

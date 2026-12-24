@@ -7,12 +7,17 @@ import dataclasses
 import datetime
 import types
 
+import numpy as np
 import pytest
+from PIL import Image
 
-from timemachine.ui import screens, states
+from timemachine.ui import anim, push, screens, states
+from timemachine.ui import render as render_mod
 from timemachine.ui.anim import Dial, RandomTrip, Static, Travel
 from timemachine.ui.screens import ShowView
 
+from .test_paper_engine import (BAR_TEXT, Packed, Stepped, dithered, levels, noise, panel_takes_nothing, plain, shows,
+                                under_bar)
 from .test_ui_app import make_app, open_dial, select
 from .test_ui_menus import TH_HOME, sp_go, sp_open, sp_world, th_press
 from .ui_fakes import AppClock, MenuRig, RecordingRenderer
@@ -270,3 +275,238 @@ def test_r1_todays_look_draws_the_save_notice_as_before():
     want = screens.notice("Favorites", "Favorite added", states.SAVED_HINTS["copy"],
                           states.theme.band(BAND, rig.ctl.bands)[1])
     assert request.draw().tobytes() == want.tobytes()
+
+
+# --- a request's own hold bar --------------------------------------------------------------------------------------
+
+OWN_ROWS = 24
+
+
+def painted(under, frac):
+    """`under` with the stand-in's bar over it: its rows are one value that tells the fill."""
+    out = np.array(under, ">u2")
+    out[:OWN_ROWS] = 0x1200 + int(159 * frac)
+    return out
+
+
+class Barred(Packed):
+    """The stand-in for a paper screen: finished frames, and a hold bar of its own that is 24 rows high.
+
+    `length` None runs for ever through `pictures`; `broken` counts the frames drawn before one raises.
+    """
+
+    bar_rows = OWN_ROWS
+
+    def __init__(self, *pictures, length=1, after=None, broken=None):
+        super().__init__(*pictures)
+        self.name, self.length, self.after, self.broken = "Barred", length, after, broken
+        self.calls, self.drawn = [], 0
+
+    def start(self, shared):
+        request = self
+
+        class Run:
+            rate, length = 20.0, request.length
+
+            def frame(self, i):
+                if request.drawn == request.broken:
+                    raise OSError("no frame")
+                request.drawn += 1
+                request.buffer[...] = request.pictures[i % len(request.pictures)]
+                return anim.Frame(None, packed=request.buffer)
+
+        return Run()
+
+    def hold_bar(self, blend, text, frac):
+        self.calls.append((blend, text, frac))
+        return painted(self.buffer if blend is None else dithered(blend), frac)
+
+
+@pytest.fixture(params=(render_mod.Renderer, push.PaperRenderer), ids=lambda cls: cls.__name__)
+def stepped(request):
+    return Stepped(request.param, 90)
+
+
+def boxes_of(stepped):
+    """The boxes (x, y, w, h) that are composed from here on: on the panel, or on the canvas of the paper look."""
+    target, seen = stepped.renderer._display, []
+    real = target.push
+
+    def spy(data, x, y, w, h):
+        seen.append((x, y, w, h))
+        return real(data, x, y, w, h)
+
+    target.push = spy
+    return seen
+
+
+def bar_up(stepped, request):
+    stepped.renderer.post(request)
+    stepped.run(0.01)
+    stepped.renderer.hold(BAR_TEXT)
+    stepped.run(1.0)
+
+
+def test_r21_a_still_picture_gets_the_requests_bar_and_is_not_drawn_again(stepped):
+    request = Barred(noise(1))
+    bar_up(stepped, request)
+    shows(stepped, painted(noise(1), 1.0))
+    fracs = [frac for _, _, frac in request.calls]
+    assert fracs[0] == 0.0 and fracs[-1] == 1.0 and fracs == sorted(fracs) and len(fracs) > 3
+    assert all(blend is None and text == BAR_TEXT for blend, text, _ in request.calls) and request.drawn == 1
+    composed = boxes_of(stepped)
+    stepped.renderer.release()
+    stepped.run(0.1)
+    shows(stepped, noise(1))
+    assert composed == [(0, 0, 160, OWN_ROWS)] and not stepped.problems
+
+
+def test_r21_the_bar_fills_in_the_same_time(stepped):
+    request = Barred(noise(1))
+    stepped.renderer.post(request)
+    stepped.run(0.01)
+    stepped.renderer.hold(BAR_TEXT)
+    stepped.run(0.4)
+    assert request.calls[-1][2] < 1.0
+    stepped.run(0.1)
+    assert request.calls[-1][2] == 1.0
+
+
+def test_r21_a_running_picture_keeps_the_bar_and_release_leaves_none_of_it(stepped):
+    request = Barred(noise(1), noise(2), length=None)
+    bar_up(stepped, request)
+    shows(stepped, painted(request.buffer, 1.0))
+    stepped.renderer.release()
+    stepped.run(0.2)
+    shows(stepped, request.buffer)
+    assert not stepped.problems
+
+
+def test_r21_a_new_post_ends_the_bar(stepped):
+    old = Barred(noise(1))
+    bar_up(stepped, old)
+    stepped.renderer.post(Barred(noise(2)))
+    stepped.run(0.5)
+    shows(stepped, noise(2))
+    stepped.renderer.post(Packed(noise(3)))  # and the next bar, of a request without its own, is 17 rows again
+    stepped.run(0.5)
+    composed = boxes_of(stepped)
+    stepped.renderer.hold(BAR_TEXT)
+    stepped.run(1.0)
+    stepped.renderer.release()
+    stepped.run(0.1)
+    shows(stepped, noise(3))
+    assert composed[-1] == (0, 0, 160, 17) and (0, 0, 160, OWN_ROWS) not in composed
+
+
+@pytest.mark.parametrize("finished", (True, False), ids=("packed", "drawn"))
+def test_r21_a_17_row_bar_that_takes_over_from_a_24_row_one_leaves_none_of_it(stepped, finished):
+    follow = Packed(noise(2)) if finished else plain()
+    first = Barred(noise(1), length=30, after=follow)  # 1.5 s: the bar is full before the hand-over
+    bar_up(stepped, first)
+    shows(stepped, painted(noise(1), 1.0))
+    stepped.run(1.0)
+    under = noise(2) if finished else dithered(plain().draw())
+    want = under_bar(noise(2)) if finished else dithered(screens.hold_bar(plain().draw(), BAR_TEXT, 1.0))
+    shows(stepped, want)
+    stepped.renderer.release()
+    stepped.run(0.1)
+    shows(stepped, under)
+    assert not stepped.problems
+
+
+def test_r21_a_24_row_bar_takes_over_from_a_17_row_one(stepped):
+    first = Packed(*[noise(1)] * 30)  # 1.5 s at 20 a second
+    first.after = Barred(noise(2))
+    bar_up(stepped, first)
+    shows(stepped, under_bar(noise(1)))
+    stepped.run(1.0)
+    shows(stepped, painted(noise(2), 1.0))
+    stepped.renderer.release()
+    stepped.run(0.1)
+    shows(stepped, noise(2))
+
+
+def test_r21_a_run_that_fails_under_the_bar_leaves_none_of_the_higher_one(stepped):
+    request = Barred(noise(1), length=None, broken=4)  # the fifth frame, halfway through the fill
+    bar_up(stepped, request)
+    assert len(stepped.problems) == 1 and request.drawn == 4
+    shows(stepped, under_bar(noise(1)))  # nothing is on show, so the bar is today's, over the last picture
+
+
+def test_r21_in_a_crossfade_the_request_gets_the_blend(stepped):
+    request = Barred(noise(1))
+    stepped.renderer.post(plain())
+    stepped.run(0.5)
+    stepped.renderer.post(request)
+    stepped.renderer.hold(BAR_TEXT)
+    stepped.run(0.01)
+    blend = Image.blend(plain().draw(), levels(noise(1)), 0.25)
+    assert request.calls[0][0].tobytes() == blend.tobytes()
+    shows(stepped, painted(dithered(blend), 0.0))
+    stepped.run(1.0)
+    assert request.calls[-1][0] is None
+    shows(stepped, painted(noise(1), 1.0))
+    assert not stepped.problems
+
+
+def test_r21_sleep_ends_the_bar_and_a_wake_draws_without_it(stepped):
+    request = Barred(noise(1))
+    bar_up(stepped, request)
+    stepped.renderer.sleep()
+    stepped.run(1.0)
+    stepped.renderer.wake()
+    stepped.run(0.5)
+    shows(stepped, noise(1))
+    composed, calls = boxes_of(stepped), len(request.calls)
+    stepped.renderer.release()
+    stepped.run(0.5)
+    assert not composed and len(request.calls) == calls
+
+
+def test_r21_release_and_a_new_hold_in_one_round_fill_again(stepped):
+    request = Barred(noise(1))
+    bar_up(stepped, request)
+    stepped.renderer.release()
+    stepped.renderer.hold(BAR_TEXT)
+    stepped.run(0.01)
+    shows(stepped, painted(noise(1), 0.0))
+    stepped.renderer.release()
+    stepped.run(0.1)
+    shows(stepped, noise(1))
+
+
+def test_r21_a_push_that_failed_sends_the_requests_bar_again(stepped):
+    stepped.renderer.post(plain())
+    stepped.run(0.5)
+    panel_takes_nothing(stepped)
+    bar_up(stepped, Barred(noise(1)))
+    panel_takes_nothing(stepped, False)
+    stepped.run(1.5)
+    shows(stepped, painted(noise(1), 1.0))
+
+
+def test_r21_release_while_the_panel_takes_nothing_owes_the_picture_without_the_bar(stepped):
+    bar_up(stepped, Barred(noise(1)))
+    panel_takes_nothing(stepped)
+    stepped.renderer.release()
+    stepped.run(0.1)
+    panel_takes_nothing(stepped, False)
+    stepped.run(1.5)
+    shows(stepped, noise(1))
+
+
+@pytest.mark.parametrize("length", (1, None), ids=("still", "running"))
+@pytest.mark.parametrize("bad", (OSError("no bar"), None), ids=("raises", "not a picture"))
+def test_r21_a_bar_that_cannot_be_drawn_is_a_drawing_error(stepped, length, bad):
+    class Unbarred(Barred):
+        def hold_bar(self, blend, text, frac):
+            if bad is not None:
+                raise bad
+
+    bar_up(stepped, Unbarred(noise(1), length=length))
+    assert [name for name, _ in stepped.problems] == ["Barred"]
+    shows(stepped, noise(1))
+    stepped.renderer.post(Barred(noise(2)))
+    stepped.run(0.5)
+    shows(stepped, noise(2))
