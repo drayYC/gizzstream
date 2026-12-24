@@ -16,7 +16,7 @@ import threading
 import numpy as np
 
 from timemachine.ui import anim
-from timemachine.ui.papermoon import adapter, core, motion, trip
+from timemachine.ui.papermoon import adapter, core, favorites, motion, trip
 from timemachine.ui.papermoon.night import layer
 from timemachine.ui.papermoon.playing import playing
 from timemachine.ui.text import KIND_NAMES, clean_track
@@ -38,6 +38,12 @@ HINT = ("Turn MONTH, DAY and YEAR", "Press SELECT to play")  # on the Dial until
 # The app says SELECT found nothing to play by posting the Dial four times, the lamp off in the first and third,
 # within this many seconds. The lamp's two tries are one move of the drawing, so only the first post starts it.
 BLINK_SPAN = 0.45
+
+SAVE_HOLD = "HOLD: SAVE SHOW"  # the bar's words for the hold that ends in a saving notice
+# The app takes the bar down after a hold that fired too, about 0.45 s after it came up: only a release well before
+# that says the hold was let go
+LET_GO = 0.3
+NOT_ADDED = "Couldn't add it"
 
 LAMPS = {"pause": 0.38, "stop": 0.0, "ended": 0.0}  # how bright the lamp of Playing is; in any other state, 1
 # The sign and the words in place of the song, while the music stands
@@ -79,10 +85,18 @@ def _new_dialer(view, days, counts):
     return motion.Dialer(adapter.Posted(view, days, counts), view.date)
 
 
+def _empty_shelf(night):
+    """Forget what `papermoon` kept for `night`, but for the postmark: that one is never cut on `ui-renderer`."""
+    mask = night.shelf.have.get("postmark")
+    night.shelf = core.Shelf(32)
+    if mask is not None:
+        night.shelf.have["postmark"] = mask
+
+
 def _on_stage(view, night):
     """The Night for `view`: `night` itself when its stage can stay, else one made now."""
     if night is not None and night.v.N != view.N:
-        night.shelf = core.Shelf(32)  # what `papermoon` kept of the strip is not keyed by the number of songs
+        _empty_shelf(night)  # what `papermoon` kept of the strip is not keyed by the number of songs
     return adapter.stage(view, night)
 
 
@@ -212,6 +226,41 @@ class _Run:
         return anim.Frame(None, packed=packed)
 
 
+class Saving:
+    """A saving notice over Playing or the Dial, until the app posts that screen again."""
+
+    def __init__(self, message):
+        self.at = message.at
+        about = message.request.about
+        self.failed = about == "failed"
+        self.hint = "" if self.failed else about  # how the copy will go
+        self._mask = self._of = None  # the postmark, and the show it is of
+
+    def picture(self, night, now, draw):
+        """The notice of a show that was kept, at `now`. `draw(date, kept, heart_r, flip)`: the screen under it.
+
+        With no postmark at hand the date stays and the heart comes on when the mark would have landed there.
+        """
+        s = now - self.at
+        if self._marked(night, s):
+            return favorites.saving(night, s, draw)
+        flip = min(1.0, (s + 0.034) / 0.23, max(0.0, (favorites.LENGTH - s) / 0.23))  # as `favorites.saving` turns it
+        return draw(date=True, kept=s >= favorites.HOME, heart_r=5.2, flip=flip)
+
+    def _marked(self, night, s):
+        """Whether the postmark is on `night`'s shelf. `favorites.saving` cuts it when it is not, which takes far
+        longer than a picture may; the shelf also loses things, so what was seen there once is held here."""
+        of = night.v.code, night.v.date
+        if s < favorites.FLY and (self._mask is None or self._of != of):
+            mask = night.shelf.have.get("postmark")  # once it has flown, a mark that comes is too late
+            if mask is not None:
+                self._mask, self._of = mask, of
+        if self._mask is None or self._of != of:
+            return False
+        night.keep("postmark", lambda: self._mask)
+        return True
+
+
 class Part:
     """What is on screen: a subclass for each kind of screen.
 
@@ -230,6 +279,10 @@ class Part:
         """The part that draws at `now`: one that has run out puts the next one on."""
         return self
 
+    def leave(self):
+        """A saving notice is coming, and it goes over Playing or the Dial only: a part that is neither puts
+        Playing on at once."""
+
     def cancel(self):
         """The part goes: cancel the jobs it asked for."""
 
@@ -245,9 +298,14 @@ class DialPart(Part):
         self._blinked = -math.inf  # the time of the post that last began a blink
         self._words = {}
         self._song = self._moon = None  # the song that plays on elsewhere, and the Night its small moon comes from
+        self._saving = None
+
+    def save(self, saving):
+        self._saving = saving
 
     def post(self, message, fresh):
         """Bring the Dial to what `message` says. `fresh`: the Dial was not on, so there is nothing to blink."""
+        self._saving = None
         request = message.request
         view = _dial_view(request.show, message.venue, request.options.get("combined"))
         days, counts = _days_and_counts(request)
@@ -297,14 +355,27 @@ class DialPart(Part):
         self._moon = adapter.stage(view, self._moon) if song else None
         # `papermoon` keeps the words by the identity of the small moon's Night, which stays the same for the next
         # song of a show and may be reused for a new one: what it kept has to go.
-        self.dialer.now["st"].shelf = core.Shelf(32)
+        _empty_shelf(self.dialer.now["st"])
 
     def picture(self, now):
         dt = 0.0 if self._drawn is None else (now - self._drawn) * 20  # the Dialer counts twentieths of a second
         self._drawn = now
-        image = self.dialer.frame(dt, now=self._moon, **self._words)
+        saving = self._saving
+        words = self._words
+        if saving is not None:
+            say = (NOT_ADDED, "") if saving.failed else (favorites.ADDED, saving.hint)
+            words = {**words, "say_over": say}
+
+        def draw(flip=None, **date):  # the Dial's notice has no sign to turn
+            nonlocal dt
+            image = self.dialer.frame(dt, now=self._moon, **words, **date)
+            dt = 0.0  # the mark in flight takes two drawings of one picture, and the time passes once
+            return image
+
         self.night = self.dialer.now["st"]
-        return image
+        if saving is None or saving.failed:
+            return draw()
+        return saving.picture(self.night, now, draw)
 
 
 class FlightPart(Part):
@@ -346,6 +417,9 @@ class FlightPart(Part):
         job = self._job
         ready = job is not None and job.finished.is_set() and not job.failed and adapter.same_stage(self._asked, view)
         self.scene.play(_on_stage(view, job.result if ready else self.trip.st), state, seek)
+
+    def leave(self):
+        self.cut(self.latest)
 
     def cancel(self):
         if self._job is not None:
@@ -425,11 +499,18 @@ class PlayingPart(Part):
         self._song, self._song_after = (night.v.n, night.v.track), 0.0  # the seconds of Playing before the song
         self._wanted = None  # (job, view, state, seek, when first asked): the stage that is to take over
         self._kept = None  # the last picture, and what it shows
+        self._saving = None
+
+    def save(self, saving):
+        """The lamp, the clocks and the strip stay as they are under the notice."""
+        self._saving, self._kept = saving, None
 
     def update(self, view, state, seek):
         """A post of the app. A new song, place, progress or heart goes onto the stage that is on; anything else
         takes a new stage, which is made aside."""
         now = self.scene.clock()
+        if self._saving is not None:  # the state's own words turn in again, from the show's line
+            self._saving, self._notice = None, (self._notice[0], now)
         on = self.night.v
         if adapter.same_stage(on, view):
             self._drop_wanted()
@@ -512,8 +593,16 @@ class PlayingPart(Part):
             flip = motion.notice(now - self._notice[1])
         lamp = self._lit(now)
         page = motion.page(at - self.scene.up - self._song_after)
-        self.still = (self.stood is not None and self._wanted is None and flip >= 1
-                      and now - self._lamp[2] >= motion.LAMP)
+        saving = self._saving
+        if saving is not None and saving.failed:
+            notice, flip = NOT_ADDED, motion.notice(now - saving.at)
+        added = saving is not None and not saving.failed
+        self.still = (self.stood is not None and self._wanted is None and now - self._lamp[2] >= motion.LAMP
+                      and (now - saving.at >= favorites.LENGTH if added else flip >= 1))
+        if added:
+            draw = functools.partial(playing, st, at - self.scene.t0, turn, page=page, notice=favorites.ADDED,
+                                     foot=saving.hint or words, lamp=lamp, frac=frac, n=n)
+            return saving.picture(st, now, draw)
         shown = st, st.v, at - self.scene.t0, turn, flip, page, notice, lamp, words, n, frac
         # A still picture that a post did not change is the one already drawn
         if not self.still or self._kept is None or self._kept[0] != shown:
@@ -671,7 +760,12 @@ class Scene:
 
     def _to_saving(self, message):
         """A saving notice, over Playing or the Dial."""
-        raise NotImplementedError("the paper look's saving")
+        if self.part is None:  # nothing is on: the screen it was posted over comes first
+            self._apply(self.last)
+        if self.last.kind == "flight":  # cut short, so its show is the one that is up from here on
+            self.show, self.state = self.last.request.show, "play"
+        self.part.leave()
+        self.part.save(Saving(message))
 
     def _to_art(self, message):
         """The rose: opening on an Opening, then open."""
@@ -752,9 +846,28 @@ class Front:
         self.scene = Scene(builder, clock, today)
         self._paper = False  # the request before this one was a paper one
         self._asleep = False
+        self._mark = None  # the job that cuts a postmark, and when the hold bar it is for came up
 
     def __getattr__(self, name):
         return getattr(self._renderer, name)
+
+    def hold(self, text):
+        """The postmark takes a quarter of a second to cut on the box, so it is asked for while YEAR is held."""
+        if text == SAVE_HOLD and self._paper and not self._asleep:
+            night = self.scene.night  # one read: the scene replaces it on its own thread
+            if night is not None:
+                job = Job("postmark", functools.partial(favorites.prepare, night))
+                self.scene.builder.queue(job)
+                self._mark = job, self._clock()
+        self._renderer.hold(text)
+
+    def release(self):
+        if self._mark is not None:
+            job, since = self._mark
+            if self._clock() - since < LET_GO:
+                job.cancel()
+            self._mark = None
+        self._renderer.release()
 
     def post(self, request, knob=False):
         self._renderer.post(self._queued(request), knob)

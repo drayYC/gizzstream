@@ -20,7 +20,8 @@ from timemachine.ui import anim, paper, prebuild, push, screens, states
 from timemachine.ui import render as render_mod
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Closing, Dial, Landing, Opening, RandomTrip, Spin, Static, Travel
-from timemachine.ui.papermoon import core
+from timemachine.ui.papermoon import core, favorites
+from timemachine.ui.papermoon.dial import dial as paper_dial
 from timemachine.ui.papermoon.playing import playing
 from timemachine.ui.screens import ShowView
 
@@ -1744,3 +1745,262 @@ def test_r14_a_landing_and_playing_taken_in_one_round_still_lands(unslept):
     last = stage.g.panel.picture.copy()
     stage.run(1.0)
     assert (stage.g.panel.picture != last).any() and not stage.g.problems
+
+
+# --- saving a show -------------------------------------------------------------------------------------------------
+
+COPY, AUDIENCE, STREAMS = (states.SAVED_HINTS[hint] for hint in ("copy", "audience", "streams"))
+SAVE_HOLD = "HOLD: SAVE SHOW"
+
+
+def save(desk, about, ago=0.0):
+    """Post the saving notice, `ago` seconds before now."""
+    message = paper.Message("saving", Static("Notice", lambda: None, about=about), "Notice", desk.now - ago)
+    desk.scene.put(message)
+    desk.scene.take(message)
+
+
+def drawn(desk, turned=None):
+    """The picture at this very moment. `turned`: how long Playing's record has turned, with Playing just up."""
+    if turned is not None:
+        stand_at(desk, turned, 0)
+    packed, _ = desk.scene.draw()
+    return packed, desk.scene.picture.copy()
+
+
+def night_on(desk):
+    part = desk.scene.part
+    return part.dialer.now["st"] if part.kind == "dial" else part.night
+
+
+def on_screen(kind, show=ui_samples.GD, mark=True, **state):
+    """A desk with Playing or the Dial drawn once, and, with `mark`, the postmark on its shelf as after a hold."""
+    desk = playing_desk()
+    desk.post(Spin(show, **state) if kind == "playing" else posted(hot=1))
+    look(desk, 1 / 30)
+    if mark:
+        favorites.prepare(night_on(desk))
+    return desk
+
+
+@pytest.fixture
+def cuts(monkeypatch):
+    """The names of the threads that cut a postmark, from now on."""
+    threads, real = [], favorites.postmark_mask
+
+    def cut(st):
+        threads.append(threading.current_thread().name)
+        return real(st)
+
+    monkeypatch.setattr(favorites, "postmark_mask", cut)
+    return threads
+
+
+@pytest.mark.parametrize("name, kind, about", [
+    ("S25g-favorite-added", "playing", COPY),
+    ("M15-favorite-audience", "playing", AUDIENCE),
+    ("S25g3-favorite-failed", "playing", "failed"),
+    ("S25g2-favorite-added-dial", "dial", COPY),
+    ("M16-favorite-streams", "dial", STREAMS),
+    ("M17-favorite-failed-dial", "dial", "failed"),
+])
+def test_r19_the_saving_notice_is_its_reference_on_the_panel(name, kind, about):
+    desk = on_screen(kind)
+    save(desk, about, ago=0.8)
+    on_panel(drawn(desk, turned=4 if kind == "playing" else None)[0], name)
+
+
+@pytest.mark.parametrize("hint", states.SAVED_HINTS.values())
+def test_r19_each_hint_is_the_song_line_on_both_screens(hint):
+    desk = on_screen("playing")
+    save(desk, hint, ago=0.8)
+    packed, _ = drawn(desk, turned=4)
+    assert np.array_equal(packed, core.to565(favorites.saving_playing(night_on(desk), 0.8, 4.0, hint)))
+    desk = on_screen("dial")
+    save(desk, hint, ago=0.8)
+    packed, _ = drawn(desk)
+    want = favorites.saving_dial(night_on(desk), 0.8, MAY77, YEARS, hint, hot=1)
+    assert ui_samples.compare(levels(core.to565(want)), levels(packed)).ok
+
+
+def test_r19_with_no_hint_the_song_line_stays():
+    desk = on_screen("playing")
+    save(desk, "", ago=0.8)
+    _, picture = drawn(desk, turned=4)
+    same(picture, favorites.saving(night_on(desk), 0.8, lambda **kw: playing(night_on(desk), 4.0,
+                                                                             notice=favorites.ADDED, **kw)))
+
+
+def test_r22_holding_year_cuts_the_postmark_on_ui_prebuild(cuts):
+    stage = Paper()
+    stage.scene.builder = prebuild.Builder(90)
+    try:
+        stage.front.post(Spin(ui_samples.GD))
+        stage.run(0.5)
+        stage.front.hold(SAVE_HOLD)
+        job = stage.front._mark[0]
+        assert job.finished.wait(20) and not job.failed
+        stage.run(0.45)
+        stage.front.release()
+        stage.front.post(Static("Notice", lambda: None, about=COPY))
+        for _ in range(8):  # down, landed, flying and a heart
+            stage.run(0.25)
+        assert cuts == ["ui-prebuild"] and not stage.g.problems
+    finally:
+        stage.scene.builder.stop()
+
+
+@pytest.mark.parametrize("held, cancelled", [(0.0, True), (0.2, True), (0.45, False)])
+def test_r22_a_hold_let_go_early_lets_the_job_go(held, cancelled):
+    front, renderer = recorded()
+    front.scene.builder, front.scene.night = HandBuilder(), object()
+    clock = front._clock
+    front.post(Spin(ui_samples.GD))
+    front.hold(SAVE_HOLD)
+    clock.now += held
+    front.release()
+    assert [job.cancelled for job in front.scene.builder.jobs] == [cancelled]
+    assert [name for name, _ in renderer.calls][-2:] == ["hold", "release"]
+
+
+@pytest.mark.parametrize("before, text", [(Spin(ui_samples.GD), "Random show"), (plain(), SAVE_HOLD),
+                                          (None, SAVE_HOLD)], ids=("other-hold", "menu", "asleep"))
+def test_r22_no_postmark_is_asked_for_without_a_save_hold_on_a_paper_screen(before, text):
+    front, renderer = recorded()
+    front.scene.builder, front.scene.night = HandBuilder(), object()
+    front.post(before or Spin(ui_samples.GD))
+    if before is None:
+        front.sleep()
+    front.hold(text)
+    front.release()
+    assert not front.scene.builder.jobs and ("hold", text) in renderer.calls
+
+
+def underneath(desk, s, hint=COPY):
+    """The notice over Playing without a postmark, as it is to look `s` seconds in."""
+    flip = min(1.0, (s + 0.034) / 0.23, max(0.0, (2.0 - s) / 0.23))
+    return playing(night_on(desk), 4.0, notice=favorites.ADDED, foot=hint, date=True, kept=s >= favorites.HOME,
+                   heart_r=5.2, flip=flip)
+
+
+@pytest.mark.parametrize("kind", ["playing", "dial"])
+def test_r19_without_a_postmark_the_heart_comes_on_and_nothing_is_cut(kind, cuts):
+    for s in (0.05, 0.8, 1.4, 1.8):
+        desk = on_screen(kind, mark=False)
+        save(desk, COPY, ago=s)
+        _, picture = drawn(desk, turned=4 if kind == "playing" else None)
+        if kind == "playing":
+            same(picture, underneath(desk, s))
+    assert not cuts
+
+
+@pytest.mark.parametrize("comes, used", [(0.8, True), (1.3, False)])
+def test_r19_a_postmark_that_comes_before_it_would_fly_is_used(comes, used, cuts):
+    desk = on_screen("playing", mark=False)
+    save(desk, COPY, ago=0.5)
+    drawn(desk, turned=4)
+    desk.now += comes - 0.5
+    favorites.prepare(night_on(desk))
+    _, picture = drawn(desk, turned=4)
+    assert np.array_equal(picture, underneath(desk, comes)) is not used
+    if used:
+        same(picture, favorites.saving_playing(night_on(desk), comes, 4.0, COPY))
+    assert len(cuts) == 1  # the one the test asked for
+
+
+@pytest.mark.parametrize("kind", ["playing", "dial"])
+def test_r19_a_shelf_emptied_in_the_notice_does_not_cut_again(kind, cuts):
+    desk = on_screen(kind)
+    save(desk, COPY, ago=0.5)
+    drawn(desk)
+    for _ in range(14):  # through the flight and the heart
+        night_on(desk).shelf = core.Shelf(32)
+        look(desk, 0.1)
+    assert len(cuts) == 1
+
+
+def test_r19_a_new_song_count_and_a_new_small_moon_keep_the_postmark(cuts):
+    desk = on_screen("playing")
+    night = night_on(desk)
+    desk.post(Spin(dataclasses.replace(ui_samples.GD, N=23)))
+    assert desk.scene.part.night is night and "postmark" in night.shelf.have
+    desk = on_screen("dial")
+    night = night_on(desk)
+    desk.post(posted(hot=1, now_playing=ui_samples.WSP))
+    assert "postmark" in night.shelf.have and len(cuts) == 2
+
+
+@pytest.mark.parametrize("request_", [Travel(asked(), 1977), Landing(FAR)], ids=("flight", "landing"))
+def test_r19_a_saving_notice_cuts_a_flight_to_playing_of_its_show(request_, unslept):
+    desk, part = flying()
+    if isinstance(request_, Landing):
+        desk.post(request_)
+    passes(desk, 0.6, made=False)  # its stage has been asked for
+    save(desk, COPY, ago=0.8)
+    playing_part = desk.scene.part
+    assert playing_part.kind == "playing" and part is not playing_part and desk.scene.builder.jobs[0].cancelled
+    assert (desk.scene.show.date, desk.scene.state) == (FAR.date, "play")
+    _, picture = drawn(desk, turned=4)
+    same(picture, underneath(desk, 0.8))
+
+
+@pytest.mark.parametrize("before, kind", [(Spin(ui_samples.GD), "playing"), (posted(hot=1), "dial"),
+                                          (Travel(asked(), 1977), "playing")], ids=("playing", "dial", "flight"))
+def test_r19_with_nothing_on_the_last_screen_comes_first(before, kind, unslept):
+    desk = playing_desk()
+    desk.post(before)
+    look(desk)
+    desk.scene.drop()
+    save(desk, "failed", ago=0.8)
+    assert desk.scene.part.kind == kind
+    drawn(desk)
+
+
+def test_r19_the_heart_stays_and_the_next_notice_starts_clean():
+    desk = on_screen("playing")
+    save(desk, COPY)
+    stand_at(desk, 4, 0)
+    before = look(desk, 2.0).copy()
+    desk.post(Spin(dataclasses.replace(ui_samples.GD, fav=True)))
+    after = look(desk)
+    same(before[:26, :34], after[:26, :34])
+    save(desk, "failed", ago=0.8)
+    _, picture = drawn(desk, turned=4)
+    same(picture, playing(night_on(desk), 4.0, notice="Couldn't add it"))
+    save(desk, COPY, ago=0.8)
+    _, picture = drawn(desk, turned=4)
+    same(picture, favorites.saving_playing(night_on(desk), 0.8, 4.0, COPY))
+
+
+@pytest.mark.parametrize("about", [COPY, "failed"], ids=("added", "failed"))
+def test_r19_a_paused_show_moves_for_the_notice_and_is_still_again_after(about):
+    stage = Paper()
+    stage.scene.builder = HandBuilder()
+    stage.front.post(Spin(ui_samples.GD, state="pause"))
+    stage.run(1.0)
+    rested = stage.g.panel.picture.copy()
+    lamp = stage.scene.part._lit(stage.g.clock())
+    stage.front.post(Static("Notice", lambda: None, about=about))
+    stage.run(0.3)
+    assert (stage.g.panel.picture != rested).any() and stage.scene.part._lit(stage.g.clock()) == lamp == 0.38
+    stage.run(2.0)
+    assert stage.scene.part.still and stage.g.renderer.step() is None
+    stage.front.post(Spin(dataclasses.replace(ui_samples.GD, fav=True), state="pause"))
+    stage.run(1.0)
+    assert stage.scene.part.still and stage.g.renderer.step() is None and not stage.g.problems
+
+
+def test_r19_the_dials_two_drawings_of_one_picture_pass_the_time_once(monkeypatch):
+    desk = on_screen("dial")
+    save(desk, COPY, ago=0.5)
+    look(desk)  # the mark is seen on the shelf before it flies
+    steps, real = [], desk.dialer.frame
+    monkeypatch.setattr(desk.dialer, "frame", lambda dt, **kw: (steps.append(dt), real(dt, **kw))[1])
+    desk.now += 0.8
+    look(desk, 0.1)
+    steps[0] -= 16.0  # the twentieths that passed without a picture
+    assert steps == [pytest.approx(2.0), 0.0]
+    del steps[:]
+    desk.post(posted(hot=1))
+    look(desk, 0.1)
+    assert len(steps) == 1 and steps[0] > 0
