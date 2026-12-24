@@ -21,6 +21,7 @@ import timemachine.ui
 from timemachine.ui import anim, artpack, paper, paper_art, prebuild, scenes, screens, theme, viz
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Closing, Landing, Opening, RandomTrip, Spin, Travel
+from timemachine.ui.input import InputModel
 from timemachine.ui.papermoon import core, favorites, gallery, program
 from timemachine.ui.papermoon.night import Night, View
 from timemachine.ui.text import clean_track
@@ -29,9 +30,9 @@ from .test_art_packs import png_bytes, put_pack, tool  # noqa: F401  `tool` is a
 from .test_paper_lists import a_list, open_row, say
 from . import ui_samples
 from .test_paper_engine import levels, no_ui_thread_left  # noqa: F401  the guard runs for every test here
-from .test_paper_stage import (BAND, DESIGN, Desk, FIRST, GD, PHISH, box_on_dial, closing_frame, kinds_of,
-                               landed_box, look, looks_app, names_of, one_evening, pick, playing_desk, rose_on, same,
-                               shows, unslept)  # noqa: F401  `unslept` is a fixture
+from .test_paper_stage import (BAND, DESIGN, Desk, FIRST, GD, ON_THE_ART, PHISH, box_on_dial, closing_frame,
+                               differs, give, kinds_of, landed_box, look, looks_app, names_of, one_evening, pick,
+                               playing_desk, rose_on, same, shows, unslept)  # noqa: F401  `unslept` is a fixture
 from .test_paper_stage import test_r27_the_docs_table_of_requests_is_the_code_s as the_table_is_the_code_s
 from .test_ui_app import (FLOW_DATES, SavedArchive, SavedPlayer, SavedTape, fl_adapters, flow_tape, make_app,
                           saved_archive)
@@ -2628,3 +2629,319 @@ def test_r29_the_code_map_names_the_new_files():
     listed = (ROOT / "docs" / "CODEMAP.md").read_text(encoding="utf-8")
     for name in ("paper_art.py", "test_paper_scenes.py", "test_paper_scenes_long.py"):
         assert "\n- `%s`: " % name in listed
+
+
+# ---------------------------------------------------------------- the moves
+
+
+def art_box():
+    """A box on Playing whose art has cheap scenes, so that a walk over many moves stays quick."""
+    box = landed_box(ambient_delay_s=6, bands={BAND: {"scenes": list(CHEAP)}})
+    box.ctl = box.app.controller  # the covers' helpers take a rig that has `press` and `ctl`
+    return box
+
+
+def answered(box):
+    """The rig's player never answers, and a skip would wait for the command before it."""
+    box.app.controller._pending.clear()
+    box.app.work.queue.clear()
+
+
+def draw_after(box, seconds=1 / 30):
+    box.g.clock.advance(seconds)
+    box.g.renderer.step()
+
+
+def draw_until(box, moment):
+    """The move that is on, drawn until `moment` seconds after its first picture."""
+    since = box.scene.part.since
+    while box.g.clock() - since < moment - 1e-6:
+        draw_after(box)
+    assert box.scene.part.since == since
+
+
+def back_to_playing(box):
+    """From wherever a control left the box, by the controls, to a Playing that plays."""
+    controller = box.app.controller
+    answered(box)
+    if controller.state == "menu":
+        box.press("month")
+        box.run(0.1)
+    if controller.state == "ambient":
+        box.press("select")
+    elif controller.state == "dial":
+        box.g.clock.advance(31.0)  # untouched: back to the show
+    box.run(0.2)
+    answered(box)
+    if controller.state == "paused":
+        box.press("play_pause")
+    box.run(0.6)
+    answered(box)
+    assert (controller.state, box.scene.part.kind) == ("playing", "playing")
+
+
+def open_to(box, moment):
+    """From Playing, left alone until the art opens; `moment` seconds into the opening."""
+    assert box.app.controller.state == "playing"
+    give(box.app, "hold_cancel", "day")  # a button let go: the box is left alone from here
+    box.run(0.3)  # the scene it opens with is asked for in Playing, and made
+    box.g.clock.advance(5.5)
+    for _ in range(20):
+        if box.app.controller.state == "ambient":
+            break
+        box.run(0.05)
+    box.g.renderer.step()
+    part = box.scene.part
+    assert part.kind == "art" and part.rose is not None and part.opens
+    draw_until(box, moment)
+
+
+def new_song(box):
+    """The player reports the other of the first two tracks."""
+    controller = box.app.controller
+    controller.on_position(1.0, 200.0, box.g.clock(), track=0 if controller.track else 1)
+    box.app.tick()
+
+
+def change_to(box, moment):
+    """The art opens, rests, and a new song brings a change; `moment` seconds into it."""
+    open_to(box, 0.0)
+    draw_after(box, 1.0)  # past the opening
+    part = box.scene.part
+    opened = part.since
+    assert not part.moving
+    answered(box)
+    new_song(box)
+    for _ in range(60):
+        if part.since != opened:
+            break
+        box.builder.step()
+        box.app.tick()
+        draw_after(box)
+    assert part.since != opened and part.moving
+    draw_until(box, moment)
+
+
+def used(box, kind, control):
+    """What the input layer makes of `control` used over the art: a turn, or of a button held down for a second and
+    a half a press and nothing more, for the art has no holds."""
+    controller, t = box.app.controller, box.g.clock()
+    model = InputModel(controller.label_for, lambda: controller.screen)
+    if kind == "turn":
+        return model.step(control, 1, t)
+    events = model.press(control, t)
+    assert [event.kind for event in events] == ["press"]
+    assert model.tick(t + 0.4) + model.tick(t + 1.5) + model.release(control, t + 1.6) == []
+    return events
+
+
+@pytest.mark.parametrize("moment", (0.0, 0.4, 0.7), ids=("start", "middle", "end"))
+@pytest.mark.parametrize("move", (open_to, change_to), ids=("opening", "change"))
+def test_r18_each_control_at_each_moment_of_a_move_closes_the_art_and_does_its_work(move, moment, unslept):  # noqa: F811
+    """For each control:
+
+    1. The art is brought to `moment` of an opening, or of a change.
+    2. The control is used while the clock stands still. In that round the closing starts from the picture on
+       screen; a knob has the Dial there and MONTH the menu.
+    3. A second later the controller and the player are where the same control leaves them from the art at rest,
+       and the art is gone.
+    4. By the controls the box comes back to Playing, where the next case opens the art again.
+    """
+    box = art_box()
+    controller = box.app.controller
+    for kind, control, state, command, part_after in ON_THE_ART:
+        back_to_playing(box)
+        move(box, moment)
+        draw_after(box)  # so that the picture on screen is the one of now
+        part, shown = box.scene.part, box.scene.picture.copy()
+        assert part.moving, control
+        # an opening is closed from as far as it got; a change from the whole picture, whatever it had reached
+        reached = paper.motion.opening(box.g.clock() - part.since)[0] if move is open_to else 1.0
+        answered(box)
+        before = box.panel.copy()
+        for event in used(box, kind, control):
+            box.app.handle(event)
+        box.app.tick()
+        box.g.renderer.step()
+        assert differs(box.panel, before), control
+        if part_after is None:
+            assert box.scene.part.covers, control
+        elif kind == "turn":
+            assert box.scene.part.kind == "dial", control
+        else:
+            back, turn = paper.motion.closing(0.0)
+            same(box.scene.picture, closing_frame(part, shown, min(back, reached), turn))
+            shows(box.g, core.to565(box.scene.picture))
+        box.run(1.0)  # past the closing, and past the wait for a second press of a skip
+        assert controller.state == state, control
+        assert command is None or command in [entry[0] for entry in box.app.work.queue], control
+        if part_after is None:
+            assert box.scene.part.covers, control
+        else:
+            assert box.scene.part.kind == part_after, control
+    back_to_playing(box)
+    assert not box.g.problems
+
+
+def over_the_box_s_own_message(box):
+    """A message the box raises itself: it says what it is, which is what has the paper look keep the screen under."""
+    box.ctl._show_notice("sonos", box.g.clock(), room="Den")
+    box.app.tick()
+
+
+COVERS_OF_THE_ART = pytest.mark.parametrize(
+    "cover, control", [(over_the_menu, "stop"), (over_the_box_s_own_message, "select"), (over_the_volume, "stop")],
+    ids=("menu", "message", "volume"))
+
+
+def unnamed_and_open(box, part, name):
+    """The art is back on the scene `name`: open, at rest, and with no song's name over it."""
+    assert box.scene.part is part and part.shown == name and is_a(part.rose, name)
+    assert not part.moving and not part.opens
+    draw_after(box, 0.1)  # longer than the wait between two pictures of any scene, so this one is of now
+    same(box.scene.picture, fresh(name, part.night, paper.ART_FROM + box.g.clock() - part.since))
+
+
+@COVERS_OF_THE_ART
+@pytest.mark.parametrize("move", ("opening", "change", "rest"))
+def test_r19_a_cover_over_a_move_or_the_art_at_rest_gives_the_same_scene_back(move, cover, control, unslept):  # noqa: F811
+    """A cover ends the move under it: the scene that was coming on is there open, with no record and no name, and
+    stays so with no change of its own."""
+    box = art_box()
+    if move == "opening":
+        open_to(box, 0.3)
+    else:  # in a change the new song's name is up; at rest its change and its name are both over
+        change_to(box, 0.3 if move == "change" else 7.0)
+    part = box.scene.part
+    name = part.shown
+    assert part.moving == (move != "rest")
+    cover(box)
+    box.run(1.0)
+    assert box.app.controller.state != "ambient"
+    del box.shown[:]
+    box.press(control)
+    box.g.renderer.step()
+    assert box.app.controller.state == "ambient"
+    unnamed_and_open(box, part, name)
+    since = part.since
+    for _ in range(3):
+        box.run(0.4)
+        unnamed_and_open(box, part, name)
+    assert part.since == since and not {"Opening", "Closing"} & set(names_of(box))
+
+
+@COVERS_OF_THE_ART
+@pytest.mark.parametrize("when", ("changed under it", "ready under it", "made later"))
+def test_r19_a_new_songs_scene_after_a_cover_is_the_right_one_and_raises_no_name(when, cover, control,
+                                                                                unslept):  # noqa: F811
+    """A scene picked before the cover and made by its end is there open; one made later, or picked only under the
+    cover, comes from the middle over the one that was on. None of the three raises the song's name."""
+    box = art_box()
+    open_to(box, 0.0)
+    made = when == "changed under it"  # else the next song's scene is still to be made when the song comes
+    box.run(1.2, made=made)
+    part = box.scene.part
+    old = part.shown
+    answered(box)
+    if not made:
+        new_song(box)
+        draw_after(box)
+        assert part.shown == old and not part.moving
+    cover(box)
+    if made:
+        box.run(0.1)
+        new_song(box)
+    box.run(1.0, made=when != "made later")
+    box.press(control)
+    box.g.renderer.step()
+    choice = box.scene._choice
+    new = next(name for name in choice.names + choice.spare if name != old)
+    assert part.night.v.track == box.app.controller.tape.titles[box.app.controller.track]
+    if when == "ready under it":
+        unnamed_and_open(box, part, new)
+        return
+    if when == "made later":
+        unnamed_and_open(box, part, old)
+        box.run(0.5, made=False)
+        unnamed_and_open(box, part, old)
+        box.builder.step()
+    else:  # it was picked only under the cover, so the one that was on is there first, for one picture
+        assert part.shown == old and not part.moving
+        same(box.scene.picture, fresh(old, part.night))
+    last = box.scene.picture.copy()
+    draw_after(box, 0.1)
+    assert part.shown == new and part.moving
+    same(box.scene.picture, through_the_middle(part.night, last, fresh(new, part.night), 0.0))
+
+
+@pytest.mark.parametrize("wish", ("another", "the one on screen"))
+@pytest.mark.parametrize("move", ("opening", "change"))
+def test_r16_of_the_steps_during_a_move_only_the_last_is_reached_after_it(move, wish):
+    """Two steps during one move: the move runs on, then one change goes to the later wish, or none when that wish
+    is the scene already coming on."""
+    song = 1 if move == "opening" else 2
+    if move == "opening":
+        desk = playing_with(chosen(1, "kaleido"))
+        desk.post(Opening(GD, data=chosen(2, "kaleido")))
+        look(desk)
+    else:
+        desk = art_on_with("kaleido", "tunnel")[0]
+        tell(desk, NEW_SONG)
+    part, shown, since = desk.scene.part, desk.scene.part.shown, desk.scene.part.since
+    last_wish = "scales" if wish == "another" else shown
+    for step, name in enumerate(("rays", last_wish), 4):
+        tell(desk, chosen(step, name, song=song, part=step - 3))
+        make_all(desk)
+        picture = look(desk, 0.1).copy()
+        assert part.shown == shown and part.since == since and part.moving
+    picture, before = look(desk, 0.6).copy(), picture
+    assert part.shown == last_wish
+    if wish == "another":
+        assert part.moving and part.since == desk.now
+        same(picture, through_the_middle(part.night, before, fresh("scales", part.night), 0.0))
+        since = part.since
+    for _ in range(3):
+        look(desk, 1.0)
+        assert part.shown == last_wish and part.since == since and not part.moving
+
+
+THIRD = dataclasses.replace(GD, n=14, track="Stella Blue")
+
+
+@pytest.mark.parametrize("why", ("it keeps its scene", "its scene cannot be made"))
+def test_r17_a_new_song_with_no_change_of_scene_still_raises_its_name(monkeypatch, why):
+    """1. The art is at rest on `kaleido`, and a new song comes that brings no other scene.
+    2. Its name rises over the scene, which runs on.
+    3. Another such song comes while the name is up: the name is now that one's, and rises again.
+    """
+    if why == "its scene cannot be made":
+        monkeypatch.setitem(program.SCENES, "tunnel", broken("tunnel", "made"))
+    name = "kaleido" if why == "it keeps its scene" else "tunnel"
+    desk, part = art_on_with("kaleido")
+    opened = part.since
+    plain = lambda: fresh("kaleido", part.night, paper.ART_FROM + desk.now - opened - paper.motion.OPEN)
+    for song, show in ((2, DEAL), (3, THIRD)):
+        tell(desk, chosen(song + 1, name, song=song), show, after=0.0)
+        since = desk.now
+        make_all(desk)
+        picture = look(desk, 0.5).copy()
+        up = paper.motion.named(desk.now - since)
+        assert part.night.v.track == show.track and part.shown == "kaleido" and part.since == opened
+        assert not part.moving and up == 1 and (picture != plain()).any()
+        same(picture, paper.messages.caption(plain().copy(), part.night, up))
+    same(look(desk, paper.motion.NAME), plain())
+
+
+def test_r17_after_two_songs_the_name_and_the_scene_are_those_of_the_one_that_plays():
+    """Two songs come before either scene is made: one change, to the later song's scene, under its name."""
+    desk, part = art_on_with("kaleido")
+    opened = part.since
+    tell(desk, chosen(3, "tunnel", song=2), DEAL)
+    tell(desk, chosen(4, "rays", song=3), THIRD)
+    since = desk.now
+    old = fresh("kaleido", part.night, paper.ART_FROM + desk.now - opened - paper.motion.OPEN)
+    make_all(desk)
+    picture = look(desk, 0.1)
+    assert part.shown == "rays" and part.night.v.track == THIRD.track and asked_for(desk)[-1] == "rays"
+    expected = through_the_middle(part.night, old, fresh("rays", part.night), 0.0)
+    same(picture, paper.messages.caption(expected, part.night, paper.motion.named(desk.now - since)))
