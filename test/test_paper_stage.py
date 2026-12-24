@@ -1,19 +1,26 @@
 """Tests of the paper look's stage: what reaches the screen's requests, and what draws them.
 
-A test is named `test_r<n>_...`. No thread is started and no clock is read: the app tests drive `App._do_play`,
-`execute` and `tick` by hand on the made-up clock.
+A test is named `test_r<n>_...`. The clock is made up and the app tests drive `App._do_play`, `execute` and `tick`
+by hand. A thread is started only where the threads themselves are what is tested.
 """
 import dataclasses
 import datetime
+import logging
+import pathlib
+import subprocess
+import sys
+import threading
 import types
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from timemachine.ui import anim, push, screens, states
+from timemachine.ui import anim, paper, prebuild, push, screens, states
 from timemachine.ui import render as render_mod
-from timemachine.ui.anim import Dial, RandomTrip, Static, Travel
+from timemachine.ui import settings as ui_settings
+from timemachine.ui.anim import Ambient, Closing, Dial, Landing, Opening, RandomTrip, Spin, Static, Travel
+from timemachine.ui.papermoon import core
 from timemachine.ui.screens import ShowView
 
 from .test_paper_engine import (BAR_TEXT, Packed, Stepped, dithered, levels, noise, panel_takes_nothing, plain, shows,
@@ -510,3 +517,413 @@ def test_r21_a_bar_that_cannot_be_drawn_is_a_drawing_error(stepped, length, bad)
     stepped.renderer.post(Barred(noise(2)))
     stepped.run(0.5)
     shows(stepped, noise(2))
+
+
+# --- the stage: `Front`, the queue and the scene ------------------------------------------------------------------
+
+
+def show_of(day=1, venue="", **facts):
+    return ShowView(BAND, (3, day, 1969), venue, **facts)
+
+
+def dial(day=1, **facts):
+    return Dial(show_of(day, **facts), frozenset(range(1, 31)), {})
+
+
+def colour(value):
+    return np.full((128, 160, 3), float(value), np.float32)
+
+
+class Stand(paper.Part):
+    """A part until the real one is there: one colour, which says the day of the last message."""
+
+    def __init__(self, kind):
+        self.kind, self.day, self.cancelled, self.broken = kind, 0, False, False
+
+    def picture(self, now):
+        if self.broken:
+            raise OSError("no picture")
+        return colour(self.day * 8)
+
+    def cancel(self):
+        self.cancelled = True
+
+
+@pytest.fixture
+def applied(monkeypatch):
+    """Stand-ins for the parts. Returns the messages the scene applied, in order."""
+    seen = []
+
+    def seam(scene, message):
+        seen.append(message)
+        if scene.part is None or scene.part.kind != message.kind:
+            scene.part = Stand(message.kind)
+        show = getattr(message.request, "show", None)
+        if show is not None:
+            scene.part.day = show.date[1]
+        scene.part.still = message.kind == "playing" and message.request.state != "play"
+
+    for kind in ("dial", "flight", "landing", "playing", "saving", "art", "closing"):
+        monkeypatch.setattr(paper.Scene, "_to_" + kind, seam)
+    return seen
+
+
+class Paper:
+    """A `Front` over a paper renderer that is never started."""
+
+    def __init__(self):
+        self.g = Stepped(push.PaperRenderer, 90)
+        self.front = paper.Front(self.g.renderer, None, self.g.clock, lambda iso: f"Venue of {iso}",
+                                 datetime.date.today)
+        self.scene = self.front.scene
+
+    def run(self, seconds=0.2):
+        self.g.run(seconds)
+
+    def shows(self, day):
+        shows(self.g, core.to565(colour(day * 8)))
+
+
+@pytest.fixture
+def stage(applied):
+    return Paper()
+
+
+def recorded(renderer=None):
+    renderer = renderer or RecordingRenderer()
+    clock = AppClock()
+    return paper.Front(renderer, None, clock, lambda iso: f"Venue of {iso}", datetime.date.today), renderer
+
+
+def test_r2_a_paper_post_goes_on_as_a_screen_under_todays_name():
+    front, renderer = recorded()
+    requests = [dial(), Travel(show_of(), 1968), RandomTrip(show_of(), (1968, 1969)), Landing(show_of()),
+                Spin(show_of()), Opening(show_of()), Ambient(show_of()), Closing(show_of())]
+    for request in requests:
+        front.post(request)
+    screens_posted = renderer.requests()
+    assert [type(screen) for screen in screens_posted] == [paper.Screen] * len(requests)
+    assert [screen.name for screen in screens_posted] == [request.name for request in requests]
+    assert [screen.message.request for screen in screens_posted] == requests
+    assert [screen.message.kind for screen in screens_posted] == [
+        "dial", "flight", "flight", "landing", "playing", "art", "art", "closing"]
+    after = {screen.name: screen.after.name for screen in screens_posted if screen.after is not None}
+    assert after == {"Landing": "Spin", "Opening": "Ambient", "Closing": "Spin"}
+    assert all(screen.after.message is None and screen.after.after is None
+               for screen in screens_posted if screen.after is not None)
+
+
+def test_r2_any_other_request_goes_on_as_it_is_and_forgets_what_is_on():
+    front, renderer = recorded()
+    notice = Static("Notice", lambda: None, about="saved")
+    front.post(notice)  # nothing of the paper look before it: today's notice
+    front.post(dial())
+    front.post(notice)
+    front.post(Static("Menu", lambda: None))
+    posted = renderer.requests()
+    assert posted[0] is notice and posted[2].message.kind == "saving" and posted[2].name == "Notice"
+    assert posted[3].name == "Menu" and type(posted[3]) is Static
+    assert list(front.scene._queue) == [paper._DROP]
+
+
+def test_r2_a_dial_has_its_venue_at_once():
+    front, renderer = recorded()
+    front.post(dial(5))
+    front.post(dial(5, venue="The Barn"))
+    front.post(Dial(show_of(5), frozenset({6}), {}))  # no show on that date
+    assert [screen.message.venue for screen in renderer.requests()] == ["Venue of 1969-03-05", "The Barn", ""]
+
+
+def test_r2_a_kind_of_source_and_a_saved_show_reach_the_drawing():
+    view = paper.view_of(show_of(kind="matrix", saved=True, fav=True))
+    assert (view.kind, view.saved, view.kept, view.band) == ("matrix", True, True, "Grateful Dead")
+    assert paper.view_of(show_of(sbd=True)).kind == "sbd"
+    assert paper.view_of(show_of(kind="unknown")).kind == ""
+
+
+def test_r3_thirty_turns_in_one_round_are_applied_in_order(stage, applied):
+    for day in range(1, 31):
+        stage.front.post(dial(day))
+    stage.run()
+    assert [message.request.show.date[1] for message in applied] == list(range(1, 31))
+    stage.shows(30)
+
+
+def test_r3_a_landing_and_its_spin_in_one_round_are_both_applied(stage, applied):
+    stage.front.post(Landing(show_of(4)))
+    stage.front.post(Spin(show_of(4)))
+    stage.run()
+    assert [message.kind for message in applied] == ["landing", "playing"]
+
+
+def test_r3_a_dial_after_a_menu_is_a_new_one(stage):
+    stage.front.post(dial(2))
+    stage.run()
+    before = stage.scene.part
+    stage.front.post(plain())
+    stage.front.post(dial(3))
+    stage.run(1.0)
+    assert before.cancelled and stage.scene.part is not before
+    stage.shows(3)
+
+
+def test_r3_asleep_only_the_newest_post_is_kept_behind_the_drop(stage, applied):
+    stage.front.post(dial(1))
+    stage.run()
+    before = stage.scene.part
+    stage.front.sleep()
+    stage.run(1.0)
+    for turn in range(10_000):
+        stage.front.post(dial(1 + turn % 30))
+    assert len(stage.scene._queue) == 2 and stage.scene._queue[0] is paper._DROP
+    stage.front.wake()
+    stage.run(1.0)
+    assert before.cancelled and len(applied) == 2
+    stage.shows(1 + 9999 % 30)
+
+
+def test_r3_with_the_drawing_held_up_every_turn_is_applied_and_the_last_is_shown(applied, monkeypatch):
+    held, entered, last = threading.Event(), threading.Event(), threading.Event()
+    g = Stepped(render_mod.Renderer, 90)
+    drawn = Stand.picture
+
+    def picture(part, now):
+        entered.set()
+        held.wait(5)
+        if part.day == 30:
+            last.set()
+        return drawn(part, now)
+
+    monkeypatch.setattr(Stand, "picture", picture)
+    renderer = render_mod.Renderer(g.display)
+    front = paper.Front(renderer, None, g.clock, lambda iso: "", datetime.date.today)
+    renderer.start()
+    try:
+        front.post(dial(1))
+        assert entered.wait(5)
+        for day in range(2, 31):
+            front.post(dial(day))
+        held.set()
+        assert last.wait(5)
+    finally:
+        held.set()
+        renderer.stop()
+    assert [message.request.show.date[1] for message in applied] == list(range(1, 31))
+
+
+def test_r4_posting_leaves_the_scene_alone_and_drawing_adds_nothing_to_the_renderers_store(stage):
+    keys = set(stage.g.renderer._shared)
+    stage.front.post(dial(1))
+    assert stage.scene.part is None and stage.scene.picture is None
+    stage.run()
+    assert set(stage.g.renderer._shared) == keys and not stage.g.problems
+
+
+def test_r23_no_paper_picture_is_crossfaded_with_another(stage):
+    stage.front.post(dial(1))
+    stage.run(1.0)
+    for request in (Spin(show_of(2)), Travel(show_of(3), 1968), dial(4)):
+        stage.front.post(request)
+        stage.g.renderer.step()
+        assert stage.g.renderer._fade is None
+
+
+@pytest.mark.parametrize("knob", (False, True), ids=("press", "knob"))
+def test_r23_between_a_menu_and_the_paper_look_there_is_a_crossfade_unless_a_knob_turned(stage, knob):
+    stage.front.post(plain())
+    stage.run(1.0)
+    stage.front.post(dial(1), knob=knob)
+    stage.g.renderer.step()
+    assert (stage.g.renderer._fade is None) == knob
+    stage.run(1.0)
+    stage.shows(1)
+
+
+@pytest.mark.parametrize("with_request", (False, True), ids=("bare", "with a request"))
+def test_r25_after_sleep_the_picture_is_drawn_on_a_fresh_screen(stage, applied, with_request):
+    stage.front.post(dial(1))
+    stage.run()
+    before = stage.scene.part
+    stage.front.sleep()
+    stage.run(1.0)
+    stage.front.wake(dial(2) if with_request else None)
+    stage.run(1.0)
+    assert before.cancelled and stage.scene.part is not before
+    assert len(applied) == 2
+    stage.shows(2 if with_request else 1)
+
+
+def test_r25_a_picture_that_fails_drops_the_scene_and_the_next_post_draws_again(stage):
+    stage.front.post(dial(1))
+    stage.run()
+    before = stage.scene.part
+    before.broken = True
+    stage.run()
+    assert [name for name, _ in stage.g.problems] == ["Dial"]
+    assert stage.scene.part is None and before.cancelled
+    stage.front.post(dial(2))
+    stage.run()
+    stage.shows(2)
+
+
+@pytest.mark.parametrize("request_", (Landing(show_of(7)), Opening(show_of(7)), Closing(show_of(7))),
+                         ids=("landing", "opening", "closing"))
+def test_r25_a_move_that_fails_goes_on_to_playing_of_its_show(stage, applied, monkeypatch, request_):
+    def fails(scene, message):
+        raise OSError("no part")
+
+    for kind in ("landing", "art", "closing"):
+        monkeypatch.setattr(paper.Scene, "_to_" + kind, fails)
+    stage.front.post(request_)
+    stage.run()
+    assert [(message.kind, message.request.show) for message in applied] == [("playing", request_.show)]
+    stage.shows(7)
+
+
+def test_r25_the_move_ends_its_run_and_what_follows_takes_nothing(stage, applied, monkeypatch):
+    monkeypatch.setattr(Stand, "moving", True)
+    stage.front.post(Landing(show_of(4)))
+    stage.run()
+    assert stage.g.renderer._request.message is not None
+    stage.scene.part.moving = False
+    stage.run()
+    assert stage.g.renderer._request.name == "Spin" and stage.g.renderer._request.message is None
+    assert [message.kind for message in applied] == ["landing"] and not stage.g.problems
+
+
+def test_r25_a_part_that_is_not_there_yet_is_a_drawing_error():
+    stage = Paper()
+    stage.front.post(dial(1))
+    stage.run()
+    assert [(name, type(error)) for name, error in stage.g.problems] == [("Dial", NotImplementedError)]
+
+
+def minute_lines(caplog):
+    return [record.getMessage() for record in caplog.records if record.name == "timemachine.ui.paper"]
+
+
+def drive(run, clock, numbers, start=0):
+    """Draw the pictures `numbers` of `run`, each at its own time on a grid of 30 a second."""
+    at = start
+    for i in numbers:
+        clock.advance((i - at) / paper.RATE)
+        run.frame(i)
+        at = i
+
+
+@pytest.fixture
+def running(applied):
+    """A Screen's run, started as the renderer does, on the made-up clock."""
+    front, renderer = recorded()
+    front.post(Ambient(show_of(1)))
+    return renderer.requests()[-1].start({}), front.scene
+
+
+def test_r30_three_minutes_log_three_lines(running, caplog):
+    run, scene = running
+    caplog.set_level(logging.INFO)
+    drive(run, scene.clock, range(3 * 60 * paper.RATE + 10))  # a few over: a sum of steps may land a hair short
+    assert minute_lines(caplog) == ["paper: Ambient 30.0 a second, 0 late, slowest 33 ms"] * 3
+
+
+def test_r30_pictures_passed_over_are_counted_late(running, caplog):
+    run, scene = running
+    caplog.set_level(logging.INFO)
+    drive(run, scene.clock, [i for i in range(60 * paper.RATE + 2) if not 100 <= i < 160])
+    assert minute_lines(caplog) == ["paper: Ambient 29.0 a second, 60 late, slowest 2033 ms"]
+
+
+@pytest.mark.parametrize("end", ("still", "drop"))
+def test_r30_a_still_picture_and_a_drop_end_the_count_with_no_line(running, caplog, end):
+    run, scene = running
+    caplog.set_level(logging.INFO)
+    drive(run, scene.clock, range(59 * paper.RATE))
+    if end == "still":
+        scene.part.still = True
+        run.frame(59 * paper.RATE)
+        scene.part.still = False
+    else:
+        scene.drop()
+        scene.part = Stand("art")
+    drive(run, scene.clock, range(59 * paper.RATE, 90 * paper.RATE), start=59 * paper.RATE)
+    assert minute_lines(caplog) == []
+
+
+@pytest.mark.parametrize("fails", (False, True), ids=("made", "fails"))
+def test_r22_a_job_is_made_on_the_builders_thread(fails):
+    def make():
+        if fails:
+            raise OSError("no card")
+        return threading.current_thread().name
+
+    builder, job = prebuild.Builder(90), paper.Job("stage", make)
+    try:
+        builder.queue(job)
+        assert job.finished.wait(10)
+    finally:
+        builder.stop()
+    assert job.failed == fails and job.result == (None if fails else "ui-prebuild")
+
+
+def test_r22_a_cancelled_job_is_not_made():
+    builder, job = prebuild.Builder(90), paper.Job("stage", lambda: pytest.fail("made"))
+    job.cancel()
+    try:
+        builder.queue(job)
+        assert job.finished.wait(10)
+    finally:
+        builder.stop()
+    assert job.result is None and not job.failed
+
+
+def test_r1_todays_look_loads_none_of_the_paper_looks_code():
+    code = ("import sys\n"
+            "import test.conftest\n"  # the stand-ins for the Pi's libraries
+            "from test.test_ui_app import make_app\n"
+            "from test.ui_fakes import AppClock, RecordingRenderer\n"
+            "make_app(RecordingRenderer(), AppClock())\n"
+            "print(sorted(m for m in sys.modules if m.startswith(\n"
+            "    ('timemachine.ui.paper', 'timemachine.ui.push'))))\n")
+    root = pathlib.Path(__file__).resolve().parent.parent
+    done = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=60,
+                          env={"HOME": str(pathlib.Path.home()), "PYTHONDONTWRITEBYTECODE": "1"})
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "[]"
+
+
+def looks_app(look):
+    renderer = RecordingRenderer()
+    return make_app(renderer, AppClock(), settings=ui_settings.Settings(look=look)), renderer
+
+
+def test_r1_both_looks_post_the_same_requests():
+    posted = {}
+    for look in ("now", "paper"):
+        app, renderer = looks_app(look)
+        open_dial(app)
+        app.controller.model.set_date(datetime.date(1969, 3, 5))
+        select(app)
+        for _ in range(100):
+            app.clock.advance(0.1)
+            app.controller.step(app.clock())
+        posted[look] = [r.message.request if isinstance(r, paper.Screen) else r
+                        for r in renderer.requests() if not (isinstance(r, paper.Screen) and r.message is None)]
+
+    def facts(request):
+        names = getattr(request, "__slots__", None) or [field.name for field in dataclasses.fields(request)]
+        return type(request), {name: getattr(request, name) for name in names if name not in ("pre", "warm", "draw")}
+
+    assert [facts(r) for r in posted["paper"]] == [facts(r) for r in posted["now"]]
+    assert any(isinstance(r, Dial) for r in posted["now"]) and any(isinstance(r, Travel) for r in posted["now"])
+
+
+def test_r22_the_paper_look_makes_nothing_ahead(monkeypatch):
+    app, renderer = looks_app("paper")
+    monkeypatch.setattr(app, "_warm", lambda *args: pytest.fail("warmed"))
+    controller = app.controller
+    assert (controller.pre_for, controller.pre_ahead, controller.warm_for) == (None, None, None)
+    assert app.renderer is renderer
+    open_dial(app)
+    app.controller.model.set_date(datetime.date(1969, 3, 5))
+    select(app)
+    assert any(name == "play" for name, *_ in app.work.queue)
