@@ -2457,8 +2457,8 @@ def turned_on(show=GD):
 
 
 def open_rose(part, seconds):
-    """The rose of `part`'s show `seconds` after it has opened."""
-    return paper.Rose(part.under.night).draw(6.0 + seconds)
+    """The scene that `part` shows, `seconds` after it has opened."""
+    return part.rose.draw(6.0 + seconds)
 
 
 def test_r22_the_dial_and_then_the_rose_are_asked_for_a_moment_into_playing():
@@ -3525,8 +3525,8 @@ def test_r20_each_control_closes_the_rose_in_the_next_round_and_does_its_work(un
                 box.press("play_pause")
             box.g.clock.advance(6.5)
         box.run(1.5, made=False)
-        if box.scene._rose_job is None or not box.scene._rose_job.finished.is_set():
-            box.builder.step()  # the first time only: the one rose of this show
+        if box.scene.part.kind != "art" or box.scene.part.rose is None:
+            box.builder.step()  # the first time only: the scene it opens with is kept from then on
             box.run(1.5, made=False)
         assert box.scene.part.kind == "art" and box.scene.part.rose is not None, control
         controller._pending.clear()  # the rig's player never answers, and a skip waits for the command before it
@@ -3628,7 +3628,7 @@ def test_r20_the_rose_opens_after_the_delay_and_not_before_and_never_with_visual
         rose_on_panel(box)
     else:
         assert box.scene.part.kind == "playing" and not {"Opening", "Ambient"} & set(names_of(box))
-        assert "rose" not in [job.kind for job in box.builder.jobs]
+        assert not [job.kind for job in box.builder.jobs if job.kind in paper.program.SCENES]
 
 
 def test_r20_closed_while_it_opens_the_record_runs_back_from_there(unslept, monkeypatch):
@@ -3665,7 +3665,8 @@ def test_r20_with_no_rose_to_show_playing_goes_on_on_the_panel(how, unslept, mon
     box.play(FIRST)
     box.run(7.5, made=made)  # the landing, then the delay
     assert box.app.controller.state == "ambient" and box.scene.part.rose is None
-    assert [job.finished.is_set() for job in box.builder.jobs if job.kind == "rose"] == [made]
+    tried = [job.finished.is_set() for job in box.builder.jobs if job.kind in paper.program.SCENES]
+    assert tried == ([True] * len(tried) if made else [False]) and tried  # every failure is followed by the next
     pictures = []
     for _ in range(3):
         box.run(1.0, made=made)

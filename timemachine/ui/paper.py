@@ -12,17 +12,16 @@ import functools
 import logging
 import math
 import threading
-import types
 
 import numpy as np
 
 from timemachine.ui import anim
 from timemachine.ui.paper_lists import (CodePart, CollectingPart, home, InfoPart, ListPart, MessagePart, Part,
                                         PlainPart, said, SAYS, VolumePart)
-from timemachine.ui.papermoon import adapter, core, favorites, messages, motion, record, trip
-from timemachine.ui.papermoon.night import layer
+from timemachine.ui.papermoon import adapter, core, favorites, messages, motion, program, record, trip
+from timemachine.ui.papermoon.night import layer, Night
 from timemachine.ui.papermoon.playing import playing
-from timemachine.ui.papermoon.rose import Rose
+from timemachine.ui.papermoon.rose import Rose  # noqa: F401  (still looked up here, as `paper.Rose`)
 from timemachine.ui.text import KIND_NAMES, clean_track
 from timemachine.ui.theme import band
 
@@ -72,7 +71,8 @@ FLIGHT_ALONE = 0.45
 LANDING_LATE = 5.0  # seconds the flight waits at most for that stage, once the sound is ready
 # Seconds of Playing before the Dial and the art are made ahead: a box that is being worked leaves Playing again before
 AHEAD = 1.2
-ART_FROM = 6.0  # the rose's own time when it comes on: at 0 it has hardly opened
+ART_FROM = 6.0  # a scene's own time when it comes on: at 0 the rose has hardly opened
+NO_CHOICE = anim.Art(0, (0, 0), ("rose",))  # for a show that no request has said a choice of scenes for
 
 _DROP = object()  # in the queue: forget what is on before taking what follows
 
@@ -126,10 +126,11 @@ def _first_dial(make):
     return dialer
 
 
-def _bloom(look):
-    """The rose of a show and its first picture, which the record opens onto."""
-    rose = Rose(look)
-    return rose, rose.draw(ART_FROM)
+def _bloom(name, view, stops=None):
+    """The scene `name` of the song of `view`, and its first picture, which the record opens onto. It has a Night
+    of its own: the one on stage changes while it plays, and some scenes keep reading theirs."""
+    scene = program.make(name, Night(view), stops)
+    return scene, scene.draw(ART_FROM)
 
 
 def _empty_shelf(night):
@@ -203,7 +204,7 @@ class Job:
     def __init__(self, kind, make):
         self.kind, self._make = kind, make
         self.finished = threading.Event()
-        self.cancelled = self.failed = False
+        self.cancelled = self.failed = self.begun = False
         self.result = None
         self.frames = {}
         self._made = False
@@ -213,11 +214,17 @@ class Job:
 
     def build(self, i, ctx):
         self._made = True
+        # In this order: the scene cancels and then looks at `begun`, so neither can miss the other
+        self.begun = True
+        if self.cancelled:
+            return
         try:
-            self.result = self._make()
+            result = self._make()
         except Exception:
             self.failed = True
             raise  # the builder logs the type
+        if not self.cancelled:
+            self.result = result
 
     def cancel(self):
         self.cancelled = True
@@ -680,21 +687,22 @@ class PlayingPart(Part):
 
 
 class ArtPart(Part):
-    """The rose. It is Playing until the rose is made; then the record opens onto it, or it comes as a cut. Closing
-    runs the record back to Playing."""
+    """The full-screen art: one scene at a time, `rose`. It is Playing until the first is made; then the record
+    opens onto it, or it comes as a cut. The next one comes as a cut. Closing runs the record back to Playing."""
 
     kind = "art"
 
     def __init__(self, scene, under, opens):
         self.scene = scene
-        self.under = under  # the Playing that the rose is over: it keeps the stage, the song and the clocks
-        self.opens = opens  # the record opens onto the rose; else it comes as a cut
-        self.rose = None  # set with the first picture that has it
+        self.under = under  # the Playing that the art is over: it keeps the stage, the song and the clocks
+        self.opens = opens  # the record opens onto the scene; else it comes as a cut
+        self.rose = None  # the scene on screen, set with the first picture that has it
         self.since = None  # when it came on
         self.closing = None  # when the record began to run back
-        self.away = False  # it closes for another show: the rose stays until that stage is made
+        self.away = False  # it closes for another show: the scene stays until that stage is made
         self.then = None  # (view, state, seek): what Playing shows after the closing
-        self._of = None  # the show the rose is of
+        self._of = None  # the show the scene is of
+        self._key = None  # (its name, the song number it was made for)
         self._first = self._old = None  # the two pictures the record opens between
         self._from = self._back = None  # the two it closes between
         self._reached = 1.0  # how far the record has opened
@@ -774,12 +782,21 @@ class ArtPart(Part):
             self.since = now
         s = now - self.since
         opening = self.opens and s < motion.OPEN
+        if not self.away and not self.under.waiting:
+            made = self.scene.next_for(st, self._key)  # asked for during the opening too, shown after it
+            if made and not opening:
+                self._key, (self.rose, self._first) = made
+                self.since, self.opens, s = now, False, 0.0
         if opening:
             p, turn = motion.opening(s)
             image = record.through(st, self._old, self._first, p, record.MX, record.MY, record.MR, turn)
             self._reached = p
         else:
-            image = self.rose.draw(ART_FROM + s - (motion.OPEN if self.opens else 0.0))
+            try:
+                image = self.rose.draw(ART_FROM + s - (motion.OPEN if self.opens else 0.0))
+            except Exception:
+                self.scene.fail(self._key[0])
+                raise
             self._reached = 1.0
             self.watch = self.rose
         self.moving = opening or self.away
@@ -793,7 +810,7 @@ class ArtPart(Part):
         return messages.caption(image.copy(), st, up) if up > 0 else image
 
     def _come_on(self, now):
-        """Put the rose on, if it is made. False: Playing goes on."""
+        """Put the first scene on, if it is made. False: Playing goes on."""
         if self.under.waiting:
             return False
         v = self.under.night.v
@@ -803,6 +820,7 @@ class ArtPart(Part):
         if self.opens:
             self._old = self.under.picture(now)
         self.rose, self._first = made
+        self._key = self.scene.put_on()
         self._of, self.since = (v.code, v.date), now
         return True
 
@@ -812,10 +830,12 @@ class Scene:
 
     def __init__(self, builder, clock, today, visuals=lambda: True):
         self.builder, self.clock, self.today = builder, clock, today
-        self.visuals = visuals  # whether the full-screen art is on: with it off no rose is made
-        # Made ahead for one show: the Dial that a knob would open and the rose
+        self.visuals = visuals  # whether the full-screen art is on: with it off no scene is made
+        # Made ahead for one show: the Dial that a knob would open, and the scenes of the art
         self._of = None
-        self._dial_job = self._rose_job = None
+        self._dial_job = None
+        self._job = None  # of the one scene that is being made
+        self._reset_art()
         self._queue = collections.deque()
         self._lock = threading.Lock()  # for the queue only; nothing is drawn under it
         self.part = None
@@ -878,9 +898,7 @@ class Scene:
             part.cancel()
         self._let_go()
         self._drop_dial()
-        # a rose that is made stays with the last Playing Night, and one that failed stays failed
-        if self._rose_job is not None and not self._rose_job.finished.is_set():
-            self._drop_rose()
+        self._drop_job()  # the scenes that are made stay, and those that failed stay failed
 
     def _apply(self, message):
         kind = message.kind
@@ -894,6 +912,9 @@ class Scene:
         if kind in SHOWS or kind == "flight":
             show = message.request.show
             self._belong((show.collection, tuple(show.date)))
+            choice = getattr(message.request, "data", None)
+            if isinstance(choice, anim.Art):
+                self._choice = choice
         if self.part is not None and self.part.covers:
             self._uncover(message)
         getattr(self, "_to_" + kind)(message)
@@ -937,29 +958,130 @@ class Scene:
     # ---- what is made ahead
 
     def make_ahead(self, night):
-        """The Dial and then the rose of the show on `night`, which plays: asked for once each."""
+        """For the show on `night`, which plays: the Dial, asked for once, and then the scene that the art would
+        open with now."""
         if self._dial_job is None:
             self._dial_job = self._ask("dial", functools.partial(_first_dial, self._playing_dialer(self.dial)))
-        self._ask_rose(night)
+        self._harvest()
+        self._wish_for(self._opening(), night.v, at_once=False)
 
     def rose_for(self, night):
-        """(the rose, its first picture) when they are made, else None. Asks for them if nothing has."""
-        self._ask_rose(night)
-        job = self._rose_job
-        if job is None or not job.finished.is_set() or job.failed:
-            return None
-        return job.result
+        """(the scene, its first picture) that the art opens with for the show on `night`, when they are made, else
+        None. Asks for them if nothing has."""
+        self._harvest()
+        key = self._opening()
+        self._wish_for(key, night.v, at_once=True)
+        return self._kept.get(key)
 
     @property
     def rose_failed(self):
-        job = self._rose_job
-        return job is not None and job.finished.is_set() and job.failed
+        """No scene of the choice is left to try."""
+        return self._first_of(self._choice.names + self._choice.spare) is None
 
-    def _ask_rose(self, night):
-        if self._rose_job is None and self.visuals():
-            # not the Night itself: the job would keep it alive after another stage has taken its place
-            look = types.SimpleNamespace(seed=night.seed, R=night.R)
-            self._rose_job = self._ask("rose", functools.partial(_bloom, look))
+    def put_on(self):
+        """The scene that `rose_for` gave is on screen. Its (name, song number)."""
+        self._step = self._choice.step
+        return self._target
+
+    def next_for(self, night, shown):
+        """With the art on and `shown` on screen: ((name, song number), (scene, its first picture)) of the scene
+        that is to take its place, once that is made. It is asked for until then; with none to come, the next
+        song's is."""
+        self._harvest()
+        choice, name = self._choice, shown[0]
+        names = choice.names + choice.spare
+        if choice.step != self._step:  # a step of the show: pick anew, never the scene that is on
+            self._step, self._pick_part = choice.step, choice.part
+            self._pick = self._first_of(names, name) or name
+        elif self._pick in self._failed:
+            self._pick = self._first_of(names, name) or name
+        if self._pick != name:
+            self._target = self._pick, self._pick_part[0]
+            made = self._kept.get(self._target)
+            if made is not None:
+                return self._target, made
+            self._wish_for(self._target, night.v, at_once=True)
+        else:
+            self._target = shown
+            ahead = self._first_of(choice.then + choice.spare, name) if choice.then else None
+            self._next = None if ahead is None else (ahead, choice.part[0] + 1)
+            self._wish_for(self._next, night.v, at_once=True)
+        return None
+
+    def fail(self, name):
+        """The scene `name` could not be made or drawn: it is not tried again for this show."""
+        self._failed.add(name)
+        for key in [key for key in self._kept if key[0] == name]:
+            del self._kept[key]
+
+    def _first_of(self, names, shown=None):
+        return next((name for name in names if name != shown and name not in self._failed), None)
+
+    def _opening(self):
+        """(name, song number) of the scene an opening shows now, or None. A part of a song keeps its pick."""
+        choice = self._choice
+        if self._pick is None or self._pick_part != choice.part or self._pick in self._failed:
+            self._pick, self._pick_part = self._first_of(choice.names + choice.spare), choice.part
+        self._target = None if self._pick is None else (self._pick, choice.part[0])
+        return self._target
+
+    def _wish_for(self, key, view, at_once):
+        """`key` is the scene wanted now, or None; `view`: a view of its show. Only one is made at a time. Without
+        `at_once`, a wish that takes the place of another has to stand before it is asked for."""
+        now = self.clock()
+        if key != self._wish:
+            self._wish, self._wished_at = key, now
+        for other in [k for k in self._kept if k not in (self._target, self._next)]:
+            del self._kept[other]  # with the one on screen, which its part holds, three scenes at most
+        job = self._job
+        if job is not None:
+            if job.key == key and not job.cancelled:
+                return
+            self._drop_job()
+            if self._job is not None:  # it has begun: the next one waits until it has ended
+                return
+        if key is None or key in self._kept or not self.visuals():
+            return
+        if not at_once and self._asked and now - self._wished_at < AHEAD:
+            return
+        name, n = key
+        if n and n != view.n:  # the next song's: its name is not known here, and no scene draws it
+            view = dataclasses.replace(view, n=n, track="", frac=0.0)
+        job = Job(name, lambda: _bloom(name, view, None))
+        job.key, job.of = key, self._kept  # `_kept` is a new one for every show
+        self._job, self._asked = job, True
+        self.builder.queue(job)
+
+    def _harvest(self):
+        """Take in the scene job that has ended."""
+        job = self._job
+        if job is None or not job.finished.is_set():
+            return
+        self._job = None
+        if job.of is not self._kept:  # made for a show that was left
+            return
+        if job.failed:
+            self.fail(job.key[0])
+        elif job.result is not None and not job.cancelled:
+            self._kept[job.key] = job.result
+
+    def _drop_job(self):
+        """Cancel the scene job that has not ended. One that has begun is held until it has."""
+        job = self._job
+        if job is not None and not job.finished.is_set():
+            job.cancel()
+            if not job.begun:
+                self._job = None
+
+    def _reset_art(self):
+        """Nothing is known of the art of a show."""
+        self._choice = NO_CHOICE  # the last one a request said
+        self._pick = self._pick_part = self._step = None  # the name picked, for which part, at which step
+        self._failed = set()  # names
+        self._kept = {}  # (name, song number) -> (scene, its first picture)
+        self._target = self._next = None  # the keys kept: the scene picked, and the next song's
+        self._wish, self._wished_at = None, 0.0  # the key wanted now, and since when
+        self._asked = False  # a scene has been asked for
 
     def _ask(self, kind, make):
         job = Job(kind, make)
@@ -971,17 +1093,13 @@ class Scene:
         if of != self._of:
             self._of = of
             self._drop_dial()
-            self._drop_rose()
+            self._drop_job()
+            self._reset_art()
 
     def _drop_dial(self):
         if self._dial_job is not None:
             self._dial_job.cancel()
             self._dial_job = None
-
-    def _drop_rose(self):
-        if self._rose_job is not None:
-            self._rose_job.cancel()
-            self._rose_job = None
 
     def _bring(self, part):
         """`part` comes on in place of what was there."""

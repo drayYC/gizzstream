@@ -2,21 +2,28 @@
 
 A test is named `test_r<n>_...`. No network and no real clock; what is written goes into the test's own folder.
 """
+import dataclasses
+import gc
 import json
 import sys
+import threading
+import weakref
 
 import pytest
 
 import timemachine.ui
-from timemachine.ui import anim, paper, paper_art, scenes, screens, theme, viz
+from timemachine.ui import anim, artpack, paper, paper_art, prebuild, scenes, screens, theme, viz
 from timemachine.ui import settings as ui_settings
-from timemachine.ui.anim import Ambient, Landing, Opening, Spin
-from timemachine.ui.papermoon import program
+from timemachine.ui.anim import Ambient, Closing, Landing, Opening, Spin
+from timemachine.ui.papermoon import core, gallery, program
 from timemachine.ui.papermoon.night import Night
 from timemachine.ui.text import clean_track
 
+from .test_art_packs import png_bytes, put_pack
+from .test_paper_lists import a_list, say
 from .test_paper_engine import no_ui_thread_left  # noqa: F401  the guard runs for every test here
-from .test_paper_stage import FIRST, looks_app, one_evening
+from .test_paper_stage import (BAND, Desk, FIRST, GD, PHISH, kinds_of, landed_box, look, looks_app, one_evening,
+                               playing_desk, same, shows, unslept)  # noqa: F401  `unslept` is a fixture
 from .ui_fakes import MENU_TITLES, MenuRig
 
 # ---------------------------------------------------------------- shared helpers
@@ -647,3 +654,508 @@ def test_r7_a_new_show_is_chosen_for_afresh():
     rig.start_show("1977-05-08")
     assert rig.choices.parts[made:] == [(1, 0)]
     assert sent(rig) == rig.choices.made[-1]
+
+
+# ---------------------------------------------------------------- the scenes on the screen
+
+
+def chosen(step, *names, song=1, part=0, then=()):
+    return anim.Art(step=step, part=(song, part), names=names, then=then)
+
+
+def scene_jobs(desk):
+    return [job for job in desk.scene.builder.jobs if job.kind in program.SCENES]
+
+
+def asked_for(desk):
+    """The names of the scenes asked for so far, in order."""
+    return [job.kind for job in scene_jobs(desk)]
+
+
+def make_all(desk):
+    desk.scene.builder.step()
+
+
+def playing_with(data, show=GD):
+    """A desk whose Playing has asked for what `data` names, and that is made."""
+    desk = playing_desk()
+    desk.post(Spin(show, data=data))
+    look(desk)
+    look(desk, 2.0)
+    make_all(desk)
+    return desk
+
+
+def open_art(desk, data, show=GD):
+    """The art opens and is left until the record has let go of it."""
+    desk.post(Opening(show, data=data))
+    look(desk)
+    look(desk, 1.0)
+    return desk.scene.part
+
+
+def tell(desk, data, show=GD, after=0.1):
+    """The app says `data` while the art is on; the picture after it."""
+    desk.post(Ambient(show, data=data))
+    return look(desk, after)
+
+
+def is_a(scene, name):
+    return type(scene) is (program.road.Drive if name == "drive" else program.SCENES[name])
+
+
+def test_r8_closing_and_opening_in_one_part_gives_the_same_scene():
+    desk = playing_with(chosen(1, "sea", "tunnel"))
+    first = open_art(desk, chosen(2, "sea", "tunnel")).rose
+    assert is_a(first, "sea")
+    desk.post(Closing(GD))
+    desk.post(Spin(GD, data=chosen(2, "sea", "tunnel")))
+    look(desk, 1.0)
+    assert open_art(desk, chosen(3, "sea", "tunnel")).rose is first
+    assert asked_for(desk) == ["sea"]
+
+
+def test_r8_a_scene_moved_on_from_the_one_before_is_kept_also_when_the_venue_comes():
+    bare = dataclasses.replace(GD, venue="")
+    desk = playing_with(chosen(1, "sea", "tunnel"), bare)
+    part = open_art(desk, chosen(2, "sea", "tunnel"), bare)
+    tell(desk, chosen(3, "sea", "tunnel", part=1), bare)  # the step would give the sea again, so it moves on
+    make_all(desk)
+    look(desk, 0.1)
+    moved = part.rose
+    assert is_a(moved, "tunnel")
+    desk.post(Closing(bare))
+    desk.post(Spin(GD, data=chosen(3, "sea", "tunnel", part=1)))  # with the venue: another stage
+    look(desk, 1.0)
+    make_all(desk)
+    look(desk, 0.1)
+    assert open_art(desk, chosen(4, "sea", "tunnel", part=1)).rose is moved
+    assert asked_for(desk) == ["sea", "tunnel"]
+
+
+def test_r9_the_scene_behind_the_dial_opens_and_the_next_songs_is_made_ahead():
+    desk = playing_with(chosen(1, "sea", then=("kaleido", "sea")))
+    assert kinds_of(desk) == ["dial", "sea"]
+    ahead = scene_jobs(desk)[0].result[0]
+    part = open_art(desk, chosen(2, "sea", then=("kaleido", "sea")))
+    assert part.rose is ahead
+    assert asked_for(desk) == ["sea", "kaleido"]  # nothing is missing: the next song's
+    make_all(desk)
+    coming = scene_jobs(desk)[1].result[0]
+    tell(desk, chosen(3, "kaleido", "sea", song=2))  # the last song: nothing to make ahead
+    assert part.rose is coming  # at once, on the first picture of the new song
+    look(desk, 1.0)
+    assert asked_for(desk) == ["sea", "kaleido"]
+    tell(desk, chosen(4, "tunnel", song=2, part=1))  # a step to a scene that is not made
+    assert part.rose is coming and asked_for(desk)[-1] == "tunnel"
+    look(desk, 0.5)
+    assert part.rose is coming
+    make_all(desk)
+    look(desk, 0.1)
+    assert is_a(part.rose, "tunnel")
+
+
+SKIPPED = ("sea", "tunnel", "kaleido", "rays", "scales", "donuts", "dish", "works", "scope", "tiedye")
+
+
+def test_r10_songs_skipped_in_playing_begin_two_scenes_at_most_and_the_last_is_shown():
+    desk = playing_with(chosen(1, SKIPPED[0]))
+    for song, name in enumerate(SKIPPED[1:], 2):
+        desk.post(Spin(GD, data=chosen(song, name, song=song)))
+        look(desk, 0.5)
+        make_all(desk)
+    assert asked_for(desk) == ["sea"]  # none of them stood long enough
+    look(desk, paper.AHEAD + 0.1)
+    make_all(desk)
+    assert asked_for(desk) == ["sea", "tiedye"]
+    part = open_art(desk, chosen(11, "tiedye", song=10))
+    assert is_a(part.rose, "tiedye") and len(asked_for(desk)) == 2
+
+
+def test_r10_with_the_art_on_one_scene_is_made_at_a_time_and_a_cancelled_one_leaves_nothing(monkeypatch):
+    begun, gate, real = threading.Event(), threading.Event(), paper._bloom
+    made = []
+
+    def held(name, view, stops):
+        made.append(name)
+        if name == "tunnel":
+            begun.set()
+            assert gate.wait(10)
+        return real(name, view, stops)
+
+    monkeypatch.setattr(paper, "_bloom", held)
+    desk = playing_with(chosen(1, "sea"))
+    part = open_art(desk, chosen(2, "sea"))
+    builder = prebuild.Builder(90)
+    jobs = []
+    desk.scene.builder = type("Real", (), {"queue": lambda self, job: (jobs.append(job), builder.queue(job))})()
+    try:
+        tell(desk, chosen(3, "tunnel", part=1))
+        assert begun.wait(10)
+        for step, name in ((4, "kaleido"), (5, "rays")):
+            tell(desk, chosen(step, name, part=step))
+        assert [job.kind for job in jobs] == ["tunnel"] and jobs[0].cancelled
+        gate.set()
+        assert jobs[0].finished.wait(10)
+        look(desk, 0.1)
+        assert jobs[0].result is None and [job.kind for job in jobs] == ["tunnel", "rays"]
+        assert jobs[1].finished.wait(10)
+        look(desk, 0.1)
+    finally:
+        gate.set()
+        builder.stop()
+    assert is_a(part.rose, "rays") and made == ["sea", "tunnel", "rays"]
+
+
+def test_r10_a_job_cancelled_while_it_is_made_drops_its_result():
+    job = paper.Job("sea", lambda: (job.cancel(), "made")[1])
+    job.build(0, {})
+    assert job.begun and job.result is None
+    finished = paper.Job("sea", lambda: "made")
+    finished.build(0, {})
+    finished.cancel()
+    assert finished.result == "made"  # the Dial made ahead is read after it is cancelled
+
+
+@pytest.fixture
+def scenes_made(monkeypatch):
+    """A weak reference to every scene made from now on."""
+    made, real = [], paper.program.make
+
+    def noted(kind, st, stops=None):
+        scene = real(kind, st, stops)
+        made.append(weakref.ref(scene))
+        return scene
+
+    monkeypatch.setattr(paper.program, "make", noted)
+    return made
+
+
+def alive(desk, made):
+    desk.scene.builder.jobs.clear()  # the real builder lets a job go when it has ended
+    gc.collect()
+    return sum(1 for ref in made if ref() is not None)
+
+
+CHEAP = ("rose", "kaleido", "rays", "scales", "tunnel")
+
+
+def test_r11_the_scene_on_screen_and_two_more_at_most_are_kept(scenes_made):
+    desk = playing_with(chosen(1, CHEAP[0]))
+    step, most = 1, 0
+    for song in range(1, 31):
+        step += 1
+        name, coming = CHEAP[song % 5], CHEAP[(song + 1) % 5]
+        data = chosen(step, name, coming, song=song, then=(coming, CHEAP[(song + 2) % 5]))
+        if song % 7 == 0:  # closed for this song
+            desk.post(Closing(GD))
+            desk.post(Spin(GD, data=data))
+        elif desk.scene.part.kind == "art":
+            tell(desk, data)
+        else:
+            open_art(desk, data)
+        for _ in range(3):
+            make_all(desk)
+            look(desk, 0.7)
+            most = max(most, alive(desk, scenes_made))
+        if song % 11 == 0:  # a menu over it, and back
+            say(desk, a_list("One", "Back"))
+            look(desk, 0.1)
+            tell(desk, data)
+    assert 2 <= most <= 3 and len(scenes_made) > 10  # five names, so scenes were let go and made again
+
+
+def test_r11_a_drop_and_a_pause_keep_what_is_made_and_another_show_keeps_nothing(scenes_made):
+    desk = playing_with(chosen(1, "sea", then=("tunnel",)))
+    part = open_art(desk, chosen(2, "sea", then=("tunnel",)))
+    make_all(desk)
+    look(desk, 0.1)
+    del part
+    desk.post(Spin(GD, state="pause"))
+    look(desk, 0.1)
+    desk.scene.drop()
+    assert alive(desk, scenes_made) == 2
+    desk.post(Ambient(GD, data=chosen(3, "sea", then=("tunnel",))))
+    look(desk, 0.1)
+    assert len(scenes_made) == 2  # the same two are used again
+    desk.post(Spin(PHISH, data=chosen(4, "rays")))
+    look(desk, 2.0)
+    assert alive(desk, scenes_made) == 0
+
+
+def test_r11_a_drop_cancels_an_unmade_scene_and_the_next_screen_asks_again():
+    desk = playing_desk()
+    desk.post(Spin(GD, data=chosen(1, "sea")))
+    look(desk)
+    look(desk, 2.0)
+    job = scene_jobs(desk)[0]
+    desk.scene.drop()
+    assert job.cancelled
+    desk.post(Spin(GD, data=chosen(1, "sea")))
+    look(desk)
+    look(desk, 2.0)
+    assert asked_for(desk) == ["sea", "sea"] and not scene_jobs(desk)[1].cancelled
+
+
+def test_r13_scenes_and_packs_are_made_on_ui_prebuild_alone(monkeypatch):
+    calls = []
+
+    def noted(what, real):
+        def run(*args, **kwargs):
+            calls.append((what, threading.current_thread().name))
+            return real(*args, **kwargs)
+
+        return run
+
+    class Lock:
+        def __init__(self, real):
+            self.real = real
+
+        def __enter__(self):
+            calls.append(("lock", threading.current_thread().name))
+            return self.real.__enter__()
+
+        def __exit__(self, *args):
+            return self.real.__exit__(*args)
+
+        def acquire(self, *args, **kwargs):
+            return self.real.acquire(*args, **kwargs)
+
+        def release(self):
+            self.real.release()
+
+    artpack.clear()
+    monkeypatch.setattr(artpack, "_lock", Lock(artpack._lock))
+    monkeypatch.setattr(artpack, "_build", noted("pack", artpack._build))
+    monkeypatch.setattr(gallery, "_fitted", noted("fit", gallery._fitted))
+    monkeypatch.setattr(paper.program, "make", noted("scene", paper.program.make))
+    desk, builder, jobs = Desk(), prebuild.Builder(90), []
+    desk.scene.builder = type("Real", (), {"queue": lambda self, job: (jobs.append(job), builder.queue(job))})()
+
+    def wait():
+        for job in jobs:
+            assert job.finished.wait(20) and not job.failed, job.kind
+
+    try:
+        desk.post(Spin(GD, data=chosen(1, "art", then=("bounce",))))
+        look(desk)
+        look(desk, 2.0)
+        wait()
+        open_art(desk, chosen(2, "art", then=("bounce",)))
+        wait()
+        tell(desk, chosen(3, "bounce", song=2))
+        look(desk, 2.0)
+        seen = list(calls)  # what the looks did; emptying the packs below takes the lock too
+    finally:
+        builder.stop()
+        artpack.clear()
+    assert is_a(desk.scene.part.rose, "bounce")
+    assert {what for what, _ in seen} == {"scene", "pack", "fit", "lock"}
+    assert {thread for _, thread in seen} == {"ui-prebuild"}
+
+
+def broken(name, where):
+    """The scene `name`, failing when it is made, at its first picture or at a later one."""
+    real = program.SCENES[name]
+
+    class Broken(real):
+        def __init__(self, st):
+            if where == "made":
+                raise OSError("no card")
+            super().__init__(st)
+
+        def draw(self, t):
+            if where == "first picture" or (where == "later picture" and t > 6.0):
+                raise OSError("no card")
+            return super().draw(t)
+
+    return Broken
+
+
+@pytest.mark.parametrize("where", ("made", "first picture"))
+def test_r14_a_scene_that_fails_is_passed_over_and_tried_again_for_the_next_show(monkeypatch, where):
+    monkeypatch.setitem(program.SCENES, "sea", broken("sea", where))
+    desk = playing_with(chosen(1, "sea", "tunnel"))
+    for _ in range(2):
+        look(desk, 1.5)
+        make_all(desk)
+    part = open_art(desk, chosen(2, "sea", "tunnel"))
+    assert is_a(part.rose, "tunnel")
+    tell(desk, chosen(3, "sea", "tunnel", part=1))  # no second try in this show
+    look(desk, 2.0)
+    assert asked_for(desk) == ["sea", "tunnel"] and is_a(part.rose, "tunnel")
+    desk.post(Spin(PHISH, data=chosen(4, "sea", "tunnel")))
+    look(desk)
+    desk.scene.builder.step()  # the other show's stage
+    look(desk, 0.1)
+    look(desk, 2.0)
+    assert asked_for(desk)[-1] == "sea"
+
+
+def test_r14_a_later_picture_that_fails_is_not_drawn_again(monkeypatch):
+    monkeypatch.setitem(program.SCENES, "sea", broken("sea", "later picture"))
+    desk = playing_with(chosen(1, "sea", "tunnel"))
+    with pytest.raises(OSError):
+        open_art(desk, chosen(2, "sea", "tunnel"))
+    part = open_art(desk, chosen(3, "sea", "tunnel"))
+    make_all(desk)
+    look(desk, 0.1)
+    look(desk, 1.0)
+    assert is_a(desk.scene.part.rose, "tunnel") and asked_for(desk) == ["sea", "tunnel"]
+    assert part is desk.scene.part
+
+
+def test_r14_with_every_scene_failing_the_screen_stays_and_each_is_tried_once(monkeypatch):
+    for name in ("sea", "tunnel"):
+        monkeypatch.setitem(program.SCENES, name, broken(name, "made"))
+    desk = playing_with(chosen(1, "sea", "tunnel"))
+    part = open_art(desk, chosen(2, "sea", "tunnel"))
+    for step in range(3, 9):
+        tell(desk, chosen(step, "sea", "tunnel", part=step), after=1.5)
+        make_all(desk)
+    assert asked_for(desk) == ["sea", "tunnel"]
+    assert part.rose is None and not part.moving and desk.scene.rose_failed
+    same(desk.scene.picture, part.under.picture(desk.now))
+    # one scene that is left stays when the others fail
+    for name in ("sea", "tunnel"):
+        monkeypatch.setitem(program.SCENES, name, broken(name, "made"))
+    desk = playing_with(chosen(1, "rays"))
+    part = open_art(desk, chosen(2, "rays"))
+    shown = part.rose
+    tell(desk, chosen(3, "sea", "tunnel", part=1))
+    for _ in range(3):
+        make_all(desk)
+        look(desk, 1.5)
+    assert part.rose is shown and not part.moving and asked_for(desk) == ["rays", "sea", "tunnel"]
+
+
+def through_the_app(name, monkeypatch, **settings):
+    """A box whose owner lists the scene `name` alone, left alone until the art opens. Also the scenes made, each
+    with the times of the pictures drawn of it."""
+    made, real = [], program.make
+
+    def noted(kind, st, stops=None):
+        scene, times = real(kind, st, stops), []
+        draw = scene.draw
+        scene.draw = lambda t: (times.append(t), draw(t))[1]
+        made.append((scene, times))
+        return scene
+
+    monkeypatch.setattr(paper.program, "make", noted)
+    box = landed_box(ambient_delay_s=6, bands={BAND: {"scenes": [name]}}, **settings)
+    box.g.clock.advance(1.5)
+    box.run(0.8)
+    assert box.app.controller.state == "ambient" and box.scene.part.rose is not None
+    monkeypatch.setattr(paper.program, "make", real)
+    return box, made
+
+
+def one_picture(box):
+    box.g.clock.advance(0.05)
+    box.g.renderer.step()
+
+
+def as_papermoon(box, name, times):
+    """The picture on screen as `papermoon` draws it: the same show, song and second, after the same pictures."""
+    part = box.scene.part
+    reference = program.make(name, Night(part.under.night.v))
+    for t in times:
+        picture = reference.draw(t)
+    return picture
+
+
+@pytest.mark.parametrize("name", sorted(program.SCENES))
+def test_r15_each_scene_reaches_the_panel_as_papermoon_draws_it(name, monkeypatch, unslept):  # noqa: F811
+    box, made = through_the_app(name, monkeypatch)
+    part = box.scene.part
+    [(scene, times)] = [each for each in made if each[0] is part.rose]
+    assert is_a(scene, name) and times == [6.0]
+    first = program.make(name, Night(part.under.night.v)).draw(6.0)
+    one_picture(box)
+    since = box.g.clock() - part.since
+    p, turn = paper.motion.opening(since)
+    if since < paper.motion.OPEN:  # from the moon, by the record
+        same(box.scene.picture, paper.record.through(part.night, part._old, first, p, paper.record.MX,
+                                                     paper.record.MY, paper.record.MR, turn))
+    for later in (1.0, 20.0):
+        box.g.clock.advance(later)
+        one_picture(box)
+        same(box.scene.picture, as_papermoon(box, name, times))
+        shows(box.g, core.to565(box.scene.picture))
+
+
+@pytest.mark.parametrize("name", sorted(set(program.SCENES) - {"liquid"}))
+def test_r20_a_scene_gives_the_same_picture_whatever_it_drew_before(name):
+    view = paper.view_of(GD)
+    fresh, used = paper._bloom(name, view)[0], paper._bloom(name, view)[0]
+    for t in (31.0, 7.5):
+        used.draw(t)
+    same(used.draw(12.0), fresh.draw(12.0))
+
+
+def test_r21_with_the_art_switched_off_no_scene_is_made():
+    on = [False]
+    desk = Desk()
+    desk.scene = paper.Scene(playing_desk().scene.builder, lambda: desk.now, desk.scene.today, lambda: on[0])
+    desk.post(Spin(GD, data=chosen(1, "sea")))
+    look(desk)
+    look(desk, 3.0)
+    desk.post(Opening(GD, data=chosen(2, "sea")))
+    look(desk, 3.0)
+    assert asked_for(desk) == [] and desk.scene.part.rose is None
+    on[0] = True
+    look(desk, 0.1)
+    assert asked_for(desk) == ["sea"]
+    make_all(desk)
+    look(desk, 0.1)
+    look(desk, 1.0)
+    on[0] = False  # during the show
+    tell(desk, chosen(3, "tunnel", part=1), after=2.0)
+    assert asked_for(desk) == ["sea"]
+    on[0] = True
+    look(desk, 0.1)
+    assert asked_for(desk) == ["sea", "tunnel"]
+
+
+OWN = (10, 10, 10, 255)  # dark on light: a shape
+
+
+def put_art(home, manifest, files):
+    put_pack(home / ".gizzstream" / "art", BAND, manifest, files)
+
+
+def band_art_shown(tmp_path, monkeypatch, home, manifest=None, files=None):
+    """The first picture of the band art on a box whose owner has the pack `manifest`, drawn after one second."""
+    folder = tmp_path / home
+    folder.mkdir()
+    monkeypatch.setenv("HOME", str(folder))
+    if manifest is not None:
+        put_art(folder, manifest, files)
+    artpack.clear()
+    box, made = through_the_app("art", monkeypatch)
+    box.g.clock.advance(1.0)
+    one_picture(box)
+    [(_, times)] = [each for each in made if each[0] is box.scene.part.rose]
+    same(box.scene.picture, as_papermoon(box, "art", times))
+    shows(box.g, core.to565(box.scene.picture))
+    return box.scene.part.rose, box.scene.picture.copy()
+
+
+def test_r26_the_owners_pack_reaches_the_panel_and_a_bad_one_does_not(tmp_path, monkeypatch, unslept):  # noqa: F811
+    stencil = {"pack": 1, "stencils": [{"file": "s.png"}]}
+    files = {"s.png": png_bytes((60, 40), OWN)}
+    try:
+        built_in, without = band_art_shown(tmp_path, monkeypatch, "none")
+        assert not built_in.own
+        mine, shown = band_art_shown(tmp_path, monkeypatch, "mine", stencil, files)
+        assert mine.own and (shown != without).any()
+        # "replace" with nothing of the owner's own: the built-in drawings stay out, and the record's shape is left
+        bare, replaced = band_art_shown(tmp_path, monkeypatch, "replace", {"pack": 1, "replace": True}, {})
+        assert not bare.own and bare.art[0][0] is None and (replaced != without).any()
+        too_large = {"s.png": files["s.png"] + bytes(artpack.MAX_FILE)}
+        for home, manifest, content in (("broken", "{not json", {}), ("large", stencil, too_large)):
+            scene, picture = band_art_shown(tmp_path, monkeypatch, home, manifest, content)
+            assert not scene.own
+            same(picture, without)
+    finally:
+        artpack.clear()
