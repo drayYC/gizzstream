@@ -5,14 +5,22 @@ thread and no sleep. A rig is in today's look unless it is made by `paper_rig`.
 """
 import dataclasses
 import datetime
+import importlib
+import logging
+import pathlib
+import pkgutil
 import random
+import subprocess
+import sys
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from timemachine import favorites
 from timemachine import showdata
-from timemachine.ui import anim, menus, paper, screens, states, theme
+from timemachine.ui import anim, menus, paper, paper_lists, papermoon, screens, states, theme
+from timemachine.ui import render as render_mod
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import (Ambient, Boot, Closing, ListData, ListMenu, Opening, RandomTrip, Row, Said, Spin,
                                  Static)
@@ -21,7 +29,8 @@ from timemachine.ui.papermoon import favorites as moon_favorites
 
 from . import ui_samples
 from .test_favorites import EMPTY_ISO, ROW_GD, ROW_HERE, ROW_KG, fav_rig
-from .test_paper_engine import levels, no_ui_thread_left  # noqa: F401  the guard runs for every test here
+from .test_paper_engine import (BAR_ROWS, BAR_TEXT, Stepped, dithered, levels,
+                                no_ui_thread_left)  # noqa: F401  the guard runs for every test here
 from .test_paper_stage import (DESIGN, FIRST, Paper, ScenesReady, box_on_dial, boxes_of, give, landed_box, look, made,
                                on_panel, open_rose, pick, playing_desk, posted, recorded, right_show, rose_on, same,
                                shows, unslept)  # noqa: F401  `unslept` is a fixture
@@ -1387,3 +1396,290 @@ def test_r24_an_ambient_of_another_show_cuts_to_that_show(unslept):
     look(desk)
     assert desk.scene.part is not part and desk.scene.part.under.night.v.date == (5, 9, 1977)
     assert not desk.scene.part.opens
+
+
+# --- a list that fails ---------------------------------------------------------------------------------------------
+
+FAILED = "paper: list {} failed, today's picture is shown"
+
+
+def broken(*args, **kwargs):
+    raise RuntimeError("papermoon")
+
+
+def break_rows(monkeypatch, when=lambda items, at: True):
+    """`lists.rows` raises where `when` says so: by the rows it draws and by where the highlight is."""
+    real = lists.rows
+
+    def rows(st, items, at, *args, **kwargs):
+        if when(items, at):
+            broken()
+        return real(st, items, at, *args, **kwargs)
+
+    monkeypatch.setattr(lists, "rows", rows)
+
+
+def is_menu(items, at):
+    return items[0][0] == TOP[0]
+
+
+def failures(caplog):
+    """The lines about a list that failed, each with its traceback."""
+    found = [r for r in caplog.records if r.name == paper.LOG.name and r.levelno >= logging.ERROR]
+    assert all(r.exc_info for r in found)
+    return [r.getMessage() for r in found]
+
+
+def today(request):
+    """The panel with today's picture of `request`."""
+    return dithered(request.start({}).frame(0).image)
+
+
+def drawing(*names, sel=0, level="menu", **over):
+    """`a_list` whose request has a picture of its own, a different one for each list and highlight."""
+    data = a_list(*names, sel=sel, level=level, **over).data
+    return Static("Menu", lambda: screens.notice(level, data.title or names[0], names[sel]), data=data)
+
+
+def lists_of(seen):
+    return [request for request in seen if isinstance(getattr(request, "data", None), ListData)]
+
+
+def turn_box_to(box, seen, key):
+    """Turn until the highlight is on the row of `key`; the request that says so."""
+    for _ in range(40):
+        data = lists_of(seen)[-1].data
+        sel = [row.key for row in data.rows].index(key)
+        if data.sel == sel:
+            return lists_of(seen)[-1]
+        box.turn("day", 1 if sel > data.sel else -1)
+        box.run(1.0)  # a turn soon after another moves more than one row
+    raise AssertionError(f"no way to {key}")
+
+
+@pytest.mark.parametrize("where", ("first picture", "middle of a roll", "applied"))
+def test_r28_a_menu_that_fails_is_todays_picture_and_can_still_be_used(where, unslept, monkeypatch, caplog):
+    box = landed_box(visuals=False)
+    seen = posts_of(box, monkeypatch)
+    under = box.scene.part
+    if where == "first picture":
+        break_rows(monkeypatch, is_menu)
+    elif where == "middle of a roll":
+        break_rows(monkeypatch, lambda items, at: is_menu(items, at) and at != int(at))
+    else:
+        real = paper_lists._item
+        monkeypatch.setattr(paper_lists, "_item",
+                            lambda level, row: broken() if level == "menu" else real(level, row))
+    menu_over(box)
+    if where == "middle of a roll":
+        assert failures(caplog) == []
+        shows(box.g, core.to565(box.scene.picture))
+    names = [row.name for row in lists_of(seen)[-1].data.rows]
+    for direction in (1, 1, -1):  # the menu's own rows in today's drawing, and each turn shows
+        before = box.panel.copy()
+        box.turn("day", direction)
+        box.run(1.0)
+        assert [row.name for row in lists_of(seen)[-1].data.rows] == names
+        shows(box.g, today(lists_of(seen)[-1]))
+        assert (box.panel != before).any()
+    assert failures(caplog) == [FAILED.format("menu")]  # one line, not one for each turn
+
+    turn_box_to(box, seen, ("settings",))
+    box.press("select")  # choosing works, and the next level is paper again
+    box.run(1.0)
+    assert box.app.controller.state == "settings" and isinstance(box.scene.part, paper_lists.ListPart)
+    shows(box.g, core.to565(box.scene.picture))
+    assert box.scene.under is under and failures(caplog) == [FAILED.format("menu")]
+
+    box.press("month")  # the menu is opened again: it tries paper, and says so once more
+    box.run(1.0)
+    turn_box_to(box, seen, ("tour",))
+    assert isinstance(box.scene.part, paper_lists.PlainPart)
+    assert failures(caplog) == [FAILED.format("menu")] * 2
+
+    close_menu(box)
+    assert box.scene.part is under and box.scene.under is None
+    right_show(box, FIRST)
+    assert not box.g.problems
+
+
+def test_r28_every_row_of_settings_in_todays_picture(unslept, monkeypatch, caplog):
+    box = landed_box(visuals=False)
+    seen = posts_of(box, monkeypatch)
+    menu_over(box)
+    turn_box_to(box, seen, ("settings",))
+    break_rows(monkeypatch)
+    box.press("select")
+    box.run(1.0)
+    assert len(lists_of(seen)[-1].data.rows) == len(SETTINGS)
+    shows(box.g, today(lists_of(seen)[-1]))
+    assert failures(caplog) == [FAILED.format("settings")] and not box.g.problems
+
+
+@pytest.mark.parametrize("make, level, rows", (
+    (lambda: menu_at(0), "menu", len(TOP)),
+    (lambda: artists_at("Grateful Dead"), "artist", len(CODES) + 2),
+    (lambda: tapes_at(1), "tapes", len(TAPE_IDS) + 1),
+    (lambda: question("restart", 1), "confirm", 2),
+    (lambda: bandpick_rig().last, "bands", 3),
+), ids=("menu", "artists", "tapes", "a question", "bands"))
+def test_r28_each_kind_of_list_falls_back_to_its_own_rows(make, level, rows, monkeypatch, caplog):
+    request = make()
+    assert len(request.data.rows) == rows
+    break_rows(monkeypatch)
+    stage = on_stage(request)
+    shows(stage.g, today(request))
+    assert failures(caplog) == [FAILED.format(level)]
+    assert isinstance(stage.scene.under, paper.PlayingPart) and not stage.g.problems
+
+
+@pytest.mark.parametrize("what", ((paper.adapter, "face"), (paper_lists.ListPart, "_dress")), ids=("face", "dress"))
+def test_r28_a_row_whose_look_fails_falls_back(what, unslept, monkeypatch, caplog):
+    request = artists_at("Grateful Dead")
+    stage = on_stage()
+    monkeypatch.setattr(*what, broken)
+    stage.front.post(request)
+    stage.run(0.3)
+    shows(stage.g, today(request))
+    assert failures(caplog) == [FAILED.format("artist")] and not stage.g.problems
+
+
+def test_r28_a_post_that_fails_on_a_list_that_was_up_falls_back(monkeypatch, caplog):
+    stage = on_stage(drawing("One", "Two"))
+    under = stage.scene.under
+    monkeypatch.setattr(paper_lists, "_item", broken)
+    request = drawing("One", "Two", sel=1)
+    stage.front.post(request)
+    stage.run(0.3)
+    assert isinstance(stage.scene.part, paper_lists.PlainPart) and stage.scene.under is under
+    shows(stage.g, today(request))
+    assert failures(caplog) == [FAILED.format("menu")]
+
+
+def test_r28_another_question_tries_paper_again(monkeypatch, caplog):
+    break_rows(monkeypatch, lambda items, at: items[1][0] == "Yes")
+    ask = [drawing("Cancel", yes, level="confirm", title=title) for title, yes in (("One?", "Yes"), ("Two?", "Sure"))]
+    stage = on_stage(ask[0])
+    assert isinstance(stage.scene.part, paper_lists.PlainPart)
+    stage.front.post(ask[1])
+    stage.run(0.3)
+    assert isinstance(stage.scene.part, paper_lists.ListPart)
+    shows(stage.g, core.to565(stage.scene.picture))
+
+
+def test_r28_the_hold_bar_and_the_next_paper_list_are_right_after_todays_picture(monkeypatch, caplog):
+    break_rows(monkeypatch, is_menu)
+    request = drawing(*TOP)
+    stage = on_stage(request)
+    shows(stage.g, today(request))
+    stage.g.renderer.hold(BAR_TEXT)
+    stage.g.run(1.0)
+    assert (stage.g.panel.picture[:BAR_ROWS] != today(request)[:BAR_ROWS]).any()
+    assert np.array_equal(stage.g.panel.picture[24:], today(request)[24:])
+    stage.g.renderer.release()
+    stage.g.run(0.3)
+    shows(stage.g, today(request))
+    after = a_list("One", "Back", level="settings")
+    stage.front.post(after)
+    stage.run(0.3)
+    shows(stage.g, the_apps_own(after.data))
+    assert not stage.g.problems
+
+
+def test_r28_when_todays_picture_fails_too_the_renderer_has_it(monkeypatch, caplog):
+    stage = on_stage(a_list("One", "Back"))
+    before = stage.g.panel.picture.copy()
+    break_rows(monkeypatch)
+    stage.front.post(Static("Menu", broken, data=a_list(*TOP, level="settings").data))
+    stage.run(0.3)
+    assert [p[0] for p in stage.g.problems] == ["Menu"]
+    assert np.array_equal(stage.g.panel.picture, before)
+    monkeypatch.undo()
+    stage.front.post(a_list("One", "Back", sel=1))
+    stage.run(0.5)
+    shows(stage.g, core.to565(stage.scene.picture))
+
+
+# --- Screen trouble ------------------------------------------------------------------------------------------------
+
+TROUBLE = ("Screen trouble", "Could not draw this screen", "Turn the box off and on.")
+
+
+def break_papermoon(monkeypatch):
+    """Every function and class of the drawing package raises from here on, also under the names `paper` holds."""
+    for info in pkgutil.iter_modules(papermoon.__path__):
+        module = importlib.import_module(f"{papermoon.__name__}.{info.name}")
+        for name, value in list(vars(module).items()):
+            if callable(value) and getattr(value, "__module__", None) == module.__name__:
+                monkeypatch.setattr(module, name, broken)
+    for name in ("layer", "playing", "Rose"):
+        monkeypatch.setattr(paper, name, broken)
+
+
+@pytest.mark.parametrize("first", (lambda: Spin(G), posted), ids=("playing", "dial"))
+def test_r29_with_papermoon_broken_the_plain_notice_is_on_the_panel(first, monkeypatch):
+    break_papermoon(monkeypatch)
+    stage = Paper()
+    stage.front.post(first())
+    stage.run(1.0)
+    shows(stage.g, dithered(screens.notice(*TROUBLE)))
+    assert stage.g.light.value == pytest.approx(0.8)
+
+
+def test_r29_with_papermoon_broken_a_menu_is_todays_picture(monkeypatch):
+    break_papermoon(monkeypatch)
+    request = drawing(*TOP)
+    stage = on_stage(request, under=None)
+    shows(stage.g, today(request))
+    assert not stage.g.problems
+
+
+def test_r29_todays_look_shows_the_same_notice_without_papermoon():
+    # a process of its own, in which the package can not be imported at all
+    code = """
+import sys
+sys.modules["timemachine.ui.papermoon"] = None
+import numpy as np
+from timemachine.ui import display, screens, viz
+from timemachine.ui.render import Renderer
+from test.conftest import FakeBlockST7735R, FakeClock, FakePWMLED
+
+class Fails:
+    name, after = "Fails", None
+    def start(self, shared):
+        raise OSError("no picture")
+
+clock = FakeClock(1000.0)
+panel = FakeBlockST7735R("fake-spi", rotation=90, x_offset=0, y_offset=0, clock=clock)
+renderer = Renderer(display.Display(panel=panel, clock=clock, light=FakePWMLED(19), upside_down=False,
+                                    psychedelic_row=False, bgr=False, brightness=0.8), clock=clock)
+renderer.post(Fails())
+renderer.step()
+want = display.pack565(viz.to_panel(screens.notice(%r, %r, %r)))
+assert np.array_equal(panel.picture, want)
+assert not [name for name in sys.modules if name.startswith("timemachine.ui.papermoon.")]
+""" % TROUBLE
+    root = pathlib.Path(__file__).parents[1]
+    done = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+
+
+# --- a tape without a rating ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("identifier, line", (
+    ("gd1977.miller.97065.sbeok.shnf", "Not rated  miller.97065…"),
+    ("gd1977.miller.97065", "Not rated  miller.97065"),
+    # the first part alone is too wide: it is the package's cut by the letter that shortens it
+    ("gd1977." + "w" * 30 + ".shnf", "Not rated  " + "w" * 30 + ".shnf"),
+), ids=("cut at a dot", "whole", "one part too wide"))
+def test_r30_a_tape_without_a_rating_keeps_the_parts_of_its_identifier_that_fit(identifier, line):
+    ids, facts = (identifier, "gd1977.2.aud"), ((showdata.UNKNOWN, None, 0), (showdata.AUD, None, 0))
+    request = tapes_at(0, ids, facts)
+    stage = on_stage(request)
+    first, *others = request.data.rows
+    wanted = dataclasses.replace(request.data, rows=(dataclasses.replace(first, value=line), *others))
+    assert paper_lists._item("tapes", first)[1] == line
+    difference = ui_samples.compare(levels(the_apps_own(wanted)), levels(stage.g.panel.picture))
+    assert difference.ok, difference
+    assert not stage.g.problems

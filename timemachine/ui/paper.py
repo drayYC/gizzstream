@@ -17,7 +17,7 @@ import types
 import numpy as np
 
 from timemachine.ui import anim
-from timemachine.ui.paper_lists import ListPart, Part
+from timemachine.ui.paper_lists import ListPart, Part, PlainPart
 from timemachine.ui.papermoon import adapter, core, favorites, messages, motion, record, trip
 from timemachine.ui.papermoon.night import layer
 from timemachine.ui.papermoon.playing import playing
@@ -245,7 +245,8 @@ class _Run:
         if part.still or (screen.after is not None and not part.moving):
             self.length = i + 1
         screen.scene.count(self, screen.name, i, part.still)
-        return anim.Frame(None, packed=packed)
+        # with no packed picture it is today's, which the renderer dithers as it does in today's look
+        return anim.Frame(part.image if packed is None else None, packed=packed)
 
 
 class Saving:
@@ -953,8 +954,22 @@ class Scene:
     # ---- one method for each kind of message: it sets `part`, or tells the part that is on
 
     def _to_list(self, message):
-        """A list or a question, over whatever is on."""
-        self._cover(message, ListPart)
+        """A list or a question, over whatever is on. When its paper picture can not be made, today's is shown."""
+        part = self.part
+        if isinstance(part, PlainPart) and part.takes(message):
+            part.post(message)  # a failure here is one of today's picture, which the renderer deals with
+            return
+        try:
+            self._cover(message, ListPart)
+        except Exception:
+            self._go_plain(message)
+
+    def _go_plain(self, message):
+        """Today's picture takes the place of a list that failed; what is under stays. Called while the fault is
+        being handled, so that the line in the log has its traceback."""
+        LOG.exception("paper: list %s failed, today's picture is shown", message.request.data.level)
+        self._bring(PlainPart(message))
+        return self.part
 
     def _to_dial(self, message):
         """The Dial comes on, or turns to the message's date."""
@@ -1095,17 +1110,28 @@ class Scene:
         return core.to565(trip.hold(under, self._backdrop(), text, frac))
 
     def draw(self):
-        """One picture of what is on, as the panel takes it, and the part it is of."""
+        """One picture of what is on, as the panel takes it, and the part it is of. None for the picture: the part's
+        `image` is what the panel takes."""
         try:
             now = self.clock()
             part = self.part.current(now)
-            self.picture = part.picture(now)
+            try:
+                packed = self._paint(part, now)
+            except Exception:
+                if not isinstance(part, ListPart):
+                    raise
+                part = self._go_plain(part.message)
+                packed = self._paint(part, now)
             if not part.covers:  # the next cover, and the hold bar, wear the night of the screen
                 self.night = part.night
-            return core.to565(self.picture), part
+            return packed, part
         except Exception:
             self.drop()
             raise
+
+    def _paint(self, part, now):
+        self.picture = part.picture(now)
+        return core.to565(self.picture) if part.image is None else None
 
     def count(self, run, name, i, still):
         """Count picture `i` of `run` and log a line once a minute. A still picture ends the count with no line."""

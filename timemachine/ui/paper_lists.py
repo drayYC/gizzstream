@@ -2,8 +2,13 @@
 
 A cover is a part that takes the place of a screen for a while. The scene keeps that screen and puts it back, so a
 cover draws from its own message and touches nothing of what is under it. All of it runs on `ui-renderer`.
+
+When the paper picture of a list fails, the picture that the request draws itself takes its place, so that the box
+can still be used from its menu.
 """
 import functools
+
+import numpy as np
 
 from .papermoon import adapter, letters, lists, motion, places
 
@@ -12,6 +17,7 @@ UNSAID = "The tape doesn't say where"  # the same, for a show of the day
 SPEAKER = "Speaker"  # a room whose name the fonts have no letter of
 ROOM, BULB = 118, 9  # the pixels for a row's name, and what the lit bulb of the row in use takes of them
 FOOT, STARS = 126, (8.0, 54.0)  # where a second line ends, and where it starts without and with stars
+UNRATED = "Not rated  "  # how the second line of a tape without a rating begins; its identifier follows
 
 
 class Part:
@@ -26,6 +32,7 @@ class Part:
     moving = False  # a move is under way, which `after` waits for
     still = False  # the picture will not change any more
     watch = None  # what the renderer's slow guard counts the pictures of
+    image = None  # set: it goes to the panel as today's pictures do, in place of the packed one of the paper look
 
     def picture(self, now):
         raise NotImplementedError
@@ -56,6 +63,21 @@ def fitted(text, whole):
     while len(words) > 1:
         words.pop()
         cut = " ".join(words) + "…"
+        if whole(cut):
+            return cut
+    return text
+
+
+def _fitted_tape(text, whole):
+    """`fitted` for a tape without a rating. The identifier is one word, and without it every tape of a date would
+    read the same: the parts between its dots go one at a time. A first part that is too wide is left to
+    `papermoon`."""
+    if whole(text):
+        return text
+    parts = text[len(UNRATED):].split(".")
+    while len(parts) > 1:
+        parts.pop()
+        cut = UNRATED + ".".join(parts) + "…"
         if whole(cut):
             return cut
     return text
@@ -96,12 +118,19 @@ def _item(level, row):
         elif row.key == ("speaker",) and text and not readable(text):
             text = SPEAKER
         room = FOOT - STARS[stars is not None]
-        text = fitted(text, lambda t: letters.TEXT.width(t, 7) <= room)
+        cut = _fitted_tape if level == "tapes" and text.startswith(UNRATED) else fitted
+        text = cut(text, lambda t: letters.TEXT.width(t, 7) <= room)
         value = text if stars is None else (stars, text)
     room, has = ROOM - (BULB if "on" in row.flags else 0), bool(value)
     # whole means that the package's own setting of the chosen row keeps every word
     name = fitted(name, lambda t: " ".join(lists._name(t, room, has)[1]).split() == t.split())
     return name, value, row.flags
+
+
+def _list_of(message):
+    """Which list or question a message is of."""
+    data = message.request.data
+    return data.level, data.title
 
 
 class ListPart(Part):
@@ -123,12 +152,10 @@ class ListPart(Part):
 
     def takes(self, message):
         """Whether `message` says more of this list: the same level, and for a question the same question."""
-        if message.kind != self.kind:
-            return False
-        data = message.request.data
-        return (data.level, data.title) == (self._data.level, self._data.title)
+        return message.kind == self.kind and _list_of(message) == (self._data.level, self._data.title)
 
     def post(self, message):
+        self.message = message  # the newest one, whose own picture stands in if this list can not be drawn
         data = message.request.data
         if self._data is not None:
             self._hold(data.rows)
@@ -175,3 +202,26 @@ class ListPart(Part):
         self.moving = not self.still
         self._drawn = None if self.still else now
         return lists.rows(self.night, self._items, self.at, self._wear, full=self._full, **self._head)
+
+
+class PlainPart(Part):
+    """Today's picture of a list or a question, in place of its paper one that failed. It takes every later post of
+    the same list, so paper is not tried again for each turn of the knob, and one fault makes one line in the log."""
+
+    kind = "list"
+    covers = True
+    still = True
+
+    def __init__(self, message):
+        self._of = _list_of(message)
+        self.post(message)
+
+    def takes(self, message):
+        return message.kind == self.kind and _list_of(message) == self._of
+
+    def post(self, message):
+        image = message.request.start({}).frame(0).image
+        self.image = (image() if callable(image) else image).convert("RGB")
+
+    def picture(self, now):
+        return np.asarray(self.image, np.float32)
