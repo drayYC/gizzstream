@@ -21,11 +21,13 @@ import pytest
 
 from timemachine import favorites
 from timemachine import showdata
+from timemachine import updater as release
 from timemachine.ui import anim, menus, paper, paper_lists, papermoon, screens, states, theme
 from timemachine.ui import render as render_mod
 from timemachine.ui import settings as ui_settings
-from timemachine.ui.anim import (Ambient, Boot, Closing, ListData, ListMenu, Opening, RandomTrip, Row, Said, Spin,
-                                 Static)
+from timemachine.ui.anim import (Ambient, Boot, Closing, ListData, ListMenu, Opening, RandomTrip, Row, Said,
+                                 ShutDown, Spin, Static)
+from timemachine.ui.app import FINAL_TEXTS
 from timemachine.ui.papermoon import adapter, core, lists, places
 from timemachine.ui.papermoon import favorites as moon_favorites
 from timemachine.wifi import qr as wifi_qr
@@ -136,8 +138,11 @@ def confirmed(rig, action):
     rig.press("select")
 
 
-def walk(paper):
-    """Every level, list, notice, setup view, update text and power message once, as what reached the renderer."""
+def walk(paper, every=None):
+    """Every level, list, notice, setup view, update text and power message once, as what reached the renderer.
+
+    With `every`, a list, the screens that hold no list and no message are walked too, and each update text there is,
+    and the rigs are added to it: their calls are all the renderer was asked for, in order."""
     rigs = []
 
     def rig_on(origin="playing"):
@@ -225,8 +230,49 @@ def walk(paper):
     rig.after(states.WIFI_SLOW)
     rig.ctl.on_ip("192.168.1.9")
 
+    if every is not None:
+        every += rigs + rest_of_walk(paper)
     return [request for rig in rigs for name, request in rig.renderer.calls
             if isinstance(request, (Static, ListMenu, Boot))]
+
+
+def rest_of_walk(paper):
+    """The part of `walk` whose screens are not a list or a message, and what its exact rows do not hold."""
+    rigs = [on_origin("paused", paper)]
+
+    rig = on_origin("ambient", paper)
+    rigs.append(rig)
+    rig.press("play_pause")  # the art closes
+
+    rig = MenuRig({"paper": paper}).dial()
+    rigs.append(rig)
+    rig.hold("play_pause")  # a random show
+
+    rig = on_origin("playing", paper)
+    rigs.append(rig)
+    rig.hold("day")
+    assert rig.ctl.state == "sleep"
+
+    rig = MenuRig({"paper": paper})
+    rigs.append(rig)
+    for collections in ((), ("GratefulDead",)):
+        rig.ctl.on_collecting(collections, 0)
+
+    rig = MenuRig({"paper": paper})
+    rigs.append(rig)
+    rig.ctl.on_wifi("setup", "Box-Setup", MATRIX, "boot")
+
+    rig = fav_rig("playing", rows=(ROW_HERE,), extra={"paper": paper})
+    rigs.append(rig)
+    rig.hold("year")  # the show is kept already, so this asks before removing it
+    assert rig.ctl.state == "confirm"
+
+    for text in filter(None, release.STATUS_TEXTS.values()):
+        rig = on_origin("playing", paper)
+        rigs.append(rig)
+        open_row(rig, "update")
+        rig.ctl.on_update(text, text in FINAL_TEXTS)
+    return rigs
 
 
 def test_r1_todays_requests_carry_no_data():
@@ -2519,3 +2565,143 @@ def test_r23_the_band_line_of_a_random_flight(way, words, monkeypatch, unslept):
 
 def test_r23_two_random_trips_that_differ_only_in_favorite_are_equal():
     assert RandomTrip(G, (1970,), favorite=True) == RandomTrip(G, (1970,))
+
+
+# --- every state has its paper screen ------------------------------------------------------------------------------
+
+
+def arrived(rig):
+    """What `rig`'s Controller asked of its renderer, asked again of one behind a `Front`, in the same order: each
+    request with what reached the renderer for it."""
+    front, renderer = recorded()
+    sent = []
+    for name, value in rig.renderer.calls:
+        if name != "stats":
+            getattr(front, name)(*(() if value is None else (value,)))
+        if name in ("post", "wake") and value is not None:
+            sent.append(value)
+    reached = [value for name, value in renderer.calls if name in ("post", "wake") and value is not None]
+    assert len(sent) == len(reached)
+    return list(zip(sent, reached))
+
+
+def every_request():
+    """The whole walk of the paper look, as `arrived` pairs."""
+    rigs = []
+    walk(True, rigs)
+    return [pair for rig in rigs for pair in arrived(rig)]
+
+
+def message_of(request):
+    """The kind of message `request` says, or None."""
+    if type(request) in (Static, Boot, ShutDown):
+        data = paper_lists.said(request)
+        if isinstance(data, Said):
+            return data.kind
+    return None
+
+
+def test_r15_every_request_of_every_state_reaches_the_renderer_as_a_screen(monkeypatch):
+    entered, posted_in = set(), set()
+    enter, post, wake = states.Controller._enter, states.Controller._post, states.Controller._wake
+
+    def seen_enter(ctl, state):
+        entered.add(state)
+        enter(ctl, state)
+
+    def seen_post(ctl, *args, **kwargs):
+        posted_in.add(ctl.state)
+        post(ctl, *args, **kwargs)
+
+    def seen_wake(ctl, *args, **kwargs):
+        posted_in.add(ctl.state)
+        wake(ctl, *args, **kwargs)
+
+    monkeypatch.setattr(states.Controller, "_enter", seen_enter)
+    monkeypatch.setattr(states.Controller, "_post", seen_post)
+    monkeypatch.setattr(states.Controller, "_wake", seen_wake)
+    pairs = every_request()
+    requests = [request for request, _ in pairs]
+
+    assert [request for request, screen in pairs if type(screen) is not paper.Screen] == []
+    # a state that takes input has a screen, but sleep, which is dark
+    assert set(states.Controller.PRESS) - {"sleep"} - posted_in == set()
+    assert "sleep" in entered
+    assert set(menus.LEVELS) - entered == set()
+    said = {message_of(request) for request in requests} - {None, "volume", "info", "code"}
+    assert said == set(paper_lists.SAYS)
+    assert set(paper.KINDS) - {type(request) for request in requests} == set()
+
+
+def test_r15_every_screen_of_the_walk_is_drawn_by_the_paper_look(caplog):
+    """A `Screen` can still be one the paper look has no picture for: a part that fails leaves today's in its place."""
+    for request, _ in every_request():
+        for under in (G, None):  # over the record, and with nothing under it: a save notice is told apart by that
+            stage = on_stage(request, under=under)
+            assert not stage.g.problems, request
+            assert stage.scene.part is not None and not isinstance(stage.scene.part, paper_lists.PlainPart), request
+            assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == [], request
+
+
+def test_r31_each_request_keeps_todays_name_and_only_the_power_messages_leave_the_tiers():
+    today, paper_look = [], []
+    walk(False, today)
+    pairs = every_request()
+    power = 0
+    for request, screen in pairs:
+        dark = type(request) is ShutDown or message_of(request) == "right-back"
+        power += dark
+        assert (screen.name, screen.moves_tier, screen.dark_after) == (request.name, not dark, dark), request
+        if screen.after is not None:
+            assert screen.after.name == paper.AFTER[type(request)]
+        paper_look.append(screen.name)
+    assert power > 1
+    assert set(paper_look) == {request.name for rig in today for name, request in rig.renderer.calls
+                               if name in ("post", "wake") and request is not None}
+
+
+@pytest.mark.parametrize("request_", (ShutDown(), Boot(data=Said("right-back"))), ids=("see-you", "right-back"))
+def test_r31_a_power_message_changes_no_tier(request_, monkeypatch):
+    stage = on_stage()
+    tiers = stage.g.renderer._tiers
+    counted = []
+    add = tiers.add
+    monkeypatch.setattr(tiers, "add", lambda *args: counted.append(args) or add(*args))
+    stage.run(0.5)
+    assert counted and tiers._kind == "Spin"  # the record under it does say how fast the box is
+    del counted[:]
+    stage.front.post(request_)
+    stage.run(3.0)
+    assert stage.scene.part.kind == "message" and not stage.g.problems
+    assert counted == [] and tiers._kind == "Spin"
+
+
+def behaviour(request):
+    """What kind of cover `request` is as the minute line sees it, and whether it moves for as long as it is up."""
+    if type(request) is anim.Collecting:
+        return ("collecting", bool(request.collections)), bool(request.collections)
+    kind = message_of(request)
+    if kind in (None, "volume", "info", "code"):
+        searching = type(request) is ListMenu and any(row.kind == "searching" for row in request.rows)
+        return (kind or type(request).__name__, searching), False
+    moon = paper_lists._words(paper_lists.said(request))[3]
+    return ("message", moon), moon in ("up", "work")
+
+
+def test_r31_one_line_a_minute_under_a_busy_message_and_none_under_a_still_one(caplog):
+    covers = {}
+    for request, screen in every_request():
+        if screen.message.kind in paper.COVERS:
+            covers.setdefault(behaviour(request), request)
+    assert {moves for _, moves in covers} == {True, False}
+    caplog.set_level(logging.INFO)
+    for (what, moves), request in covers.items():
+        stage = on_stage(request)
+        caplog.clear()
+        for _ in range(130):  # seconds: two minutes and a bit, one picture in each
+            stage.g.clock.advance(1.0)
+            stage.g.renderer.step()
+        lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("paper: ")]
+        assert len(lines) == (2 if moves else 0), (what, lines)
+        assert all(line.startswith(f"paper: {request.name} ") for line in lines), (what, lines)
+        assert not stage.g.problems, what
