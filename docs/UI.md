@@ -1078,9 +1078,8 @@ new version fails to start, the box rolls back and shows `Rolled back` once.
 
 **Where it stands.** With `look` set to `paper`, the Dial, the flight to a show, the landing, Playing and one
 full-screen picture, the rose, are drawn in the paper look, and so are the lists, the questions, the messages (with
-the boot screen and the words of Wi-Fi setup), Volume and Info, the Wi-Fi code and Collecting shows. The two screens
-for Shut down and Restart keep today's look. The default stays `now`. The owner has not checked the paper look on a
-real box.
+the boot screen and the words of Wi-Fi setup), Volume and Info, the Wi-Fi code and Collecting shows, and the two
+screens for Shut down and Restart. The default stays `now`. The owner has not checked the paper look on a real box.
 
 - `timemachine/ui/paper.py` decides what each post of the app shows. `timemachine/ui/papermoon/`, 29 modules, draws
   it. `gel`, `palette` and `eras` from `ui.json` choose its colors; `accent` is read and not used there (OV-16).
@@ -1109,6 +1108,7 @@ real box.
 | `Closing` | closing | `Spin` |
 | `ListMenu` | list | |
 | `Boot` | message | |
+| `ShutDown` | message | |
 | `Collecting` | collecting | |
 | `Static` whose `data` is a list or a question | list | |
 | `Static` whose `data` is a message, Volume, Info or the Wi-Fi code | message, volume, info, code | |
@@ -1122,6 +1122,10 @@ posted: a rose comes back open, without its record.
 starting, loading, a change of band, and "This show didn't load". In a message the moon says what happens: fallen
 (still after 6.25 s), up, or at work with the bus on its way. A new status under the same title goes on where the old
 one had got to. The words are `paper_lists.SAYS`.
+
+**Shut down and Restart** are messages whose moon sets in 2.0 s. Then the light goes out, as after today's
+`ShutDown`. The power-off and the reboot wait as in today's look, and the reboot still waits until its own picture is
+on the panel. A refusal brings the light back with its message.
 
 **The Wi-Fi code and Collecting shows** lie over the screen too, and the renderer cuts to them without a crossfade. The
 code is the matrix as it is, on a white card at 3 px a square (up to 33 squares); no hold bar is laid over it. It takes

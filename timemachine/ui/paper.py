@@ -18,7 +18,7 @@ import numpy as np
 
 from timemachine.ui import anim
 from timemachine.ui.paper_lists import (CodePart, CollectingPart, home, InfoPart, ListPart, MessagePart, Part,
-                                        PlainPart, SAYS, VolumePart)
+                                        PlainPart, said, SAYS, VolumePart)
 from timemachine.ui.papermoon import adapter, core, favorites, messages, motion, record, trip
 from timemachine.ui.papermoon.night import layer
 from timemachine.ui.papermoon.playing import playing
@@ -34,12 +34,14 @@ MINUTE = 60.0  # seconds between two lines in the log about how fast the picture
 # What each request is to the scene. A Static is a saving notice only in some places: see `Front._kind`.
 KINDS = {anim.Dial: "dial", anim.Travel: "flight", anim.RandomTrip: "flight", anim.Landing: "landing",
          anim.Spin: "playing", anim.Opening: "art", anim.Ambient: "art", anim.Closing: "closing", anim.ListMenu: "list",
-         anim.Boot: "message", anim.Collecting: "collecting"}
+         anim.Boot: "message", anim.Collecting: "collecting", anim.ShutDown: "message"}
 # the kinds laid over a screen, which is kept under them and comes back
 COVERS = ("list", "message", "volume", "info", "code", "collecting")
 # The pictures the renderer must not fade into from another one: a phone has to read the code, and Collecting has
 # its own way in
 CUT_TO = ("code", "collecting")
+# The messages before the box goes off or starts again: the moon sets, and then the renderer puts the light out
+GOOD_NIGHT = ("see-you", "right-back")
 # The messages after which the screen under them can not come back. "didnt-load" is one because its flight has
 # failed: SELECT asks for the same show again, and a kept flight would pass for that journey and start none
 LETS_GO = ("starting", "looking", "loading", "switching", "didnt-load")
@@ -84,8 +86,10 @@ def _said(data):
     return "message" if data.kind in SAYS else None
 
 
-def _told(kind):
-    """The fields of a `Screen` of `kind` that differ from its own: what the renderer is told of the picture."""
+def _told(kind, request):
+    """The fields of the `Screen` for `request` that differ from its own: what the renderer is told of the picture."""
+    if kind == "message" and said(request).kind in GOOD_NIGHT:
+        return {"crossfades": False, "moves_tier": False, "dark_after": True}
     return {"crossfades": False} if kind in CUT_TO else {}
 
 
@@ -242,6 +246,13 @@ class Screen:
     name: str
     after: object = None
     crossfades: bool = True  # the renderer may fade into it from a picture that is not one of these
+    moves_tier: bool = True  # its pictures say how fast the box is; a short move says nothing of that
+    dark_after: bool = False  # when its run is over the light goes out
+
+    @property
+    def request(self):
+        """The app's own request, which is what the app waits to hear of; None for an `after`."""
+        return None if self.message is None else self.message.request
 
     def start(self, shared):
         self.scene.take(self.message)
@@ -992,7 +1003,7 @@ class Scene:
 
     def _to_message(self, message):
         self._cover(message, MessagePart)
-        if message.request.data.kind in LETS_GO:
+        if said(message.request).kind in LETS_GO:
             self._let_go()
 
     def _to_volume(self, message):
@@ -1057,7 +1068,9 @@ class Scene:
         days, counts = (), None  # the street is the Dial's that is on
         if part is not None and part.kind == "dial":
             days, counts = part.dialer.s.lit, part.dialer.s.counts
-        label = "Random show" if isinstance(message.request, anim.RandomTrip) else None
+        label = None
+        if isinstance(message.request, anim.RandomTrip):
+            label = "Random favorite" if message.request.favorite else "Random show"
         self._bring(FlightPart(self, view, days, counts, label))
 
     def _to_landing(self, message):
@@ -1279,7 +1292,7 @@ class Front:
         message = Message(kind, request, name, self._clock(), venue)
         self.scene.put(message, drop=self._asleep)  # asleep, nothing takes: only the newest is kept
         after = AFTER.get(type(request))
-        return Screen(self.scene, message, name, after and Screen(self.scene, None, after), **_told(kind))
+        return Screen(self.scene, message, name, after and Screen(self.scene, None, after), **_told(kind, request))
 
     def _kind(self, request):
         if type(request) is anim.Static:  # one class for many screens: told apart by what it says
@@ -1289,9 +1302,6 @@ class Front:
         if type(request) is anim.ListMenu and request.data is None:
             return None
         if type(request) is anim.Boot:
-            # The reboot waits for the report that this very request is on the panel, and a Screen carries none
-            if isinstance(request.data, anim.Said) and request.data.kind == "right-back":
-                return None
             return _said(request.data)
         return KINDS.get(type(request))
 

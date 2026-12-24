@@ -12,7 +12,7 @@ import math
 
 import numpy as np
 
-from .anim import COLLECT_STEP
+from .anim import COLLECT_STEP, Said, ShutDown
 from .menus import band_look
 from .papermoon import adapter, letters, lists, messages, motion, places
 
@@ -27,6 +27,11 @@ INFO_LABELS = ("Wi-Fi", "Address", "Version", "Hardware")  # in the order of the
 # The seconds after which a moon lies still. A moon that set would go on turning behind the hill, unseen; one that is
 # up or at work never rests
 REST = {"fallen": 6.25, "set": 2.0}
+
+
+def said(request):
+    """What the message of `request` says. Shut down's carries no data: its class says it."""
+    return Said("see-you") if isinstance(request, ShutDown) else request.data
 
 
 def _lines(*words):
@@ -316,7 +321,7 @@ class MessagePart(Part):
     covers = True
 
     def __init__(self, night, message):
-        data = message.request.data
+        data = said(message.request)
         if data.look:
             night = _dressed(data.look)
         elif SAYS[data.kind][4] or data.kind == "switching":  # a band change that names no band: all of them
@@ -328,11 +333,11 @@ class MessagePart(Part):
     def takes(self, message):
         if message.kind != self.kind:
             return False
-        title, _, _, moon = _words(message.request.data)
+        title, _, _, moon = _words(said(message.request))
         return (title, moon) == (self._words[0], self._words[3])
 
     def post(self, message):
-        self._words = _words(message.request.data)
+        self._words = _words(said(message.request))
 
     def picture(self, now):
         if self._since is None:

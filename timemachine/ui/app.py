@@ -490,6 +490,7 @@ class App:
     def on_shown(self, request):
         """Called on the thread that pushes (`ui-renderer`, or `ui-push` in the paper look): only queues.
         Only a Boot is waited on; a Dial turn posts many a second."""
+        request = getattr(request, "request", request)  # a Screen of the paper look carries the Controller's own
         if isinstance(request, Boot):
             self._post(("shown", request))
 

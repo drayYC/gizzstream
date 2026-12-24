@@ -2306,3 +2306,216 @@ def test_r20_the_eight_bands_of_the_design_as_the_app_has_them():
     part.picture(0.0)
     want = papermoon.messages.collecting(paper_lists.home(), 23412, theme.band(eight[6])[0], looks, 6, 0.5)
     assert np.array_equal(core.to565(part.picture(0.5)), core.to565(want))
+
+
+# --- shutting down, restarting and the random favorite -------------------------------------------------------------
+
+
+POWER = {"shutdown": "poweroff", "restart": "reboot"}
+
+
+class Power:
+    """A box whose question before `action` has just been answered with yes, the clock standing at that moment.
+    `watch` runs it in steps of 10 ms and the app's own power command, on a `sudo` that runs nothing."""
+
+    def __init__(self, action, monkeypatch, code=0, box=None):
+        self.box = box or landed_box(visuals=False)
+        self.under = self.box.scene.part
+        self.ran, self.moons, self.dark, self.pushed = [], [], None, None  # times are seconds from the confirm
+        self.box.app._run = lambda argv: self.ran.append((self.now(), argv)) or SimpleNamespace(returncode=code)
+        real = paper_lists.messages.message
+
+        def message(night, title, small="", keys=(), moon="fallen", t=9.0):
+            self.moons.append((self.now(), title, moon, t))
+            return real(night, title, small, keys, moon, t)
+
+        monkeypatch.setattr(paper_lists.messages, "message", message)
+        choose_in(self.box, action)
+        self.box.turn("day", 1)
+        self.box.run(1.0)
+        self.start = self.box.g.clock()
+        self.box.press("select")
+        assert self.box.app.controller.state == "power"
+
+    def now(self):
+        return self.box.g.clock() - getattr(self, "start", 0.0)
+
+    def watch(self, until, commands=True):
+        app, g = self.box.app, self.box.g
+        while self.now() < until - 1e-6:
+            app.tick()
+            for work in (app.work, app.menu_work) if commands else ():
+                while not work.empty():
+                    item = work.get_nowait()
+                    if item and item[0] == "power":
+                        app.execute(item)
+            g.run(0.01)
+            if self.dark is None and g.renderer._asleep:
+                self.dark, self.pushed = self.now(), len(g.panel.blocks)
+
+    def ran_once(self, action, at):
+        [(when, argv)] = self.ran
+        assert argv == ["sudo", "-n", POWER[action]] and at - 1e-6 <= when <= at + 0.02
+
+    def assert_dark_after_the_moon(self):
+        """The moon is down at 2.0 s, the light goes next, and nothing is drawn after that."""
+        down = [when for when, _, _, t in self.moons if t == 2.0]
+        assert len(down) == 1 and 2.0 - 1e-6 <= down[0] <= 2.05 and self.moons[-1][3] == 2.0
+        assert down[0] <= self.dark <= down[0] + 0.05
+        assert len(self.box.g.panel.blocks) == self.pushed and self.box.g.light.value == 0
+
+
+def test_r21_shut_down_sets_the_moon_goes_dark_and_then_powers_off(monkeypatch, unslept):
+    power = Power("shutdown", monkeypatch)
+    power.watch(1.0)
+    screen = power.box.shown[-1]
+    assert type(screen) is paper.Screen and isinstance(screen.request, anim.ShutDown) and screen.name == "ShutDown"
+    assert (screen.crossfades, screen.moves_tier, screen.dark_after) == (False, False, True)
+    assert power.moons[-1][1:3] == ("See you soon", "set") and power.box.g.light.value > 0 and power.dark is None
+    shows(power.box.g, core.to565(power.box.scene.picture))
+    power.watch(2.55)
+    assert power.dark is not None and power.ran == []  # the light is on its way out
+    power.watch(4.0)
+    power.assert_dark_after_the_moon()
+    power.ran_once("shutdown", states.SHUTDOWN_SECONDS)
+    assert len(power.box.g.panel.blocks) == power.pushed and power.box.scene.under is power.under
+    assert not power.box.g.problems
+
+
+def test_r21_restart_reboots_after_its_own_picture_and_not_before_a_second(monkeypatch, unslept):
+    power = Power("restart", monkeypatch)
+    power.watch(0.99)
+    screen = power.box.shown[-1]
+    assert type(screen) is paper.Screen and screen.request.data.kind == "right-back" and power.ran == []
+    assert (screen.crossfades, screen.moves_tier, screen.dark_after) == (False, False, True)
+    power.watch(1.02)
+    power.ran_once("restart", states.RESTART_SECONDS)
+    # the reboot cuts the moon half way: what is on the panel then is a whole picture of it
+    assert power.moons[-1][1:3] == ("Be right back", "set") and 0.9 < power.moons[-1][3] < 1.05
+    shows(power.box.g, core.to565(power.box.scene.picture))
+    assert power.box.panel.any()
+    power.watch(3.0)
+    power.assert_dark_after_the_moon()
+    assert len(power.ran) == 1 and not power.box.g.problems
+
+
+def test_r21_the_reboot_waits_for_the_report_of_the_restart_picture(monkeypatch, unslept):
+    power = Power("restart", monkeypatch)
+    held = []
+    power.box.g.renderer._pusher._on_shown = held.append
+    power.watch(1.7)
+    assert power.ran == [] and [screen.request.data.kind for screen in held] == ["right-back"]
+    power.box.app.on_shown(held[0])
+    power.watch(2.0)
+    power.ran_once("restart", 1.7)
+
+
+def test_r21_without_a_report_the_reboot_goes_at_five_seconds(monkeypatch, unslept, caplog):
+    power = Power("restart", monkeypatch)
+    power.box.g.renderer._pusher._on_shown = lambda screen: None
+    power.watch(states.RESTART_LATEST - 0.02)
+    assert power.ran == []
+    power.watch(5.1)
+    power.ran_once("restart", states.RESTART_LATEST)
+    assert "not reported on the panel" in caplog.text
+
+
+@pytest.mark.parametrize("action, at", (("shutdown", states.SHUTDOWN_SECONDS), ("restart", states.RESTART_LATEST)))
+def test_r21_a_power_message_that_fails_still_goes_dark_and_the_wait_still_ends(action, at, monkeypatch, unslept,
+                                                                              caplog):
+    power = Power(action, monkeypatch)
+    monkeypatch.setattr(paper_lists.messages, "message", broken)
+    power.watch(at + 0.7)
+    power.ran_once(action, at)
+    assert power.dark is not None and power.dark < 0.1 and power.box.g.light.value == 0
+    assert f"Drawing {'ShutDown' if action == 'shutdown' else 'Boot'} failed; the request is dropped" in caplog.text
+
+
+def refused_then_back(power, action, origin):
+    """The message with the light, Settings on the row that asked, and on STOP the screen the menu came from."""
+    box = power.box
+    title = "Couldn't shut down" if action == "shutdown" else "Couldn't restart"
+    assert power.moons[-1][1:3] == (title, "fallen")
+    assert not box.g.renderer._asleep and box.g.light.value > 0
+    assert box.scene.part.kind == "message" and box.scene.under is power.under
+    shows(box.g, core.to565(box.scene.picture))
+    box.run(states.REFUSED_SECONDS)
+    assert box.app.controller.state == "settings"
+    data = box.scene.part._data
+    assert data.rows[data.sel].key == (action,) and box.scene.under is power.under
+    box.press("stop")
+    box.run(0.5)
+    assert box.app.controller.state == origin and box.scene.part is power.under
+    shows(box.g, core.to565(box.scene.picture))
+
+
+@pytest.mark.parametrize("when", ("command", 0.8, 3.5), ids=("sudo", "moon setting", "dark"))
+@pytest.mark.parametrize("action", POWER)
+def test_r22_a_refusal_brings_the_light_back_and_leads_to_the_row_that_asked(action, when, monkeypatch, unslept):
+    power = Power(action, monkeypatch, code=1)
+    if when == "command":  # the app's own order: a reboot comes while the moon sets, a power-off when it is down
+        power.watch((states.RESTART_SECONDS if action == "restart" else states.SHUTDOWN_SECONDS) + 0.5)
+        assert len(power.ran) == 1
+    else:
+        power.watch(when, commands=False)
+        assert (power.dark is None) == (when < 2.0)
+        power.box.app.inbox.put(("power", False, POWER[action]))
+        power.watch(when + 0.5, commands=False)
+    refused_then_back(power, action, "paused")
+    assert not power.box.g.problems
+
+
+def test_r22_from_the_dial_a_refusal_leads_back_to_the_dial(monkeypatch, unslept):
+    box = box_on_dial(visuals=False)
+    box.run(1.0)
+    power = Power("shutdown", monkeypatch, code=1, box=box)
+    power.watch(states.SHUTDOWN_SECONDS + 0.5)
+    refused_then_back(power, "shutdown", "dial")
+
+
+def flight_band_lines(box, monkeypatch, start):
+    """The words the flight that `start` begins puts on its band line."""
+    said, real = [], paper.trip.band_line
+
+    def band_line(img, st, text=None):
+        said.append(text)
+        return real(img, st, text=text)
+
+    monkeypatch.setattr(paper.trip, "band_line", band_line)
+    start()
+    box.run(0.6)
+    assert box.scene.part.kind == "flight"
+    shows(box.g, core.to565(box.scene.picture))
+    return [text for text in said if text]
+
+
+@pytest.mark.parametrize("way, words", (("favorite", "Random favorite"), ("row", "Random show"),
+                                        ("hold", "Random show")))
+def test_r23_the_band_line_of_a_random_flight(way, words, monkeypatch, unslept):
+    box = box_on_dial(visuals=False)
+    box.app.inbox.put(("favorites", tuple(favorites.FavRow(BAND, iso, "Barton Hall", "saved", 0)
+                                          for iso in (FIRST, "1969-03-01"))))  # two, or there is no random favorite
+    box.run()
+
+    def start():
+        if way == "hold":
+            box.hold("play_pause")
+        elif way == "row":
+            choose_in(box, "random")
+        else:
+            choose_in(box, "favorites")
+            for _ in range(5):
+                data = box.scene.part._data
+                at = [row.key for row in data.rows].index(("random",))
+                if data.sel == at:
+                    break
+                box.turn("day", 1 if at > data.sel else -1)
+                box.run(1.0)
+            assert box.scene.part._data.rows[box.scene.part._data.sel].key == ("random",)
+            box.press("select")
+
+    assert set(flight_band_lines(box, monkeypatch, start)) == {words}  # drawn again for the landing's stage
+
+
+def test_r23_two_random_trips_that_differ_only_in_favorite_are_equal():
+    assert RandomTrip(G, (1970,), favorite=True) == RandomTrip(G, (1970,))
