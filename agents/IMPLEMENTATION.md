@@ -15,6 +15,12 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
 
+### 2026-12-24 paper-lists
+
+With `"look": "paper"` every list, question and message is now drawn in the paper look, over a screen that is kept under it, and the menu has ten rows and a Settings level. Requests carry what they say as `data`; `ui/paper_lists.py` draws it, and a list that fails is shown in today's picture. Restart goes dark there, as Shut down does. Today's look is unchanged, and the default stays `now`.
+
+The owner's checks on a real box are still to do. Details: `plans/paper-lists/` (decisions GZ-D-053, GZ-D-058 to GZ-D-061).
+
 ### 2026-12-24 paper-stage
 
 With `"look": "paper"` the Dial, the flight, the landing, Playing and one full-screen picture (the rose) are now drawn in the paper look. `ui/paper.py` puts `Front` between the app and the renderer: it turns those posts into one request class, `Screen`, and queues a message for each, so no knob turn or landing is lost. `Scene` draws on `ui-renderer`, and `ui-prebuild` makes the slow things ahead. A screen keeps today's name. The renderer takes a request's own hold bar, `Static` takes `about` for the saving notice, a show carries its recording kind and whether it is saved, and the log gets one line a minute while the picture moves. Menus and messages keep today's look, and the default stays `now`.

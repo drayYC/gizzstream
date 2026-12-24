@@ -1,0 +1,40 @@
+{
+ "about": "Planted pass of V1: the passing tests of test/test_paper_lists.py that the build adds, laid over the older files' real results at the base (v1-base-cases.json). One test for each of R1 to R33, with its seconds.",
+ "passed": {
+  "test_paper_lists": {
+   "test_r1_planted": 1.0,
+   "test_r2_planted": 1.0,
+   "test_r3_planted": 1.0,
+   "test_r4_planted": 1.0,
+   "test_r5_planted": 1.0,
+   "test_r6_planted": 1.0,
+   "test_r7_planted": 1.0,
+   "test_r8_planted": 1.0,
+   "test_r9_planted": 1.0,
+   "test_r10_planted": 1.0,
+   "test_r11_planted": 1.0,
+   "test_r12_planted": 1.0,
+   "test_r13_planted": 1.0,
+   "test_r14_planted": 1.0,
+   "test_r15_planted": 1.0,
+   "test_r16_planted": 1.0,
+   "test_r17_planted": 1.0,
+   "test_r18_planted": 1.0,
+   "test_r19_planted": 1.0,
+   "test_r20_planted": 1.0,
+   "test_r21_planted": 1.0,
+   "test_r22_planted": 1.0,
+   "test_r23_planted": 1.0,
+   "test_r24_planted": 1.0,
+   "test_r25_planted": 1.0,
+   "test_r26_planted": 1.0,
+   "test_r27_planted": 1.0,
+   "test_r28_planted": 1.0,
+   "test_r29_planted": 1.0,
+   "test_r30_planted": 1.0,
+   "test_r31_planted": 1.0,
+   "test_r32_planted": 1.0,
+   "test_r33_planted": 1.0
+  }
+ }
+}

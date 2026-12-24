@@ -664,10 +664,9 @@ class Box(Paper):
 
 def test_r2_every_screen_of_the_paper_look_is_shown_and_counted_under_todays_name(unslept):
     box = Box(ambient_delay_s=6)  # later than the landing is long, so Playing is seen in between
-    boot = anim.Boot(status="Loading shows")
-    box.front.post(boot)
+    box.front.post(anim.Boot(status="Loading shows", data=anim.Said("loading")))
     box.run()
-    assert box.shown[-1] is boot  # the one that is no screen of the paper look goes on as it is
+    assert type(box.shown[-1]) is paper.Screen and box.shown[-1].name == "Boot"  # the Loading message
     del box.shown[:]
     open_dial(box.app)
     box.app.inbox.put(("favorites", ()))  # without it nothing can be saved
@@ -1199,9 +1198,11 @@ def test_r1_both_looks_post_the_same_requests():
 
     def said(request):
         names = getattr(request, "__slots__", None) or [field.name for field in dataclasses.fields(request)]
-        # `pre` and `warm` are what was made ahead for today's look; a Static's function is new each time
+        # `pre` and `warm` are what was made ahead for today's look; a Static's function is new each time; `data`
+        # is what only the paper look is told; and the paper look has its own menu, so that picture is its own
+        menu = getattr(request, "name", None) == "Menu"
         return type(request), [(name, request.draw().tobytes() if name == "draw" else getattr(request, name))
-                               for name in names if name not in ("pre", "warm")]
+                               for name in names if name not in ("pre", "warm", "data") and not (menu and name == "draw")]
 
     assert [said(r) for r in posted["paper"]] == [said(r) for r in posted["now"]]
     now = posted["now"]
@@ -3112,12 +3113,11 @@ def test_r12_with_no_sound_the_controller_gives_up_after_twenty_seconds_and_sele
     box.run(1.0)
     assert box.app.controller.state == "cantplay"
     box.run(1.0)
-    notice = box.shown[-1]
-    assert isinstance(notice, Static) and notice.name == "CantPlay"
-    shows(box.g, dithered(notice.draw()))  # today's notice
+    assert box.shown[-1].name == "CantPlay" and box.scene.part.kind == "message" and box.scene.under is None
+    shows(box.g, core.to565(box.scene.picture))  # the paper message
     box.press("select")
     box.run(0.5)
-    assert box.scene.part.kind == "flight" and job.cancelled  # the next paper screen is what ends the old flight
+    assert box.scene.part.kind == "flight" and job.cancelled  # the old flight ended with the message
     land(box, NEXT)
     right_show(box, NEXT)
 
@@ -3146,7 +3146,8 @@ def test_r13_no_wifi_over_a_flight_and_back_lands_on_the_show(unslept):
     pick(box, NEXT)
     box.app.inbox.put(("no_wifi",))
     box.run(2.0)
-    shows(box.g, dithered(box.shown[-1].draw()))  # today's notice, and no flight over it
+    assert box.scene.part.kind == "message" and box.scene.under.kind == "flight"
+    shows(box.g, core.to565(box.scene.picture))  # the paper message, and no flight over it
     land(box, NEXT)
     right_show(box, NEXT)
 
@@ -3323,7 +3324,7 @@ def test_r19_a_hold_let_go_early_asks_for_no_save_and_shows_no_notice(unslept):
 
 
 @pytest.mark.parametrize("then", ("a menu", "left"))
-def test_r19_a_save_asked_from_a_menu_is_todays_notice_and_from_a_screen_left_is_none(then, unslept):
+def test_r19_a_save_asked_from_a_menu_is_the_paper_message_and_from_a_screen_left_is_none(then, unslept):
     box = playing_box()
     box.app.inbox.put(("favorites", ()))
     box.run(0.5)
@@ -3342,9 +3343,9 @@ def test_r19_a_save_asked_from_a_menu_is_todays_notice_and_from_a_screen_left_is
         assert not box.shown
         shows(box.g, menu)
     else:
-        notice = box.shown[-1]
-        assert type(notice) is Static and notice.about == states.SAVED_HINTS["copy"]
-        shows(box.g, dithered(notice.draw()))
+        assert box.shown[-1].name == "Notice" and box.scene.part.kind == "message"
+        assert box.scene.part._words[1] == states.SAVED_HINTS["copy"]
+        shows(box.g, core.to565(box.scene.picture))
 
 
 def test_r27_the_docs_say_what_draws_the_paper_look():

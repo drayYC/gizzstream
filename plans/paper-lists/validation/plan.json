@@ -1,0 +1,98 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "paper-lists",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_paper_lists.py has a passing test for each of R1 to R33 and takes at most 60 s (R35); none fail, none is skipped, none tries the network, and the older files report no fewer tests than the 8668 of the base, the five of spec 4.12 judged apart",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/paper-lists/validation/v1-paper-lists-tests-pass.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V1: no test passed from test/test_paper_lists.py"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/paper-lists/validation/v1-paper-lists-tests-pass.py",
+          "--cases",
+          "plans/paper-lists/validation/v1-base-cases.json",
+          "--add",
+          "plans/paper-lists/validation/v1-planted-additions.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 780
+    },
+    {
+      "id": "V2",
+      "title": "Only what the spec allows changed since the merge base (R34): papermoon/, tools/, the reference pictures, wifi/, the other modules of section 7, the older tests but the five of 4.12 and the other plans are untouched; today's menu rows, main_rows' arguments, timers and texts are still there; nothing outside plans/ changed outside the release lines",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/paper-lists/validation/v2-only-allowed-files-change.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V2: 2 of 2 new files are missing"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/paper-lists/validation/v2-only-allowed-files-change.py",
+          "--planted",
+          "plans/paper-lists/validation/v2-planted-pass.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 30
+    },
+    {
+      "id": "H1",
+      "title": "H1 (lists)",
+      "kind": "human",
+      "human": {
+        "look_at": "After the merge, on unit 1 only (Wi-Fi \"This One\"). Do H1, H2, H3, H4 in this order. You need: to be at the box, and headphones or a speaker on the jack. First, once for all four, put the merged program on the box. On the Mac run `caffeinate -i ssh drayensor@tm1.local`. Then on the box run `[ \"$(hostname)\" = tm1 ] && cd ~/gizzstream && git fetch origin && git checkout --detach origin/main && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"main\";json.dump(d,open(p,\"w\"),indent=1)' && sync && ~/tm-env/bin/python tools/ui_look.py paper`. It turns the paper look on and restarts the program. If a command reports an error, or nothing seems to happen, stop and say what you see. If you ever need to restart the box, use Settings > Restart; never pull the power. Then: open the menu and go through every row of it, Settings, the artists from end to end, the tapes, This day, the favorites, a random favorite, and the volume. Leave Restart, Shut down, Wi-Fi and Update for H2 and H3, and changing the speaker for H4. How to record, in the build session: first `record paper-lists Hn fail` for each check that failed (H1, H2, H3 or H4), then the ones that passed in one line; if all four passed that is `record paper-lists H1 H2 H3 H4 pass`.",
+        "pass_when": "Right place, right words, no late answer."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "H2 (Wi-Fi)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1. You need: to be at the box, its Ethernet cable unplugged, and your phone. No sound and no login. In the menu choose Settings > Wi-Fi, scan the code on the screen with your phone, and join the Wi-Fi \"This One\" again. Record with `record paper-lists H2 pass` or `record paper-lists H2 fail`, or together with the others as H1 says.",
+        "pass_when": "The phone reads the code at the first try."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "H3 (power and update)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2, with the Wi-Fi back. You need: to be at the box. No sound and no login. In the menu choose Settings > Update and read what it says. Then Settings > Restart, and wait until the box is back. Then Settings > Shut down, and watch the screen until it is dark. Only then unplug the box, and plug it in again for H4. Record with `record paper-lists H3 pass` or `record paper-lists H3 fail`, or together with the others as H1 says.",
+        "pass_when": "Right messages, the box comes back from the restart, and it goes dark before the power goes."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "H4 (speaker)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H3. You need: to be at the box, headphones or a speaker on the jack, and the Sonos room Office. Play a show on the jack. While it plays, change to the Office from the menu, and then back. Record with `record paper-lists H4 pass` or `record paper-lists H4 fail`, or together with the others as H1 says. When all four are recorded as passed, the build session gives you the next step: `origin/main` goes to `stable`, and unit 1 goes back to `stable` with the paper look kept; plans/paper-lists/REPORT.md has the commands. If one failed, `stable` stays where it is and a fix build follows.",
+        "pass_when": "The show goes on in the Office after the first change and on the jack after the second, and the messages say the right room."
+      }
+    }
+  ]
+}

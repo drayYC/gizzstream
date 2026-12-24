@@ -18,8 +18,8 @@ from collections import namedtuple
 from dataclasses import dataclass, field, replace
 
 from . import menus, scenes, screens, theme, viz
-from .anim import (Ambient, Boot, Closing, Collecting, Dial, Landing, ListMenu, Opening, RandomTrip, ShutDown, Spin,
-                   Static, Travel)
+from .anim import (Ambient, Boot, Closing, Collecting, Dial, Landing, ListMenu, Opening, RandomTrip, Said, ShutDown,
+                   Spin, Static, Travel)
 from .screens import ShowView
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,7 @@ NOTICES = {
     "rollback": (5.0, "UPDATE", "Rolled back", "The last update was undone."),
     "nowifi": (None, "NO WI-FI", "Can't reach the archive", "Music resumes on its own"),
 }
+SAID_NOTICES = {"sonos": "no-speaker", "rollback": "rolled-back", "nowifi": "no-wifi"}
 
 FLASH_STEPS = (0.0, FLASH, 2 * FLASH, 3 * FLASH)  # flash_off on, off, on, off
 HOT = {"month": 0, "day": 1, "year": 2}
@@ -76,8 +77,8 @@ COUNTED = ("play", "stop", "pause", "resume", "jump_to", "seek", "switch")  # co
 # Screens over which a show that ends loads the next one with the screen kept (TOUR MODE); Playing, Paused and
 # Ambient tour with Travel instead. Boot, Loading, Collecting, Travel, Can't play, Update, Power, Switching and
 # Wi-Fi setup are left out on purpose: a load is already running there, or the box is stopping or not ready.
-TOUR_QUIET = ("dial", "tapes", "bandpick", "notice", "sleep", "menu", "artist", "speaker", "confirm", "info",
-              "thisday", "volume", "favorites")
+TOUR_QUIET = ("dial", "tapes", "bandpick", "notice", "sleep", "menu", "settings", "artist", "speaker", "confirm",
+              "info", "thisday", "volume", "favorites")
 LIST_EVERY = 1.0  # seconds between two redraws of the Favorites list for new rows
 SAVED_SECONDS = 2.0  # "Favorite added" stays this long
 # the hint the app sends with a saved favorite -> the line that says how its copy will go
@@ -157,6 +158,8 @@ class Controller:
     building the text frames for that view. `pre_ahead(kind, view)` only starts the frames that need no
     text (the record and the scene), for a moment when the track is not known yet.
 
+    `paper` is True for the paper look: it has its own menu, and its requests say in `data` what they show.
+
     The hold bar belongs to the controller: it calls `renderer.hold`, and `renderer.release` when the bar ends
     with nothing newer to show, so the app must not."""
 
@@ -165,8 +168,10 @@ class Controller:
     TURN = {}
 
     def __init__(self, renderer, clock, lookup, settings=None, today=datetime.date.today, tapes_of=None, rng=None,
-                 pre_for=None, artists_of=None, pre_ahead=None, tape_rows=None, warm_for=None, facts_known=None):
+                 pre_for=None, artists_of=None, pre_ahead=None, tape_rows=None, warm_for=None, facts_known=None,
+                 paper=False):
         self.renderer, self.clock, self.lookup, self.today = renderer, clock, lookup, today
+        self._paper = paper  # before the first post below: the look is told once, and every request follows it
         self.pre_for, self.pre_ahead, self.warm_for = pre_for, pre_ahead, warm_for
         # iso -> True once the facts of that date are read; None opens the Dial at once, as a rig with no facts does
         self.facts_known = facts_known
@@ -225,8 +230,9 @@ class Controller:
         self._confirm_back, self._removing = "menu", None
         self._save_from = {}  # (band, iso) -> the screen a save was asked on, until the app answers
         self._dot = None  # the row of the drawn Favorites list that is the loaded show
+        self._listed_facts = ()  # the saved shows that list was made from: a redraw between two lists says those
         self._dial_fav = False  # whether the Dial last posted has the heart
-        self._post(Boot())
+        self._post(Boot(data=self._data(lambda: Said("starting"))))
 
     # ------------------------------------------------------------------ what the app reads
 
@@ -242,6 +248,14 @@ class Controller:
     @property
     def busy(self):
         return any(self._pending.values())
+
+    def _data(self, make):
+        """What `make()` says of a request, for the paper look; None keeps today's requests equal in every field."""
+        return make() if self._paper else None
+
+    def _post_still_looking(self):
+        self._post(Boot(status="Still looking for Wi-Fi", sub="Check that the router is on",
+                        data=self._data(lambda: Said("looking"))))
 
     def _post(self, request, knob=False):
         """Post `request`, or keep it for when the hold bar ends: a post would end the bar early."""
@@ -311,7 +325,7 @@ class Controller:
         self._setup = None
         self._dial_wait = None  # a load that starts again has nothing to hold the Dial for yet
         self._enter("loading")
-        self._post(Boot(status="Loading shows", sub="Almost there"))
+        self._post(Boot(status="Loading shows", sub="Almost there", data=self._data(lambda: Said("loading"))))
 
     def on_collecting(self, collections, done, count=None, order=()):
         if self.state in ("boot", "loading", "collecting"):
@@ -617,7 +631,7 @@ class Controller:
         now = self.clock() if now is None else now
         if self.state == "boot" and not self._slow and now - self._boot_at >= WIFI_SLOW:
             self._slow = True
-            self._post(Boot(status="Still looking for Wi-Fi", sub="Check that the router is on"))
+            self._post_still_looking()
         self._step_hold(now)
         self._step_dial(now)
         self._step_play(now)
@@ -840,7 +854,8 @@ class Controller:
         # Two loads of one date and number are two shows when one is a band that is not chosen
         load = (iso, shownum, tape, band if foreign else "")
         from_year = self.tape.date.year if self.tape else m.first_year
-        trip = Travel(show, from_year) if years is None else RandomTrip(show, years)
+        # a random trip that names its band was drawn from the favorites
+        trip = Travel(show, from_year) if years is None else RandomTrip(show, years, favorite=bool(band))
         old = self.loading
         same = old is not None and load == (old.iso, old.shownum, old.tape,
                                             old.band if self._foreign(old.iso, old.band) else "")
@@ -904,7 +919,9 @@ class Controller:
         d = datetime.date.fromisoformat(iso)
         text = f"{screens.MON[d.month - 1]} {d.day}, {d.year}"
         self._enter("cantplay")
-        self._post(Static("CantPlay", lambda: screens.notice("COULDN'T PLAY", text, "SELECT tries again \u00b7 STOP goes back")))
+        data = self._data(lambda: Said("didnt-load", (f"{theme.MON[d.month - 1].title()} {d.day} {d.year}",)))
+        hint = "SELECT tries again \u00b7 STOP goes back"
+        self._post(Static("CantPlay", lambda: screens.notice("COULDN'T PLAY", text, hint), data=data))
 
     def _leave_cant_play(self):
         """Stop and Month: the Dial is left on the date that failed. `_cancel_load` clears `loading`, and with it the
@@ -1102,7 +1119,9 @@ class Controller:
         t = self._tapes
         row = min(t.sel, len(t.ids) - 1)
         acc = theme.band(self._row_collection(t.iso, row, self.lookup(t.iso, row)[0]), self.bands)[1]
-        self._post(Static("Tapes", lambda: screens.tape_list(t.ids, t.sel, acc, t.playing, rows=t.rows)), knob=knob)
+        data = self._data(lambda: menus.tapes_data(t.ids, t.rows, t.playing, t.sel))
+        self._post(Static("Tapes", lambda: screens.tape_list(t.ids, t.sel, acc, t.playing, rows=t.rows), data=data),
+                   knob=knob)
 
     def _tapes_turn(self, e, now):
         t = self._tapes
@@ -1144,7 +1163,8 @@ class Controller:
                      for a, n in zip(b.artists, b.counts))
         rows += (screens.RowView("BACK", "", "back"),)
         sel, acc = b.sel, theme.band(b.artists[min(b.sel, len(b.artists) - 1)], self.bands)[1]
-        self._post(Static("Bands", lambda: screens.main_menu(rows, sel, acc, "Bands")), knob=knob)
+        data = self._data(lambda: menus.bands_data(b.artists, b.counts, b.iso, sel, self.bands))
+        self._post(Static("Bands", lambda: screens.main_menu(rows, sel, acc, "Bands"), data=data), knob=knob)
 
     def _bandpick_turn(self, e, now):
         b = self._bandpick
@@ -1240,8 +1260,9 @@ class Controller:
         else:
             message, line = "Favorite added", SAVED_HINTS.get(hint)
             about = line or ""
+        data = self._data(lambda: Said("fav-failed") if hint == "failed" else Said("fav-added", (about,)))
         self.show_notice("Favorites", message, line, SAVED_SECONDS, color=theme.band(band, self.bands)[1], kind="fav",
-                         about=about)
+                         about=about, data=data)
 
     def _play_favorite(self, band, iso, now, years=None):
         """Travel to a favorite. The Dial goes to its date when its band is chosen."""
@@ -1408,16 +1429,17 @@ class Controller:
 
     def _show_notice(self, kind, now, room="", left=None):
         seconds, title, message, hint = NOTICES[kind]
-        self.show_notice(title, message.format(room=room), hint, seconds, left, kind=kind)
+        data = self._data(lambda: Said(SAID_NOTICES[kind], (room,) if kind == "sonos" else ()))
+        self.show_notice(title, message.format(room=room), hint, seconds, left, kind=kind, data=data)
 
-    def show_notice(self, title, message, hint, seconds, left=None, color=None, kind="text", about=None):
+    def show_notice(self, title, message, hint, seconds, left=None, color=None, kind="text", about=None, data=None):
         """A notice with its own text, for `seconds` (None: until a control), then back to `left`: a screen
         name or a menu level. Any control closes it."""
         now = self.clock()
         self._notice = Notice(kind, left or self.state, None if seconds is None else now + seconds)
         self._enter("notice")
         args = (title, message, hint) if color is None else (title, message, hint, color)
-        self._post(Static("Notice", lambda: screens.notice(*args), about=about))
+        self._post(Static("Notice", lambda: screens.notice(*args), about=about, data=data))
 
     def _return(self, left, now):
         """Back to what a notice, the tape list or a menu level came from: a menu level, or a screen."""
@@ -1427,7 +1449,7 @@ class Controller:
         elif left == "boot":
             self._enter("boot")  # the 60 s of "Connecting to Wi-Fi" are over: the box says it is still looking
             self._slow, self._boot_at = True, now
-            self._post(Boot(status="Still looking for Wi-Fi", sub="Check that the router is on"))
+            self._post_still_looking()
         elif left == "setup":
             self._enter("setup")
             self._setup_code(now)
@@ -1485,7 +1507,14 @@ class Controller:
         if s.view == "qr":
             ssid, matrix, text = s.ssid, s.matrix, s.text
             draw = (lambda: screens.setup_text(ssid, hint)) if text else (lambda: screens.setup_qr(matrix, hint))
-            self._post(Static("Setup", draw))
+
+            def said():
+                if text:
+                    return Said("setup-by-hand", (ssid,))
+                foot = "Press STOP to go back" if s.origin == "menu" else "Scan with your phone"
+                return Said("code", (tuple(tuple(row) for row in matrix), foot))
+
+            self._post(Static("Setup", draw, data=self._data(said)))
             return
         status, sub = {
             "starting": ("Starting setup", "One moment"),
@@ -1495,7 +1524,8 @@ class Controller:
             "trying": ("Trying saved Wi-Fi", "About 30 seconds"),
             "leaving": ("Reconnecting", "About 30 seconds"),
         }[s.view]
-        self._post(Boot(SETUP_TITLE, status, sub))
+        names = (s.network,) if s.view in ("joining", "joined") else ()
+        self._post(Boot(SETUP_TITLE, status, sub, data=self._data(lambda: Said(f"setup-{s.view}", names))))
 
     def _setup_view(self, view, network=None):
         s = self._setup
@@ -1520,7 +1550,7 @@ class Controller:
     def _wifi_failed(self, network):
         if self._wifi_in("joining"):
             self.show_notice("WI-FI", f"Couldn't join {network}", "Check the password on your phone", REFUSED_SECONDS,
-                             "setup", kind="setup")
+                             "setup", kind="setup", data=self._data(lambda: Said("setup-failed", (network,))))
 
     def _wifi_trying(self):
         if self._wifi_in("qr", "phone"):
@@ -1535,7 +1565,8 @@ class Controller:
             self._setup = _Setup(origin)
         message, hint = (("Couldn't start Wi-Fi setup", "Unplug the network cable first") if reason == "cable"
                          else ("Couldn't start Wi-Fi setup", "Run install_service.sh once"))
-        self.show_notice("WI-FI", message, hint, REFUSED_SECONDS, "dial" if origin == "menu" else "boot", kind="setup")
+        self.show_notice("WI-FI", message, hint, REFUSED_SECONDS, "dial" if origin == "menu" else "boot", kind="setup",
+                         data=self._data(lambda: Said("setup-refused", (hint,))))
 
     def _wifi_left(self):
         """The saved network was tried again after Stop, a retry or a refusal: the Dial, for a setup started from the
@@ -1604,18 +1635,21 @@ class Controller:
         """The date TAPES is about: the Dial's when the menu opened from the Dial, else the playing show's."""
         return self._focus_iso(self.menus.origin)
 
-    def _menu_facts(self):
-        """The rows of S10, from the facts as they are now."""
+    def _menu_facts(self, level="menu"):
+        """The rows of S10, or of Settings in the paper look, from the facts as they are now."""
         iso = self._menu_iso()
         foreign = bool(self.menus.origin in PLAYING_SCREENS and self.tape and self.tape.foreign)
         count = len(self._tapes_at(iso)) if iso in self.model.snap.tapes and not foreign else 0
         band = menus.band_label(self.installed, self.chosen, self.bands)
         today = self.today()
         month_day = (today.month, today.day)
-        return menus.main_rows(band, self.speaker, count, iso, self.visuals, today=month_day,
-                               today_count=self._today_count(*month_day), tour=self.tour,
-                               jack=self.speaker == "This box", level=self.volume,
-                               favorites=None if self.favorites is None else len(self.favorites), foreign=foreign)
+        facts = dict(today=month_day, today_count=self._today_count(*month_day), tour=self.tour,
+                     jack=self.speaker == "This box", level=self.volume,
+                     favorites=None if self.favorites is None else len(self.favorites), foreign=foreign)
+        if not self._paper:
+            return menus.main_rows(band, self.speaker, count, iso, self.visuals, **facts)
+        rows = menus.paper_rows(level, band, self.speaker, count, iso, self.visuals, **facts)
+        return tuple(menus.row_view(row) for row in rows)
 
     def _today_count(self, month, day):
         """How many shows (date x band) THIS DAY lists. Remembered per snapshot and day: S10 is drawn on every knob
@@ -1626,8 +1660,8 @@ class Controller:
         return self._count
 
     def _level_rows(self, level):
-        if level == "menu":
-            return self._menu_facts()
+        if level in ("menu", "settings"):
+            return self._menu_facts(level)
         if level == "thisday":
             names = [theme.band(artist, self.bands)[0] for _, _, artist in self._this_day]
             venues = [self.lookup(iso, shownum)[1] for iso, shownum, _ in self._this_day]
@@ -1654,28 +1688,48 @@ class Controller:
             return
         if level == "volume":
             shown, acc = self.volume, self._level_accent()
-            self._post(Static("Volume", lambda: screens.volume(shown, acc)), knob=knob)
+            data = self._data(lambda: Said("volume", (shown,)))
+            self._post(Static("Volume", lambda: screens.volume(shown, acc), data=data), knob=knob)
             return
         if level == "favorites" and not knob:
             self._relist()  # entered or come back to: the rows are those of now
             self._list_due = None
         rows, sel, acc = self._level_rows(level), self.menus.at(level), self._level_accent()
+        data = self._data(lambda: self._level_data(level, rows, sel))
         if level == "menu":
-            request = Static("Menu", lambda: screens.main_menu(rows, sel, acc))
+            request = Static("Menu", lambda: screens.main_menu(rows, sel, acc), data=data)
+        elif level == "settings":
+            request = Static("Menu", lambda: screens.main_menu(rows, sel, acc, "Settings"), data=data)
         elif level == "thisday":
-            request = Static("Menu", lambda: screens.main_menu(rows, sel, acc, "This day"))
+            request = Static("Menu", lambda: screens.main_menu(rows, sel, acc, "This day"), data=data)
         elif level == "favorites":
             dot = self._dot
-            request = Static("Menu", lambda: screens.main_menu(rows, sel, acc, "Favorites", current=dot))
+            request = Static("Menu", lambda: screens.main_menu(rows, sel, acc, "Favorites", current=dot), data=data)
         elif level == "confirm":
             title, question, note, yes = menus.CONFIRMS[self._confirm]
             if self._confirm == "remove":  # asked from a hold too, where no menu names the band
                 acc = theme.band(self._removing[0], self.bands)[1]
-            request = Static("Confirm", lambda: screens.confirm(title, question, note, yes, sel, acc))
+            request = Static("Confirm", lambda: screens.confirm(title, question, note, yes, sel, acc), data=data)
         else:
             current = self._artist_current() if level == "artist" else self._speaker_current(rows)
-            request = ListMenu(level.title(), rows, sel, acc, current)
+            request = ListMenu(level.title(), rows, sel, acc, current, data=data)
         self._post(request, knob=knob)
+
+    def _level_data(self, level, rows, sel):
+        """What `_post_level` says of a list or a question in the paper look; `rows` are the ones it draws."""
+        if level in ("menu", "settings"):
+            return menus.menu_data(level, rows, sel, self.favorites is not None, self.chosen)
+        if level == "thisday":
+            venues = [self.lookup(iso, shownum)[1] for iso, shownum, _ in self._this_day]
+            read = [self.facts_known is not None and self._facts_read(iso) for iso, _, _ in self._this_day]
+            return menus.thisday_data(self._this_day, venues, read, sel, self.bands)
+        if level == "favorites":
+            return menus.favorites_data(self._listed, self._listed_facts, self._dot, sel, self.bands)
+        if level == "artist":
+            return menus.artist_data(self.installed, self.chosen, sel, self.bands)
+        if level == "speaker":
+            return menus.speaker_data(self.rooms, self._searching, self.speaker, sel)
+        return menus.confirm_data(self._confirm, sel)
 
     def on_favorites(self, rows):
         """The saved shows, newest first. The first call, an empty one too, is what gives the box favorites.
@@ -1702,6 +1756,7 @@ class Controller:
     def _relist(self):
         """Rebuilds the Favorites list and keeps the highlight on its row; True when a row or the dot changed."""
         items = menus.favorites_items(self._box_show(), self.favorites, self.bands)
+        self._listed_facts = self.favorites
         loaded = self._loaded_show()
         dot = next((i for i, item in enumerate(items) if item.key[0] == "fav" and item.show == loaded), None)
         if (items, dot) == (self._listed, self._dot):
@@ -1722,6 +1777,7 @@ class Controller:
 
     def _row_favorites(self, e, now):
         self._listed = menus.favorites_items(self._box_show(), self.favorites, self.bands)
+        self._listed_facts = self.favorites
         self.menus.sel["favorites"] = menus.first_favorite(self._listed)
         self._list_drawn = None
         self._enter("favorites")
@@ -1761,7 +1817,7 @@ class Controller:
         self._show_state(self.menus.origin, now)
 
     def _menu_back(self, e, now):
-        """Month one level down goes up one level: a question to where it was asked, the rest to S10."""
+        """Month one level down goes up one level: a question to where it was asked, the rest, Settings too, to S10."""
         self._return(self._confirm_back if self.state == "confirm" else "menu", now)
 
     def _menu_toggle(self, e, now):
@@ -1771,11 +1827,17 @@ class Controller:
         self._tap_skip(e, now, show=False)
 
     def _menu_choose(self, e, now):
-        rows = self._level_rows("menu")
-        row = rows[self.menus.at("menu")]
-        if row.kind in menus.SKIPPED_KINDS:
+        level = self.state
+        at = self.menus.at(level)
+        if self._level_rows(level)[at].kind in menus.SKIPPED_KINDS:
             return
-        getattr(self, "_row_" + dict(menus.MAIN)[row.text])(e, now)
+        actions = menus.level_actions(level, self._paper, self.favorites is not None)
+        getattr(self, "_row_" + actions[at][1])(e, now)
+
+    def _row_settings(self, e, now):
+        self.menus.sel["settings"] = 0
+        self._enter("settings")
+        self._post_level("settings")
 
     def _artist_current(self):
         return menus.current_band(self.installed, self.chosen, self.bands)
@@ -1791,8 +1853,15 @@ class Controller:
         self._search_start()
         rows = self._level_rows("speaker")
         self.menus.sel["speaker"] = next((i for i, r in enumerate(rows) if r.text.upper() == self.speaker.upper()), 0)
+        if self._paper:
+            self.menus.sel["speaker"] = 0  # no room is found yet: a row whose text is the output's is one of the box's
         self._enter("speaker")
         self._post_level("speaker")
+
+    def _speaker_keys(self):
+        """What each row of the Speaker list stands for, in the order of its views: a room may be called like a row
+        of the box's own, and two rooms may share a name."""
+        return [row.key for row in menus.speaker_data(self.rooms, self._searching, self.speaker, 0).rows]
 
     def _search_start(self):
         """A new search: its number is the only one whose rooms are taken. The search runs on ui-menu."""
@@ -1809,11 +1878,15 @@ class Controller:
         if self.state == "speaker":
             rows = self._level_rows("speaker")
             keep = rows[min(self.menus.at("speaker"), len(rows) - 1)].text
+            key = self._speaker_keys()[min(self.menus.at("speaker"), len(rows) - 1)] if self._paper else None
         self.rooms, self._searching = tuple(names), not done
         if self.state != "speaker":
             return
         rows = self._level_rows("speaker")
         at = next((i for i, r in enumerate(rows) if r.text == keep and r.kind not in menus.SKIPPED_KINDS), None)
+        if self._paper:
+            at = next((i for i, held in enumerate(self._speaker_keys())
+                       if held == key and rows[i].kind not in menus.SKIPPED_KINDS), None)
         if at is None:
             at = menus.next_row(rows, min(self.menus.at("speaker"), len(rows) - 1), -1)
         self.menus.sel["speaker"] = at
@@ -1828,12 +1901,12 @@ class Controller:
     def _row_visuals(self, e, now):
         self.visuals = not self.visuals
         self._emit("visuals", self.visuals, counted=False)
-        self._post_level("menu", knob=True)
+        self._post_level(menus.parent("visuals", self._paper), knob=True)
 
     def _row_tour(self, e, now):
         self.tour = not self.tour
         self._emit("tour", self.tour, counted=False)
-        self._post_level("menu", knob=True)
+        self._post_level(menus.parent("tour", self._paper), knob=True)
 
     def _row_thisday(self, e, now):
         """The shows on today's month and day. Each date's facts are asked for by the rows (`lookup`) and arrive
@@ -1899,7 +1972,8 @@ class Controller:
 
     def _post_info(self, knob=False):
         values = dict(self._info)
-        self._post(Static("Info", lambda: screens.info(menus.info_pairs(values))), knob=knob)
+        data = self._data(lambda: Said("info", tuple(values.get(field, "...") for field in menus.INFO_FIELDS)))
+        self._post(Static("Info", lambda: screens.info(menus.info_pairs(values)), data=data), knob=knob)
 
     def on_info(self, field, value):
         """One Info value is known (or has failed: the reader's worker sends the words for that). Only Info shows it."""
@@ -1912,7 +1986,8 @@ class Controller:
         self._update_final = False
         self._enter("update")
         self._emit("update", counted=False)
-        self._post(Boot(("UPDATE",), UPDATE_FIRST, UPDATE_WORKING))
+        self._post(Boot(("UPDATE",), UPDATE_FIRST, UPDATE_WORKING,
+                        data=self._data(lambda: Said("update", (UPDATE_FIRST.rstrip("."),)))))
 
     def on_update(self, text, final):
         """The update's worker reports a status. The record keeps turning (a Boot follows a Boot); once a final text
@@ -1920,12 +1995,15 @@ class Controller:
         if self.state != "update" or self._update_final:
             return
         self._update_final = bool(final)
-        self._post(Boot(("UPDATE",), text, UPDATE_DONE if final else UPDATE_WORKING))
+        kind = "update" if not final else "update-ok" if text == "Up to date" else "update-failed"
+        self._post(Boot(("UPDATE",), text, UPDATE_DONE if final else UPDATE_WORKING,
+                        data=self._data(lambda: Said(kind, (text.rstrip("."),)))))
 
     def _update_control(self, e, now):
-        """No control does anything while the update is checked; after its last text, any control goes to S10."""
+        """No control does anything while the update is checked; after its last text, any control goes to the level
+        of the Update row."""
         if self._update_final:
-            self._return("menu", now)
+            self._return(menus.parent("update", self._paper), now)
 
     def _row_restart(self, e, now):
         self._confirm_open("restart")
@@ -1937,10 +2015,11 @@ class Controller:
         self._confirm_open("wifi")
 
     def _row_back(self, e, now):
-        self._menu_close(e, now)
+        """Back on S10 closes the menu; in Settings it goes up to S10."""
+        (self._menu_back if self.state == "settings" else self._menu_close)(e, now)
 
-    def _confirm_open(self, what, back="menu"):
-        self._confirm, self._confirm_back = what, back
+    def _confirm_open(self, what, back=None):
+        self._confirm, self._confirm_back = what, back or menus.parent(what, self._paper)
         self.menus.sel["confirm"] = 0  # CANCEL is the default
         self._enter("confirm")
         self._post_level("confirm")
@@ -1961,10 +2040,16 @@ class Controller:
         self._give_up_tour()
         if row.text == menus.ALL_BANDS:
             chosen = tuple(menus.installed_names(self.installed, self.bands))
-            request = Boot(("ALL", "BANDS"), "Switching bands", "Back in a few seconds")
+            request = Boot(("ALL", "BANDS"), "Switching bands", "Back in a few seconds",
+                           data=self._data(lambda: Said("switching", (menus.ALL_BANDS,))))
         else:
             chosen = (row.collection,)
-            request = Boot(collection=row.collection)
+
+            def said():
+                look = menus.band_look(row.collection, self.bands)
+                return Said("switching", (look[1],), look)
+
+            request = Boot(collection=row.collection, data=self._data(said))
         self._emit("save", counted=False)
         self._emit("artist", chosen, counted=False)
         self._enter("switching")
@@ -1977,6 +2062,8 @@ class Controller:
             self._menu_back(e, now)
         elif row.kind in menus.SKIPPED_KINDS:
             return
+        elif self._paper:
+            self._paper_speaker_choose(row, e, now)
         elif row.text == "SEARCH AGAIN":
             self._search_start()
             self.menus.sel["speaker"] = 0
@@ -1986,19 +2073,35 @@ class Controller:
         else:
             self._speaker_switch(row)
 
+    def _paper_speaker_choose(self, row, e, now):
+        """SELECT on `row` by what it stands for. The jack is "", and no room's name is."""
+        key = self._speaker_keys()[self.menus.at("speaker")]
+        used = "" if self.speaker == "This box" else self.speaker
+        if key == ("search",):
+            self._search_start()
+            self.menus.sel["speaker"] = 0
+            self._post_level("speaker")
+        elif (key[1] if key[0] == "room" else "").upper() == used.upper():
+            self._menu_close(e, now)
+        else:
+            self._speaker_switch(row)
+
     def _speaker_switch(self, row):
         """Another output: S16 stays, the row shows LOOKING and no control does anything until `on_switched`. The
         player gets where the show is now, because the old player is stopped first and loses it."""
         self._give_up_tour()
         target = "" if row.text == "THIS BOX" else row.text
+        if self._paper:
+            target = "" if self.menus.at("speaker") == 0 else row.text  # the box's own row is the first
         self._switch = target
         self._emit("switch", target, self.track, self._pos, self.play_state)
         sel = self.menus.at("speaker")
         shown = tuple(screens.RowView("Looking", "", "searching") if i == sel else r
                       for i, r in enumerate(self._level_rows("speaker")))
         acc = self._level_accent()
+        data = self._data(lambda: menus.speaker_data(self.rooms, self._searching, self.speaker, sel, switching=True))
         self._enter("switching")
-        self._post(ListMenu("Speaker", shown, sel, acc, self._speaker_current(shown)))
+        self._post(ListMenu("Speaker", shown, sel, acc, self._speaker_current(shown), data=data))
 
     def on_switched(self, ok, output, previous, titles=(), track=None, saved=None):
         """The switch came back. Done: the notice names the room (or this box), then the screen the menu came from.
@@ -2022,10 +2125,10 @@ class Controller:
             if self.tape:
                 self.tape = replace(self.tape, room=output)
             self.show_notice("SPEAKER CHANGED", self.speaker, None, SWITCHED_SECONDS, self.menus.origin,
-                             self._level_accent())
+                             self._level_accent(), data=self._data(lambda: Said("speaker-changed", (self.speaker,))))
         else:
             self.show_notice("SPEAKER", "Couldn't switch", f"Still playing on {previous or 'This box'}", SWITCH_FAILED_SECONDS,
-                             "speaker")
+                             "speaker", data=self._data(lambda: Said("speaker-kept", (previous or "This box",))))
 
     def on_output(self, name):
         """The output the player started on: the room's name, or "" for the jack."""
@@ -2052,7 +2155,8 @@ class Controller:
         self._enter("power")
         if what == "restart":
             # Not crossfaded from the menu, and the reboot waits until the screen is on the panel (see _step_screens)
-            screen = Boot(("BE RIGHT", "BACK"), "Restarting", "Back in about a minute")
+            screen = Boot(("BE RIGHT", "BACK"), "Restarting", "Back in about a minute",
+                          data=self._data(lambda: Said("right-back")))
             self._restart, self._restart_shown = (screen, now + RESTART_LATEST), False
             self._power_at = now + RESTART_SECONDS
             self._post(screen, knob=True)
@@ -2063,7 +2167,8 @@ class Controller:
 
     def on_power(self, ok, what):
         """The sudo step of Restart or Shut down came back. Only a refusal matters: the box is still up, the music
-        is stopped at its first track (what Stop does), the backlight comes on and the notice leads back to S10."""
+        is stopped at its first track (what Stop does), the backlight comes on and the notice leads back to the
+        level of the row that asked."""
         if ok or self.state != "power":
             return
         self._power_at = None
@@ -2074,7 +2179,10 @@ class Controller:
         title, message = ("RESTART", "Couldn't restart") if what == "reboot" else ("SHUT DOWN", "Couldn't shut down")
         self._sink = []  # the panel may be dark after ShutDown: the notice is drawn by the wake, not posted
         try:
-            self.show_notice(title, message, "Run install_service.sh once", REFUSED_SECONDS, "menu")
+            back = menus.parent("restart" if what == "reboot" else "shutdown", self._paper)
+            said = "refused-restart" if what == "reboot" else "refused-shutdown"
+            self.show_notice(title, message, "Run install_service.sh once", REFUSED_SECONDS, back,
+                             data=self._data(lambda: Said(said)))
         finally:
             shown, self._sink = self._sink, None
         if self._bar is not None:  # a post would end the hold bar early: it goes out when the bar does
@@ -2083,7 +2191,7 @@ class Controller:
             self.renderer.wake(shown[-1])
 
     def _info_close(self, e, now):
-        self._return("menu", now)
+        self._return(menus.parent("info", self._paper), now)
 
     def _step_screens(self, now):
         """Timers of the screens above: notices, the tape list, sleep, the notices waiting, ambient."""
@@ -2101,7 +2209,7 @@ class Controller:
         elif self.state == "bandpick":
             if now - self._touched >= TAPES_IDLE:
                 self._bandpick_close(None, now)
-        elif self.state in ("menu", "artist", "speaker", "confirm", "thisday", "volume", "favorites"):
+        elif self.state in ("menu", "settings", "artist", "speaker", "confirm", "thisday", "volume", "favorites"):
             if now - max(self._touched, self._entered) >= MENU_IDLE:
                 if self.state == "volume":
                     self._volume_ok(None, now)  # the level is saved, and S10 is back
@@ -2163,6 +2271,7 @@ Controller.PRESS = {
                  "stop": "_bandpick_close", "month": "_bandpick_close"},
     # The levels of the menu. Update takes a control only once its last text shows; Switching and Power take none.
     "menu": {**_MUSIC, **_choosing("_menu_choose"), "month": "_menu_close", "stop": "_menu_close"},
+    "settings": {**_MUSIC, **_choosing("_menu_choose"), "month": "_menu_back", "stop": "_menu_close"},
     "artist": {**_MUSIC, **_choosing("_artist_choose"), "month": "_menu_back", "stop": "_menu_close"},
     "speaker": {**_MUSIC, **_choosing("_speaker_choose"), "month": "_menu_back", "stop": "_menu_close"},
     "confirm": {**_MUSIC, **_choosing("_confirm_choose"), "month": "_menu_back", "stop": "_menu_close"},
@@ -2179,6 +2288,6 @@ Controller.HOLD = {"dial": dict(_HOLDS), "playing": dict(_HOLDS), "paused": dict
 Controller.TURN = {"dial": "_dial_turn", "travel": "_to_dial_turn", "playing": "_to_dial_turn",
                    "paused": "_to_dial_turn", "cantplay": "_to_dial_turn", "ambient": "_to_dial_turn",
                    "notice": "_notice_close", "sleep": "_wake", "tapes": "_tapes_turn", "bandpick": "_bandpick_turn", "menu": "_menu_turn",
-                   "artist": "_menu_turn", "speaker": "_menu_turn", "confirm": "_menu_turn", "info": "_info_close",
+                   "settings": "_menu_turn", "artist": "_menu_turn", "speaker": "_menu_turn", "confirm": "_menu_turn", "info": "_info_close",
                    "update": "_update_control", "thisday": "_menu_turn", "volume": "_volume_turn",
                    "favorites": "_menu_turn"}
