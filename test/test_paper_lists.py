@@ -6,14 +6,18 @@ thread and no sleep. A rig is in today's look unless it is made by `paper_rig`.
 import dataclasses
 import datetime
 import random
+from types import SimpleNamespace
 
 import pytest
 
-from timemachine.ui import anim, menus, screens, states
+from timemachine import favorites
+from timemachine.ui import anim, menus, screens, states, theme
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Boot, ListData, ListMenu, RandomTrip, Row, Said, Static
+from timemachine.ui.papermoon import favorites as moon_favorites
+from timemachine.ui.papermoon import places
 
-from .test_favorites import ROW_GD, ROW_HERE, fav_rig
+from .test_favorites import ROW_GD, ROW_HERE, ROW_KG, fav_rig
 from .test_paper_engine import no_ui_thread_left  # noqa: F401  the guard runs for every test here
 from .test_paper_stage import ScenesReady, give, recorded
 from .test_ui_app import make_app, open_dial
@@ -105,25 +109,336 @@ def at_level(name, paper=True):
 # --- today's look and the data -------------------------------------------------------------------------------------
 
 
-def test_r1_todays_requests_carry_no_data():
-    seen = []
-    for name in LEVELS:
-        if name != "settings":
-            seen += at_level(name, paper=False).renderer.requests()
-    seen += bandpick_rig(paper=False).renderer.requests()
-    for action in ("info", "update"):
-        rig = on_origin("playing", paper=False)
-        open_row(rig, action)
-        assert rig.ctl.state == action
-        seen += rig.renderer.requests()
-    rig = on_origin("playing", paper=False)
-    open_row(rig, "restart")
+MATRIX = (b"\x01\x00", b"\x00\x01")  # a code of two squares by two, as the Wi-Fi worker sends its rows
+
+
+def confirmed(rig, action):
+    """The question of `action` answered with its second row."""
+    open_row(rig, action)
     rig.ctl.menus.sel["confirm"] = 1
     rig.press("select")
-    rig.ctl.on_power(False, "reboot")
-    seen += rig.renderer.requests() + [request for name, request in rig.renderer.calls if name == "wake"]
+
+
+def walk(paper):
+    """Every level, list, notice, setup view, update text and power message once, as what reached the renderer."""
+    rigs = []
+
+    def rig_on(origin="playing"):
+        rigs.append(on_origin(origin, paper))
+        return rigs[-1]
+
+    rigs += [at_level(name, paper) for name in LEVELS if name != "settings"]
+    rigs.append(bandpick_rig(paper))
+    if paper:
+        rigs.append(at_level("settings"))
+
+    rig = rig_on()
+    open_row(rig, "info")
+    rig.ctl.on_info("wifi", "Home")
+    for text in ("Up to date", "No network", "Rolled back"):
+        rig = rig_on()
+        open_row(rig, "update")
+        rig.ctl.on_update("Updating...", False)
+        rig.ctl.on_update(text, True)
+
+    for ok in (True, False):
+        rig = rig_on()
+        open_row(rig, "speaker")
+        rig.ctl.on_rooms(rig.ctl._search, ("Den",), True)
+        rig.ctl.menus.sel["speaker"] = 1
+        rig.press("select")
+        assert rig.ctl.state == "switching"
+        rig.ctl.on_switched(ok, "Den", "")
+
+    for row in (0, 2):  # all bands, then one of the two
+        rig = MenuRig({"paper": paper}).dial()
+        rigs.append(rig)
+        rig.ctl.installed, rig.ctl.chosen = ("GratefulDead", "Phish"), ("GratefulDead",)
+        open_row(rig, "artist")
+        rig.ctl.menus.sel["artist"] = row
+        rig.press("select")
+        assert rig.ctl.state == "switching"
+
+    for action, step in (("restart", "reboot"), ("shutdown", "poweroff")):
+        rig = rig_on()
+        confirmed(rig, action)
+        rig.ctl.on_power(False, step)
+
+    rig = rig_on()
+    confirmed(rig, "wifi")
+    rig.ctl.on_wifi("setup", "Box-Setup", MATRIX, "menu")
+    rig.after(states.SETUP_SWAP)
+    rig.ctl.on_wifi("phone")
+    rig.ctl.on_wifi("joining", "Home")
+    rig.ctl.on_wifi("failed", "Home")
+    rig.after(states.REFUSED_SECONDS)
+    rig.ctl.on_wifi("trying")
+    rig.ctl.on_wifi("joined", "Home")
+    rig = rig_on()
+    confirmed(rig, "wifi")
+    rig.ctl.on_wifi("setup", "Box-Setup", MATRIX, "menu")
+    rig.press("stop")
+    for reason in ("cable", "other"):
+        rig = rig_on()
+        confirmed(rig, "wifi")
+        rig.ctl.on_wifi("refused", "menu", reason)
+
+    for hint in ("audience", "failed"):
+        rig = fav_rig(extra={"paper": paper})
+        rigs.append(rig)
+        rig.hold("year")
+        rig.ctl.on_fav_saved("GratefulDead", "1969-03-05", hint)
+        assert rig.ctl.state == "notice"
+
+    for report in (lambda c: c.on_sonos_missing("Den"), lambda c: c.on_rolled_back()):
+        rig = rig_on()
+        report(rig.ctl)
+        rig.ctl.step()
+        assert rig.ctl.state == "notice"
+    for trouble in ("on_no_wifi", "on_player_error"):
+        rig = MenuRig({"paper": paper}).dial()
+        rigs.append(rig)
+        rig.go_to(MENU_TWO)
+        rig.press("select")
+        assert rig.ctl.state == "travel"
+        getattr(rig.ctl, trouble)()
+
+    rig = MenuRig({"paper": paper})
+    rigs.append(rig)
+    rig.after(states.WIFI_SLOW)
+    rig.ctl.on_ip("192.168.1.9")
+
+    return [request for rig in rigs for name, request in rig.renderer.calls
+            if isinstance(request, (Static, ListMenu, Boot))]
+
+
+def test_r1_todays_requests_carry_no_data():
+    seen = walk(paper=False)
     assert {type(r) for r in seen} >= {Static, ListMenu, Boot}
-    assert [r for r in seen if getattr(r, "data", None) is not None] == []
+    assert [r for r in seen if r.data is not None] == []
+
+
+def plain(value):
+    """Whether `value` is made of tuples, texts, numbers and None only."""
+    if dataclasses.is_dataclass(value):
+        value = tuple(getattr(value, f.name) for f in dataclasses.fields(value))
+    if isinstance(value, tuple):
+        return all(plain(v) for v in value)
+    return value is None or type(value) in (str, int, float)
+
+
+def test_r2_every_list_and_message_of_the_paper_look_says_what_it_shows():
+    seen = walk(paper=True)
+    assert [r for r in seen if not isinstance(r.data, (ListData, Said))] == []
+    assert [r.data for r in seen if not plain(r.data)] == []
+    assert {r.data.level for r in seen if isinstance(r.data, ListData)} == {
+        "menu", "settings", "artist", "speaker", "thisday", "favorites", "confirm", "tapes", "bands"}
+    assert {r.data.kind for r in seen if isinstance(r.data, Said)} == {
+        "starting", "looking", "loading", "switching", "didnt-load", "no-speaker", "no-wifi", "rolled-back",
+        "speaker-changed", "speaker-kept", "update", "update-ok", "update-failed", "right-back", "refused-restart",
+        "refused-shutdown", "setup-starting", "setup-by-hand", "setup-phone", "setup-joining", "setup-joined",
+        "setup-failed", "setup-trying", "setup-leaving", "setup-refused", "fav-added", "fav-failed", "volume", "info",
+        "code"}
+    for request in seen:
+        if isinstance(request.data, ListData):
+            assert 0 <= request.data.sel < len(request.data.rows)
+            keys = [row.key for row in request.data.rows]
+            assert len(set(keys)) == len(keys)
+
+
+def test_r2_the_messages_hold_the_names_their_words_need():
+    said = [r.data for r in walk(paper=True) if isinstance(r.data, Said)]
+    names = {}
+    for s in said:
+        names.setdefault(s.kind, set()).add(s.names)
+    assert names["switching"] == {("All bands",), ("Phish",)}
+    assert names["didnt-load"] == {("Mar 5 1969",)}
+    assert names["no-speaker"] == {("Den",)}
+    assert names["speaker-changed"] == {("Den",)} and names["speaker-kept"] == {("This box",)}
+    assert names["update"] == {("Checking",), ("Updating",)}
+    assert names["update-ok"] == {("Up to date",)}
+    assert names["update-failed"] == {("No network",), ("Rolled back",)}
+    assert names["setup-by-hand"] == {("Box-Setup",)}
+    assert names["setup-joining"] == names["setup-joined"] == names["setup-failed"] == {("Home",)}
+    assert names["setup-refused"] == {("Unplug the network cable first",), ("Run install_service.sh once",)}
+    assert names["fav-added"] == {("Copying an audience tape for offline.",)}
+    for kind in ("starting", "looking", "loading", "no-wifi", "rolled-back", "right-back", "refused-restart",
+                 "refused-shutdown", "setup-starting", "setup-phone", "setup-trying", "setup-leaving", "fav-failed"):
+        assert names[kind] == {()}, kind
+    assert names["code"] == {(((1, 0), (0, 1)), "Press STOP to go back")}
+    assert ("Home", "...", "...", "...") in names["info"]
+    looks = {s.names[0]: s.look for s in said if s.kind == "switching"}
+    assert looks["All bands"] is None
+    assert looks["Phish"][:3] == ("Phish", "Phish", None)
+
+
+def test_r2_the_code_at_boot_asks_for_a_scan():
+    rig = paper_rig()
+    rig.ctl.on_wifi("setup", "Box-Setup", MATRIX, "boot")
+    assert rig.last.data.names[1] == "Scan with your phone"
+
+
+# --- the texts of the rows -----------------------------------------------------------------------------------------
+
+
+def texts(data):
+    return [(row.name, row.value) for row in data.rows]
+
+
+def test_r13_the_menus_say_the_rows_the_controller_holds():
+    for name in ("menu", "settings"):
+        rig = at_level(name)
+        rig.turn("day")
+        data = rig.last.data
+        views = rig.ctl._level_rows(name)
+        assert texts(data) == [(v.text, v.value) for v in views]
+        assert [r.key for r in data.rows] == [(action,) for _, action in menus.PAPER_MENU[name]]
+        assert [r.flags for r in data.rows] == ["dim" if v.kind == "muted" else "" for v in views]
+        assert (data.level, data.sel, data.title, data.small) == (name, 1, "", "")
+        assert {(r.look, r.part, r.venue) for r in data.rows} == {(None, None, None)}
+
+
+def test_r13_a_show_of_today_says_its_year_and_keeps_the_raw_venue():
+    venues = {"1969-03-05": "Fillmore West, San Francisco, CA", "1971-06-01": "", "1977-05-08": ""}
+    shows = tuple((iso, 0, "GratefulDead") for iso in venues)
+    data = menus.thisday_data(shows, list(venues.values()), (True, True, False), 0)
+    assert texts(data) == [("Grateful Dead", "1969"), ("Grateful Dead", "1971  The tape doesn't say where"),
+                           ("Grateful Dead", "1977  ..."), ("Back", "")]
+    assert [r.venue for r in data.rows] == ["Fillmore West, San Francisco, CA", None, None, None]
+    assert data.rows[0].key == ("show", "GratefulDead", "1969-03-05")
+    assert data.rows[0].look == ("GratefulDead", "Grateful Dead", (3, 5, 1969), (1965, 1995))
+    assert data.rows[-1].look is None
+
+
+def test_r13_the_list_of_today_tells_an_unread_venue_from_an_empty_one():
+    rig = MenuRig({"paper": True}, today=datetime.date(2026, 3, 5)).dial()
+    for read, line in ((None, "..."), (lambda iso: False, "..."), (lambda iso: True, "The tape doesn't say where")):
+        rig.ctl.lookup, rig.ctl.facts_known = lambda iso, shownum: ("GratefulDead", ""), read
+        open_row(rig, "thisday")
+        assert rig.last.data.rows[0].value == f"1969  {line}"
+        rig.press("stop")
+
+
+SAVED = (ROW_GD, favorites.FavRow("Phish", "1995-12-31", "", "saved", 0),
+         favorites.FavRow("Phish", "1997-11-17", "McNichols Arena, Denver, CO", "waiting", 0),
+         favorites.FavRow("Phish", "1998-04-02", "", "saving", 40),
+         favorites.FavRow("Phish", "1998-04-03", "", "saving", 0),
+         favorites.FavRow("GratefulDead", "1972-05-08", "", "full", 0),
+         favorites.FavRow("GratefulDead", "1971-06-01", "", "streams", 0))
+# The state of each of those copies as the design's list takes it
+STATES = (None, None, 0.0, 0.4, 0.0, "Card is full", "Streams only")
+
+
+def night(band, iso, venue):
+    date = (int(iso[5:7]), int(iso[8:10]), int(iso[:4]))
+    return SimpleNamespace(v=SimpleNamespace(date=date, band=theme.band(band, {})[0]), p=places.read(venue))
+
+
+def drawn(row):
+    """The second line of a row as the drawing writes it: the hall and town follow a row with a venue."""
+    if row.venue is None:
+        return row.value
+    place = places.read(row.venue)
+    return f"{row.value}  " + (", ".join(q for q in (place["hall"], places.place_name(place)) if q) or "On the road")
+
+
+@pytest.mark.parametrize("here", ["kept", "not kept"])
+def test_r13_the_favorites_equal_the_design_list(here):
+    saved = SAVED + ((ROW_HERE,) if here == "kept" else ())
+    rig = fav_rig(rows=saved, extra={"paper": True})
+    open_row(rig, "favorites")
+    data = rig.last.data
+    kept = [(night(f.band, f.iso, f.venue), state) for f, state in
+            zip(saved, STATES + ((None,) if here == "kept" else ()))]
+    this = (night("GratefulDead", "1969-03-05", "Fillmore West"), here == "kept")
+    items, _, parts = moon_favorites.items(kept, this)
+    assert [(r.name, drawn(r), r.flags) for r in data.rows] == items
+    assert [r.part for r in data.rows] == parts
+    assert [r.key for r in data.rows][:3] == [("random",), ("this",), ("fav", "GratefulDead", "1977-05-08")]
+    assert data.rows[1].look[2] == (3, 5, 1969) and data.rows[0].look == data.rows[1].look == data.rows[-1].look
+
+
+def test_r13_the_playing_favorite_is_the_one_in_use():
+    rig = fav_rig("playing", rows=(ROW_GD, ROW_HERE), extra={"paper": True})
+    open_row(rig, "favorites")
+    assert [r.key[-1] for r in rig.last.data.rows if r.flags == "on"] == ["1969-03-05"]
+
+
+def test_r13_a_redraw_between_two_lists_says_the_facts_of_the_one_drawn():
+    rig = fav_rig(rows=(ROW_GD, ROW_KG), extra={"paper": True})
+    open_row(rig, "favorites")
+    rig.ctl.on_favorites((ROW_GD,))
+    rig.ctl.on_favorites(())  # the second comes too soon to be drawn: the list still holds the first
+    rig.turn("day")
+    assert [r.key[0] for r in rig.last.data.rows] == [r.key[0] for r in rig.ctl._listed]
+
+
+def test_r13_the_tapes_by_kind_numbered_when_a_kind_repeats():
+    ids = ("gd77.sbd.hicks.4982", "gd77.aud.wise.12", "gd77.sbd.miller.9", "tape1")
+    facts = (("sbd", 5.0, 1204), ("aud", None, 0), ("sbd", 4.0, 1), (None, 3.0, 0))
+    data = menus.tapes_data(ids, facts, 2, 1)
+    assert texts(data) == [("Soundboard 1", (5.0, "1,204 reviews")), ("Audience", "Not rated  aud.wise.12"),
+                           ("Soundboard 2", (4.0, "1 review")), ("Recording", "Not rated  tape1"),
+                           ("Back", "Keep the current tape")]
+    assert [r.flags for r in data.rows] == ["", "", "on", "", ""]
+    assert [r.key for r in data.rows] == [("tape", i) for i in ids] + [("back",)]
+    assert (data.level, data.sel) == ("tapes", 1)
+    assert [r.name for r in menus.tapes_data(ids[:2], None, None, 0).rows] == ["Soundboard", "Audience", "Back"]
+
+
+def test_r13_the_bands_of_a_date():
+    rig = bandpick_rig()
+    data = rig.last.data
+    assert texts(data) == [(theme.band(band, {})[0], "1 tape") for band in BANDS_OF_TWO] + [("Back", "")]
+    assert data.rows[1].key == ("band", "Phish") and data.rows[1].look[2] == (3, 5, 1969)
+    assert menus.bands_data(("Phish",), (3,), "1997-11-17", 0).rows[0].value == "3 tapes"
+
+
+def test_r13_the_artists_as_they_are_written_and_the_one_in_use_by_its_place():
+    bands = {"NRBQ": {"name": "NRBQ"}, "Back": {"name": "Back"}}
+    data = menus.artist_data(("NRBQ", "Back"), ("Back",), 0, bands)
+    assert texts(data) == [("All bands", ""), ("Back", ""), ("NRBQ", ""), ("Back", "")]
+    assert [r.flags for r in data.rows] == ["", "on", "", ""]
+    assert [r.key for r in data.rows] == [("all",), ("band", "Back"), ("band", "NRBQ"), ("back",)]
+    assert data.rows[0].look is None and data.rows[2].look == ("NRBQ", "NRBQ", None, None)
+    assert [r.flags for r in menus.artist_data(("NRBQ", "Back"), ("Back", "NRBQ"), 0, bands).rows][0] == "on"
+
+
+def test_r13_the_rooms_as_they_are_written_and_told_apart_by_place():
+    rooms = ("KITCHEN", "Back", "This box", "Back")
+    data = menus.speaker_data(rooms, False, "Back", 0)
+    assert texts(data) == [("This box", "Headphone jack"), ("KITCHEN", ""), ("Back", ""), ("This box", ""),
+                           ("Back", ""), ("Search again", ""), ("Back", "")]
+    assert [r.key for r in data.rows] == [("box",), ("room", "KITCHEN", 1), ("room", "Back", 1),
+                                          ("room", "This box", 1), ("room", "Back", 2), ("search",), ("back",)]
+    assert [i for i, r in enumerate(data.rows) if r.flags == "on"] == [2]
+    assert [i for i, r in enumerate(menus.speaker_data(rooms, False, "This box", 0).rows) if r.flags] == [0]
+    assert texts(menus.speaker_data((), True, "This box", 0))[1:] == [("Looking...", ""), ("Back", "")]
+    none = menus.speaker_data((), False, "This box", 0).rows
+    assert [(r.name, r.flags) for r in none[1:]] == [("No Sonos found", "dim"), ("Search again", ""), ("Back", "")]
+    switching = menus.speaker_data(rooms, False, "This box", 1, switching=True).rows[1]
+    assert (switching.key, switching.name, switching.flags) == (("room", "KITCHEN", 1), "Looking...", "dim")
+
+
+@pytest.mark.parametrize("what, title, small, yes", [
+    ("restart", "Restart?", "Back in about a minute.", "Restart"),
+    ("shutdown", "Shut down?", "The music will stop.", "Shut down"),
+    ("wifi", "Set up Wi-Fi?", "The music stops while you do.", "Set up"),
+    ("remove", "Remove it?", "Deletes the copy on this box.", "Remove")])
+def test_r13_the_questions(what, title, small, yes):
+    data = menus.confirm_data(what, 1)
+    assert (data.level, data.sel, data.title, data.small) == ("confirm", 1, title, small)
+    assert texts(data) == [("Cancel", ""), (yes, "")]
+
+
+def test_r13_volume_and_info():
+    rig = at_level("volume")
+    assert rig.last.data == Said("volume", (rig.ctl.volume,))
+    rig = on_origin("playing")
+    open_row(rig, "info")
+    for field, value in (("wifi", "Home"), ("ip", "10.0.0.2"), ("version", "v1"), ("mac", "unknown")):
+        rig.ctl.on_info(field, value)
+    assert rig.last.data == Said("info", ("Home", "10.0.0.2", "v1", "unknown"))
 
 
 def test_r1_todays_menu_keeps_its_fifteen_rows():
