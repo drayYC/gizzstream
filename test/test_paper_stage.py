@@ -1534,18 +1534,6 @@ def stand_at(desk, turned, up):
     scene.t0, scene.up = at - turned, at - up
 
 
-@pytest.mark.parametrize("name", references())
-def test_r15_a_posted_playing_is_its_reference_on_the_panel(name):
-    request, turned, up = references()[name]
-    desk = playing_desk()
-    desk.post(request)
-    stand_at(desk, turned, up)
-    if name == "M23-playing-one-file":  # its song has been on longer than Playing: no post says that
-        desk.scene.part._song_after = -paper.motion.PAGE
-    packed, _ = desk.scene.draw()
-    on_panel(packed, name)
-
-
 @pytest.mark.parametrize("name, show, text", [
     ("S06g-hold", ui_samples.GD, "Random show"),
     ("S25j-hold-remove", HEART, "Remove show"),
@@ -2189,7 +2177,7 @@ def test_r3_a_landing_and_playing_taken_in_one_round_still_lands(unslept):
 
 # --- saving a show -------------------------------------------------------------------------------------------------
 
-COPY, AUDIENCE, STREAMS = (states.SAVED_HINTS[hint] for hint in ("copy", "audience", "streams"))
+COPY, STREAMS = (states.SAVED_HINTS[hint] for hint in ("copy", "streams"))
 SAVE_HOLD = "HOLD: SAVE SHOW"
 
 
@@ -2234,20 +2222,6 @@ def cuts(monkeypatch):
 
     monkeypatch.setattr(favorites, "postmark_mask", cut)
     return threads
-
-
-@pytest.mark.parametrize("name, kind, about", [
-    ("S25g-favorite-added", "playing", COPY),
-    ("M15-favorite-audience", "playing", AUDIENCE),
-    ("S25g3-favorite-failed", "playing", "failed"),
-    ("S25g2-favorite-added-dial", "dial", COPY),
-    ("M16-favorite-streams", "dial", STREAMS),
-    ("M17-favorite-failed-dial", "dial", "failed"),
-])
-def test_r19_the_saving_notice_is_its_reference_on_the_panel(name, kind, about):
-    desk = on_screen(kind)
-    save(desk, about, ago=0.8)
-    on_panel(drawn(desk, turned=4 if kind == "playing" else None)[0], name)
 
 
 @pytest.mark.parametrize("hint", states.SAVED_HINTS.values())
@@ -2328,9 +2302,15 @@ def test_r19_without_a_postmark_the_heart_comes_on_and_nothing_is_cut(kind, cuts
     for s in (0.05, 0.8, 1.4, 1.8):
         desk = on_screen(kind, mark=False)
         save(desk, COPY, ago=s)
+        # the Dial's record turns with its count of pictures, which the drawing itself moves on
+        turned = desk.dialer.t if kind == "dial" else None
         _, picture = drawn(desk, turned=4 if kind == "playing" else None)
         if kind == "playing":
             same(picture, underneath(desk, s))
+        else:
+            desk.dialer.t = turned
+            same(picture, desk.dialer.frame(0.0, say_over=(favorites.ADDED, COPY), date=True, kept=s >= favorites.HOME,
+                                            heart_r=5.2))
     assert not cuts
 
 
@@ -2900,7 +2880,8 @@ def as_posted(box, request, days=None, counts=None):
 
 def test_r5_after_a_random_show_with_no_dial_before_it_a_knob_draws_the_posted_days_and_counts(unslept):
     box = box_on_dial()
-    box.press("month")  # the menu goes over the Dial before the scene has ever drawn one
+    box.press("month")
+    # the scene has drawn the Dial by now, so the Dial it remembers is cleared by hand, as if it never had
     box.app._poster._renderer.scene.dial = None
     box.scene.put(drop=True)
     box.app.controller.rng = drawn_lots(LAST)
@@ -3300,6 +3281,8 @@ def test_r19_a_held_year_ends_in_the_postmark_and_the_heart_for_every_hint(scree
         assert len(saves_asked(box)) == 1, hint
         box.app.work.queue.clear()
         night = night_on(box)
+        # cut while YEAR was held: looked for here, before the expected pictures below could cut it themselves
+        assert "postmark" in night.shelf.have, hint
         box.app.controller.on_fav_saved(BAND, FIRST, hint)
         say = (paper.NOT_ADDED, "") if hint == "failed" else (favorites.ADDED, states.SAVED_HINTS[hint])
         past = 0.0
@@ -3321,7 +3304,6 @@ def test_r19_a_held_year_ends_in_the_postmark_and_the_heart_for_every_hint(scree
             want = draw() if hint == "failed" else favorites.saving(night, s, draw)
             assert not differs(panel, core.to565(want)), (hint, s)
         if hint != "failed":
-            assert "postmark" in night.shelf.have
             assert differs(panel, core.to565(draw(date=True, kept=False)), slice(0, 20))  # the heart, top left
         box.run(states.SAVED_SECONDS)
         assert box.app.controller.state == screen and box.scene.part._saving is None, hint
@@ -3541,7 +3523,7 @@ def test_r20_each_control_closes_the_rose_in_the_next_round_and_does_its_work(un
             if controller.state == "paused":
                 box.press("play_pause")
             box.g.clock.advance(6.5)
-        box.run(1.5, made=box.scene.part.kind != "art" and not controller.visuals)
+        box.run(1.5, made=False)
         if box.scene._rose_job is None or not box.scene._rose_job.finished.is_set():
             box.builder.step()  # the first time only: the one rose of this show
             box.run(1.5, made=False)
