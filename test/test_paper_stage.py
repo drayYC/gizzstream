@@ -28,9 +28,9 @@ from timemachine.ui.screens import ShowView
 from . import ui_samples
 from .test_paper_engine import (BAR_TEXT, Packed, Stepped, dithered, levels, load_file, noise, panel_takes_nothing,
                                 plain, shows, under_bar)
-from .test_ui_app import FLOW_TITLES, FlowRig, make_app, open_dial, select
+from .test_ui_app import FLOW_TITLES, FlowRig, NoBuilder, flow_tape, make_app, open_dial, select
 from .test_ui_menus import TH_HOME, sp_go, sp_open, sp_world, th_press
-from .ui_fakes import AppClock, MenuRig, RecordingRenderer
+from .ui_fakes import AppClock, InputEvent, MenuRig, RecordingRenderer
 
 # --- `kind` and `saved` --------------------------------------------------------------------------------------------
 
@@ -600,6 +600,113 @@ def recorded(renderer=None):
     return front, renderer
 
 
+def give(app, kind, control, **more):
+    """One input of a knob or a button, as the input layer hands it to the app."""
+    app.handle(InputEvent(kind, control, app.clock(), app.controller.screen, **more))
+
+
+class Box(Paper):
+    """The whole box in the paper look: the App on a made-up clock, a paper renderer and a panel that the test
+    steps, and a builder that makes a job when `run` gets to it. Inputs go in, and `panel` is what came of them;
+    `shows` and `on_panel` compare it."""
+
+    def __init__(self, **settings):
+        self.g = Stepped(push.PaperRenderer, 90)
+        self.builder, self.shown = HandBuilder(), []  # `shown`: what the renderer reported as on the panel
+        self.app = make_app(self.g.renderer, self.g.clock, self.builder,
+                            ui_settings.Settings(look="paper", **settings))
+        self.g.renderer._pusher._on_shown = self._on_shown
+        self.front = self.app._poster._renderer
+        self.scene = self.front.scene
+
+    def _on_shown(self, request):
+        self.shown.append(request)
+        self.app.on_shown(request)
+
+    def run(self, seconds=0.2, made=True):
+        """The app, the renderer and, with `made`, the builder take turns for `seconds`."""
+        end = self.g.clock() + seconds
+        self.app.tick()
+        while end - self.g.clock() > 1e-9:
+            self.g.run(min(0.1, end - self.g.clock()))
+            if made:
+                self.builder.step()
+            self.app.tick()
+
+    def turn(self, control, direction=1):
+        give(self.app, "turn", control, direction=direction, steps=1)
+
+    def press(self, control):
+        give(self.app, "press", control)
+
+    def hold(self, control):
+        give(self.app, "hold", control, label="HOLD")
+
+    def play(self, iso):
+        """What ui-player says once the sound of `iso` has come."""
+        self.app.inbox.put(("playing", flow_tape(iso)))
+        self.app.tick()
+
+    @property
+    def panel(self):
+        return self.g.panel.picture
+
+
+def test_r2_every_screen_of_the_paper_look_is_shown_and_counted_under_todays_name(unslept):
+    box = Box(ambient_delay_s=6)  # later than the landing is long, so Playing is seen in between
+    boot = anim.Boot(status="Loading shows")
+    box.front.post(boot)
+    box.run()
+    assert box.shown[-1] is boot  # the one that is no screen of the paper look goes on as it is
+    del box.shown[:]
+    open_dial(box.app)
+    box.app.inbox.put(("favorites", ()))  # without it nothing can be saved
+    box.run()
+    box.app.controller.model.set_date(datetime.date.fromisoformat(FIRST))
+    box.press("select")
+    box.run(1.0)
+    box.play(FIRST)
+    box.run(5.0)  # the landing, and Playing after it
+    box.run(3.0)  # untouched: the art opens
+    box.press("play_pause")
+    box.run(2.0)
+    box.hold("year")
+    box.app.controller.on_fav_saved(BAND, FIRST, "copy")
+    box.run(3.0)
+    box.hold("play_pause")
+    box.run()
+    names = [screen.name for screen in box.shown]
+    names = [name for i, name in enumerate(names) if i == 0 or names[i - 1] != name]
+    assert names == ["Dial", "Travel", "Landing", "Spin", "Opening", "Ambient", "Closing", "Spin", "Notice", "Spin",
+                     "RandomTrip"]
+    counted = box.g.renderer.stats()["animations"]
+    assert all(counted[name]["frames"] > 0 for name in names)
+    assert not box.g.problems
+    shows(box.g, core.to565(box.scene.picture))
+
+
+@pytest.mark.parametrize("screen", ("dial", "playing"))
+def test_r2_the_healthy_start_mark_waits_for_a_picture_of_the_dial_or_playing(screen, unslept):
+    box = Box()
+
+    def marks():
+        return list(box.app.work.queue).count(("health",))
+
+    open_dial(box.app)
+    if screen == "playing":  # the Dial is left before it is drawn
+        box.app.controller.model.set_date(datetime.date.fromisoformat(FIRST))
+        box.press("select")
+        box.play(FIRST)
+    box.app.tick()
+    assert box.app.controller.state == screen and marks() == 0
+    if screen == "playing":
+        box.run(0.5)
+        assert box.g.renderer.stats()["animations"]["Landing"]["frames"] > 0 and marks() == 0
+        box.run(4.0)
+    box.run()
+    assert marks() == 1
+
+
 def test_r2_a_paper_post_goes_on_as_a_screen_under_todays_name():
     front, renderer = recorded()
     requests = [dial(), Travel(show_of(), 1968), RandomTrip(show_of(), (1968, 1969)), Landing(show_of()),
@@ -687,20 +794,19 @@ def test_r3_asleep_only_the_newest_post_is_kept_behind_the_drop(stage, applied):
     stage.shows(1 + 9999 % 30)
 
 
-def test_r3_with_the_drawing_held_up_every_turn_is_applied_and_the_last_is_shown(applied, monkeypatch):
+def test_r3_with_the_panel_held_up_every_turn_is_applied_and_the_last_is_shown(applied):
     held, entered, last = threading.Event(), threading.Event(), threading.Event()
-    g = Stepped(render_mod.Renderer, 90)
-    drawn = Stand.picture
+    g = Stepped(push.PaperRenderer, 90)
+    want = np.unique(core.to565(colour(30 * 8)))
 
-    def picture(part, now):
+    def on_block(rect, data):
         entered.set()
         held.wait(5)
-        if part.day == 30:
+        if np.array_equal(np.unique(np.frombuffer(data, ">u2")), want):
             last.set()
-        return drawn(part, now)
 
-    monkeypatch.setattr(Stand, "picture", picture)
-    renderer = render_mod.Renderer(g.display)
+    g.panel.on_block = on_block
+    renderer = push.PaperRenderer(g.display, g.clock)
     front = paper.Front(renderer, None, g.clock, lambda iso: "", datetime.date.today, lambda: True)
     renderer.start()
     try:
@@ -714,6 +820,69 @@ def test_r3_with_the_drawing_held_up_every_turn_is_applied_and_the_last_is_shown
         held.set()
         renderer.stop()
     assert [message.request.show.date[1] for message in applied] == list(range(1, 31))
+    shows(g, core.to565(colour(30 * 8)))
+
+
+def test_r3_thirty_dials_posted_before_one_round_are_thirty_turns(monkeypatch):
+    turns, real = [], paper.motion.Dialer.turn
+    monkeypatch.setattr(paper.motion.Dialer, "turn",
+                        lambda dialer, date, hot: (turns.append(date), real(dialer, date, hot))[1])
+    stage = Paper()
+    stage.front.post(dial(1))
+    stage.run(0.1)
+    for day in range(2, 32):
+        stage.front.post(dial(day))
+    stage.run(0.1)
+    assert [date[1] for date in turns] == list(range(2, 32)) and not stage.g.problems
+    assert stage.scene.part.dialer.now["st"].v.date == (3, 31, 1969)
+
+
+def test_r4_drawing_on_another_thread_than_the_posts_gives_the_same_picture():
+    alone, shared = Paper(), Paper()
+    for day in range(1, 21):
+        alone.front.post(dial(day))
+    stepped, done = threading.Event(), threading.Event()
+
+    def draw():
+        while not done.is_set():
+            shared.g.renderer.step()
+            stepped.set()
+
+    drawing = threading.Thread(target=draw)
+    drawing.start()
+    try:
+        for day in range(1, 21):
+            shared.front.post(dial(day))
+            if day % 5 == 0:  # two ends of a round: one whole round has run beside these posts
+                for _ in range(2):
+                    stepped.clear()
+                    assert stepped.wait(5)
+    finally:
+        done.set()
+        drawing.join(5)
+    for stage in (alone, shared):
+        stage.run(3.0)
+        assert not stage.g.problems
+    shows(shared.g, alone.g.panel.picture)
+
+
+def test_r4_of_the_scene_the_front_uses_the_queue_the_builder_and_the_night_alone():
+    class Narrow:
+        __slots__ = ("put", "night", "builder")
+
+    front, renderer = recorded()
+    narrow = Narrow()
+    narrow.put, narrow.night, narrow.builder = front.scene.put, object(), HandBuilder()
+    front.scene = narrow  # anything else that is asked of it raises
+    for request in (dial(), Travel(show_of(), 1968), Landing(show_of()), Spin(show_of()), Opening(show_of()),
+                    Ambient(show_of()), Closing(show_of()), Static("Notice", lambda: None, about="saved"), plain()):
+        front.post(request)
+    front.post(Spin(show_of()))
+    front.hold(SAVE_HOLD)
+    front.release()
+    front.sleep()
+    front.wake(dial(2))
+    assert len(narrow.builder.jobs) == 1
 
 
 def test_r4_posting_leaves_the_scene_alone_and_drawing_adds_nothing_to_the_renderers_store(stage):
@@ -742,6 +911,17 @@ def test_r23_between_a_menu_and_the_paper_look_there_is_a_crossfade_unless_a_kno
     assert (stage.g.renderer._fade is None) == knob
     stage.run(1.0)
     stage.shows(1)
+
+
+@pytest.mark.parametrize("knob", (False, True), ids=("press", "knob"))
+def test_r23_from_the_paper_look_to_a_menu_there_is_a_crossfade_unless_a_knob_turned(stage, knob):
+    stage.front.post(dial(1))
+    stage.run(1.0)
+    stage.front.post(plain(), knob=knob)
+    stage.g.renderer.step()
+    assert (stage.g.renderer._fade is None) == knob
+    stage.run(1.0)
+    shows(stage.g, dithered(plain().draw()))
 
 
 @pytest.mark.parametrize("with_request", (False, True), ids=("bare", "with a request"))
@@ -919,9 +1099,16 @@ def test_r22_a_cancelled_job_is_not_made():
 def test_r1_todays_look_loads_none_of_the_paper_looks_code():
     code = ("import sys\n"
             "import test.conftest\n"  # the stand-ins for the Pi's libraries
-            "from test.test_ui_app import make_app\n"
+            "from test.test_ui_app import flow_tape, make_app, open_dial, select\n"
             "from test.ui_fakes import AppClock, RecordingRenderer\n"
-            "make_app(RecordingRenderer(), AppClock())\n"
+            "app = make_app(RecordingRenderer(), AppClock())\n"
+            "open_dial(app)\n"
+            "import datetime\n"
+            "app.controller.model.set_date(datetime.date(1969, 3, 5))\n"
+            "select(app)\n"
+            "app.inbox.put(('playing', flow_tape(app.controller.model.date.isoformat())))\n"
+            "app.tick()\n"
+            "assert app.controller.state == 'playing', app.controller.state\n"
             "print(sorted(m for m in sys.modules if m.startswith(\n"
             "    ('timemachine.ui.paper', 'timemachine.ui.push'))))\n")
     root = pathlib.Path(__file__).resolve().parent.parent
@@ -931,30 +1118,75 @@ def test_r1_todays_look_loads_none_of_the_paper_looks_code():
     assert done.stdout.strip() == "[]"
 
 
-def looks_app(look):
+class ScenesReady(NoBuilder):
+    """Today's look holds the art's next scene back until it is made; here it is made as soon as it is asked for."""
+
+    def queue(self, prebuilt, view=None):
+        super().queue(prebuilt, view)
+        if isinstance(prebuilt, prebuild.SceneWarm):
+            prebuilt.frames[0] = None
+            prebuilt.finished.set()
+
+
+def looks_app(look, **settings):
     renderer = RecordingRenderer()
-    return make_app(renderer, AppClock(), settings=ui_settings.Settings(look=look)), renderer
+    app = make_app(renderer, AppClock(), ScenesReady(), ui_settings.Settings(look=look, **settings))
+    return app, renderer
+
+
+def one_evening(app):
+    """One script of inputs: the Dial, the flight, the landing, Playing, the art, pause, seek, a save and a menu."""
+
+    def run(seconds):
+        for _ in range(round(seconds * 10)):
+            app.clock.advance(0.1)
+            app.tick()
+
+    open_dial(app)
+    app.inbox.put(("favorites", ()))
+    give(app, "turn", "day", direction=1, steps=1)
+    run(1.0)
+    app.controller.model.set_date(datetime.date.fromisoformat(FIRST))
+    select(app)
+    run(2.0)
+    app.inbox.put(("playing", flow_tape(FIRST)))
+    app.controller.on_position(2.0, 200.0, app.clock())
+    run(8.0)  # the landing, Playing and, untouched, the art
+    app.controller.on_position(1.0, 200.0, app.clock(), track=1)  # a new song brings the art a new post
+    run(8.0)
+    give(app, "press", "play_pause")
+    run(2.0)
+    give(app, "press", "play_pause")
+    app.controller.on_position(20.0, 200.0, app.clock())
+    give(app, "hold", "ffwd", label="HOLD")
+    run(2.0)
+    give(app, "hold", "year", label="HOLD")
+    app.controller.on_fav_saved(BAND, FIRST, "copy")
+    run(3.0)
+    give(app, "press", "month")
+    run(0.5)
 
 
 def test_r1_both_looks_post_the_same_requests():
     posted = {}
     for look in ("now", "paper"):
-        app, renderer = looks_app(look)
-        open_dial(app)
-        app.controller.model.set_date(datetime.date(1969, 3, 5))
-        select(app)
-        for _ in range(100):
-            app.clock.advance(0.1)
-            app.controller.step(app.clock())
+        app, renderer = looks_app(look, ambient_delay_s=3)
+        one_evening(app)
         posted[look] = [r.message.request if isinstance(r, paper.Screen) else r
                         for r in renderer.requests() if not (isinstance(r, paper.Screen) and r.message is None)]
 
-    def facts(request):
+    def said(request):
         names = getattr(request, "__slots__", None) or [field.name for field in dataclasses.fields(request)]
-        return type(request), {name: getattr(request, name) for name in names if name not in ("pre", "warm", "draw")}
+        # `pre` and `warm` are what was made ahead for today's look; a Static's function is new each time
+        return type(request), [(name, request.draw().tobytes() if name == "draw" else getattr(request, name))
+                               for name in names if name not in ("pre", "warm")]
 
-    assert [facts(r) for r in posted["paper"]] == [facts(r) for r in posted["now"]]
-    assert any(isinstance(r, Dial) for r in posted["now"]) and any(isinstance(r, Travel) for r in posted["now"])
+    assert [said(r) for r in posted["paper"]] == [said(r) for r in posted["now"]]
+    now = posted["now"]
+    assert {type(r) for r in now} >= {Dial, Travel, Landing, Spin, Opening, Ambient, Closing, Static}
+    assert any(isinstance(r, Spin) and r.state == "pause" for r in now)
+    assert any(isinstance(r, Spin) and r.seek for r in now)
+    assert {r.about for r in now if isinstance(r, Static)} >= {None, states.SAVED_HINTS["copy"]}
 
 
 def test_r22_the_paper_look_makes_nothing_ahead(monkeypatch):
@@ -2326,6 +2558,91 @@ def test_r20_the_art_switched_on_while_the_box_runs_gets_its_rose(tmp_path):
     assert playing_for(2.0) == ["dial"]
     app._do_visuals(True)  # what ui-menu runs for the VISUALS row
     assert playing_for(0.1) == ["dial", "rose"]
+
+
+# --- sleep, and a frame that fails -----------------------------------------------------------------------------------
+
+# For each part the light can go out on: the posts that put it on, and what the app posts for the screen it left
+ASLEEP_ON = {
+    "dial": ((posted(on((5, 7, 1977))),), posted(on((5, 8, 1977)))),
+    "flight": ((Travel(asked(), 1977),), Travel(asked(), 1977)),
+    "landing": ((Travel(asked(), 1977), Landing(FAR)), Landing(FAR)),
+    "playing": ((Spin(FAR),), Spin(dataclasses.replace(FAR, n=13, track="Deal"))),
+    "opening": ((Spin(FAR), Opening(FAR)), Ambient(FAR)),
+    "rose": ((Spin(FAR), Ambient(FAR)), Ambient(FAR)),
+    "closing": ((Spin(FAR), Ambient(FAR), Closing(FAR)), Spin(FAR)),
+}
+
+
+def put_on(stage, requests):
+    """Post `requests` one after another. The first has long enough to have the rose asked for, and it is made."""
+    for i, request in enumerate(requests):
+        stage.front.post(request)
+        stage.run(1.5 if i == 0 else 0.1)
+        if i == 0:
+            stage.scene.builder.step()
+            stage.run(0.1)
+
+
+@pytest.mark.parametrize("wake", ("bare", "posted in the dark", "with a request"))
+@pytest.mark.parametrize("part", ASLEEP_ON)
+def test_r25_sleep_in_each_part_and_a_wake_draw_the_right_screen_afresh(part, wake, unslept, monkeypatch):
+    requests, again = ASLEEP_ON[part]
+    stage = Paper()
+    put_on(stage, requests)
+    before, scene = stage.scene.part, stage.scene
+    assert before.kind == {"landing": "flight", "opening": "art", "rose": "art", "closing": "art"}.get(part, part)
+    if part in ("opening", "closing"):
+        assert before.moving
+    turns = []
+    monkeypatch.setattr(paper.motion.Dialer, "turn", lambda *args: turns.append(args))
+    monkeypatch.setattr(paper.motion.Dialer, "blink", lambda *args: turns.append(args))
+    stage.front.sleep()
+    stage.run(1.0)
+    if wake == "posted in the dark":
+        stage.front.post(again)
+        stage.run(1.0)
+    woken = stage.g.clock()
+    stage.front.wake(again if wake == "with a request" else None)
+    stage.g.renderer.step()
+    assert stage.g.renderer._fade is None
+    stage.run(0.1)
+    now = scene.part
+    told = wake != "bare"  # else the screen it left is drawn again
+    assert now is not before and not stage.g.problems and not turns
+    if part == "dial":
+        assert now.kind == "dial" and now.dialer.at == -99
+        assert now.dialer.now["st"].v.date == ((5, 8, 1977) if told else (5, 7, 1977))
+    elif part in ("flight", "landing"):
+        assert now.kind == "flight" and not now.trip.counts and (now.landed is None) == (part == "flight")
+    elif part in ("playing", "closing"):
+        assert now.kind == "playing" and scene.t0 == scene.up and scene.up >= woken
+        assert now.night.v.track == (again.show.track if told else FAR.track)
+    else:
+        assert now.kind == "art" and now.closing is None
+        if part == "rose" or told:  # a cut; a bare wake of an Opening draws that Opening again
+            assert not now.moving and not now.opens and now.since >= woken
+    shows(stage.g, core.to565(scene.picture))
+    if now.kind == "art" and not now.opens:  # the rose itself, with no record around it
+        scene.draw()
+        same(scene.picture, open_rose(now, stage.g.clock() - now.since))
+
+
+@pytest.mark.parametrize("move, part", [("landing", paper.FlightPart), ("opening", paper.ArtPart),
+                                        ("closing", paper.ArtPart)])
+def test_r25_a_frame_that_raises_in_a_move_leaves_playing_of_its_show(move, part, unslept, monkeypatch):
+    requests, _ = ASLEEP_ON[move]
+    stage = Paper()
+    put_on(stage, requests[:-1])
+    monkeypatch.setattr(part, "picture", lambda self, now: 1 / 0)
+    stage.front.post(requests[-1])
+    stage.run(0.3)
+    assert [(name.lower(), type(error)) for name, error in stage.g.problems] == [(move, ZeroDivisionError)]
+    assert stage.scene.part.kind == "playing" and stage.scene.part.night.v.date == FAR.date
+    first = stage.g.panel.picture.copy()
+    shows(stage.g, core.to565(stage.scene.picture))
+    stage.run(1.0)
+    assert (stage.g.panel.picture != first).any()
 
 
 def test_r27_the_docs_say_what_draws_the_paper_look():

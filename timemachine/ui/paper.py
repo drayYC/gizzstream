@@ -1119,6 +1119,9 @@ class Front:
     def wake(self, request=None):
         if request is not None:
             request = self._queued(request)  # still as asleep: what was posted in the dark is not drawn first
+        elif self._asleep:
+            # A move that ended while the light went down has had its `after` take the mark of `sleep` already
+            self.scene.put(drop=True)
         self._asleep = False
         self._renderer.wake(request)
 
