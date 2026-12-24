@@ -8,7 +8,9 @@ picture, so nothing queues up. One `Condition` guards what the two threads share
 `Display` call or a callback, and `ui-push` never waits for the thread that draws.
 """
 import collections
+import gc
 import logging
+import sys
 import threading
 import time
 
@@ -16,11 +18,28 @@ import numpy as np
 
 from timemachine.ui import viz
 from timemachine.ui.display import HEIGHT, WIDTH, _pixels, _turns, pack565, panel_rect
+from timemachine.ui.papermoon import looks
 from timemachine.ui.render import ERROR_PAUSE, RESEND_EVERY, Renderer, _name, _soonest
 
 logger = logging.getLogger(__name__)
 
 SEND_WAIT = 1.0  # seconds `send` and `reached` wait at most: far above a push, below the 2 s of `stop()`
+# Seconds a thread may keep the interpreter while another waits for it: at 5 ms the two threads hold each other up.
+# The same value as `Archivary.short_holds`, which therefore puts this one back after a load.
+SWITCH_INTERVAL = 0.0005
+
+
+def prepare(settings):
+    """Set the process up for the paper look, before anything is drawn."""
+    sys.setswitchinterval(SWITCH_INTERVAL)
+    looks.set_own(settings.bands)
+
+
+def freeze_memory():
+    """Take everything that lives now out of the collector's passes, so that a later pass does not walk the archive
+    between two frames. The collect stops every thread, so this belongs where no knob is being turned yet."""
+    gc.collect()
+    gc.freeze()
 
 
 class Mark:

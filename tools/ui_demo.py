@@ -6,7 +6,7 @@
 
 Flags: --flip if the picture is upside down, --rgb or --bgr if red and blue look swapped, --stock to send
 whole pictures with the stock driver's image() only, --brightness B (0.1 to 1.0, default 0.65) for the backlight,
---live to draw every frame as it is shown, --in-order to build the frames ahead at the moments the app does
+--look paper to play the tour with the paper look's two threads, --live to draw every frame as it is shown, --in-order to build the frames ahead at the moments the app does
 (the default finishes them before the tour starts, which hides what the builder costs the animations).
 
 Per animation it prints fps and the mean and worst ms of draw, push and wait (the idle from one push to the next
@@ -88,6 +88,8 @@ def parse_args(argv):
     parser.add_argument("--stock", action="store_true", help="send whole pictures with the stock driver's image()")
     parser.add_argument("--brightness", type=float, default=0.65, help="backlight, 0.1 to 1.0 (default 0.65)")
     parser.add_argument("--no-panel", action="store_true", help="run without a panel or any hardware library")
+    parser.add_argument("--look", choices=("now", "paper"), default="now",
+                        help="which way of sending: today's (default) or the paper look's two threads")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--live", action="store_true",
                        help="draw landing, opening and closing frame by frame, as without the pre-built bytes")
@@ -285,11 +287,18 @@ def main(argv=None, pace=1.0, sleep=time.sleep, tour=None):
         print(f"If the Time Machine program is running it holds the panel. Stop it first with: {STOP_COMMAND}")
         return 1
     problems, out, status, ahead = [], [], 0, None
+    interval = sys.getswitchinterval()
     try:
         # Whatever goes wrong from here on, the light goes off and the pins are released: the display closes last
         if not args.live:
             ahead = eng.ahead = Ahead(eng, display.rotation, args.in_order)
-        renderer = eng.render.Renderer(
+        renderer_class = eng.render.Renderer
+        if args.look == "paper":
+            from timemachine.ui import push
+
+            sys.setswitchinterval(push.SWITCH_INTERVAL)  # or its numbers would not be the app's
+            renderer_class = push.PaperRenderer
+        renderer = renderer_class(
             display,
             on_slow_scene=lambda name, fps: problems.append(f"{name} was slow: {fps:.1f} fps"),
             on_error=lambda name, error: problems.append(f"{name} could not be drawn: {error}"),
@@ -312,7 +321,11 @@ def main(argv=None, pace=1.0, sleep=time.sleep, tour=None):
         if ahead is not None:
             ahead.builder.stop()
         display.close()
-    lines = [header_line(display)] + [stat_line(label, v) for label, v in out] + problems
+        sys.setswitchinterval(interval)
+    lines = [header_line(display)]
+    if args.look == "paper":
+        lines.append("sending: two threads (ui-push)")
+    lines += [stat_line(label, v) for label, v in out] + problems
     lines += ahead.lines() if ahead is not None else ["no pre-built frames (--live)"]
     if any("(" in label for label, _ in out):
         lines.append(SAME_NAME_NOTE)

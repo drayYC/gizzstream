@@ -2468,3 +2468,256 @@ def test_r16_thirty_a_second_reach_the_panel(draw, sending):
         sys.setswitchinterval(interval)
     print(f"{1000 * draw:.0f} + {1000 * sending:.0f} ms: {[round(rate, 1) for rate in rates]} a second")
     assert max(rates) >= 27
+
+
+# --- the choice of renderer, and what the paper look sets up in the process ---------------------------------
+
+
+@pytest.fixture
+def process_state():
+    """The switch interval and the owner's gels belong to the whole process: put them back."""
+    from timemachine.ui.papermoon import looks
+
+    interval, own = sys.getswitchinterval(), dict(looks.OWN)
+    try:
+        yield looks
+    finally:
+        sys.setswitchinterval(interval)
+        looks.set_own(own)
+
+
+class MainRun:
+    """What `app.main` did with every outside thing stood in for: the calls in order, and what it gave each."""
+
+    def __init__(self, monkeypatch, tmp_path, settings):
+        import timemachine
+        from timemachine import config
+        from timemachine.ui import app as app_mod
+
+        run = self
+        self.events, self.made = [], {}
+        monkeypatch.setenv("HOME", str(tmp_path))
+
+        def stand_in(kind):
+            class StandIn:
+                rotation = 90
+
+                def __init__(self, *args, **kwargs):
+                    run.events.append(kind)
+                    run.made[kind] = args, kwargs
+
+                def start(self):
+                    run.events.append(f"{kind}.start")
+
+                def join(self):
+                    pass
+
+                def stop(self):
+                    pass
+
+            return StandIn
+
+        board = type("Controls", (), {"Time_Machine_Board": lambda **kwargs: None})
+        monkeypatch.setitem(sys.modules, "timemachine.controls", board)
+        monkeypatch.setattr(timemachine, "controls", board, raising=False)
+        monkeypatch.setattr(display_mod, "Display", stand_in("display"))
+        monkeypatch.setattr(render_mod, "Renderer", stand_in("Renderer"))
+        monkeypatch.setattr(push, "PaperRenderer", stand_in("PaperRenderer"))
+        monkeypatch.setattr(push, "prepare", lambda given: run.events.append("prepare") or run.made.update(prepare=given))
+        monkeypatch.setattr(app_mod, "Builder", stand_in("builder"))
+        monkeypatch.setattr(app_mod, "App", stand_in("app"))
+        monkeypatch.setattr(theme, "set_listed", lambda listed: None)
+        monkeypatch.setattr(settings_mod, "load", lambda known: settings)
+        monkeypatch.setattr(settings_mod, "apply", lambda given: None)
+        monkeypatch.setitem(config.optd, "COLLECTIONS", ["GratefulDead"])
+        monkeypatch.setattr(config, "UPDATE_COLLECTIONS", False, raising=False)  # set by the start of the program
+        app_mod.main(type("Parms", (), {})())
+
+
+@pytest.mark.parametrize("look, kind, rate", (("now", "Renderer", 17), ("paper", "PaperRenderer", 24)))
+def test_r1_main_makes_the_renderer_the_look_asks_for(monkeypatch, tmp_path, look, kind, rate):
+    run = MainRun(monkeypatch, tmp_path, settings_mod.Settings(look=look, fps_cap=17, paper_fps=24))
+    args, kwargs = run.made[kind]
+    assert args[1:] == (time.monotonic, rate) and sorted(kwargs) == ["on_error", "on_shown", "on_slow_scene"]
+    assert {"Renderer", "PaperRenderer"} & set(run.made) == {kind}
+
+
+@pytest.mark.parametrize("look", ("now", "paper"))
+def test_r19_main_prepares_the_paper_look_before_the_app_starts(monkeypatch, tmp_path, look):
+    settings = settings_mod.Settings(look=look)
+    run = MainRun(monkeypatch, tmp_path, settings)
+    if look == "now":
+        assert "prepare" not in run.events
+    else:
+        assert run.events.count("prepare") == 1 and run.made["prepare"] is settings
+        assert run.events.index("prepare") < run.events.index("app.start")
+
+
+@pytest.mark.parametrize("look", ("now", "paper"))
+def test_r19_load_freezes_memory_just_before_loaded_is_posted(monkeypatch, tmp_path, look):
+    from . import test_ui_app as ui_app
+
+    events = []
+    monkeypatch.setattr(push, "freeze_memory", lambda: events.append("freeze"))
+    app = ui_app.make_app(
+        ui_app.RecordingRenderer(), FakeClock(T0), settings=settings_mod.Settings(look=look), board=ui_app.SavedBoard(),
+        state_path=str(tmp_path / "state.json"), load_archive=lambda progress: ui_app.saved_archive(),
+        make_input=lambda *args: events.append("input"),
+    )
+    app._post = lambda message: events.append(message[0])
+    app._load()
+    wanted = ["ip", "input", "loaded"] if look == "now" else ["ip", "input", "freeze", "loaded"]
+    assert events == wanted
+
+
+def test_r18_prepare_hands_the_checked_bands_to_the_drawing_code(process_state):
+    push.prepare(settings_mod.Settings(bands={"Phish": {"gel": GEL}}))
+    assert process_state.OWN == {"Phish": {"gel": GEL}}
+    assert sys.getswitchinterval() == pytest.approx(0.0005)
+
+
+def test_r19_the_interval_of_prepare_is_still_there_after_a_load(process_state):
+    from timemachine import Archivary
+
+    sys.setswitchinterval(0.005)
+    push.prepare(settings_mod.Settings())
+    assert push.SWITCH_INTERVAL == Archivary.SWITCH_INTERVAL
+    with Archivary.short_holds():
+        pass
+    assert sys.getswitchinterval() == pytest.approx(0.0005)
+
+
+# `app.main` and the real `_load` in a fresh interpreter, so that nothing imported or frozen here hides anything.
+# Only the board, the archive and the input are stand-ins; the loader runs on a thread with its real name.
+START_PROBE = """
+import gc
+import json
+import queue
+import sys
+import threading
+import types
+
+from test import conftest  # the fake hardware libraries
+
+import timemachine
+from timemachine import config
+from timemachine.ui import app as app_mod
+from test import test_ui_app as ui_app
+
+frozen_on, seen = [], {}
+real_freeze = gc.freeze
+gc.freeze = lambda: (frozen_on.append(threading.current_thread().name), real_freeze())
+board = types.SimpleNamespace(Time_Machine_Board=lambda **kwargs: ui_app.SavedBoard())
+sys.modules["timemachine.controls"] = timemachine.controls = board
+config.optd["COLLECTIONS"] = ["GratefulDead"]
+config.UPDATE_COLLECTIONS = False
+
+
+class Probe(app_mod.App):
+    def __init__(self, *args, **kwargs):
+        source = types.SimpleNamespace(events=queue.Queue(), close=lambda: None)
+        kwargs.update(get_ip=lambda: "10.0.0.2", load_archive=lambda progress: ui_app.saved_archive(),
+                      make_input=lambda *a: source, make_updater=None, make_wifi=None, refresh_ids=None,
+                      favorites=None, rollback_notice=lambda: False)
+        super().__init__(*args, **kwargs)
+
+    def start(self):
+        seen["interval_at_start"] = sys.getswitchinterval()
+
+    def join(self):
+        loader = threading.Thread(target=self._load, name="ui-loader")
+        loader.start()
+        loader.join()
+        seen["loaded"] = "loaded" in [message[0] for message in list(self.inbox.queue)]
+        seen["threads"] = sorted(t.name for t in threading.enumerate() if t.name.startswith("ui-"))
+        seen["renderer"] = type(self.renderer).__name__
+
+    def stop(self):
+        pass
+
+
+sys.setswitchinterval(0.005)
+app_mod.App = Probe
+app_mod.main(types.SimpleNamespace(verbose=0, debug=0))
+looks = sys.modules.get("timemachine.ui.papermoon.looks")
+seen.update(
+    modules=sorted(n for n in sys.modules if n == "timemachine.ui.push" or n.startswith("timemachine.ui.papermoon")),
+    interval=sys.getswitchinterval(), frozen_on=frozen_on, frozen=gc.get_freeze_count(),
+    own=looks.OWN if looks else None,
+)
+print(json.dumps(seen))
+"""
+
+
+@pytest.fixture(scope="module")
+def starts(tmp_path_factory):
+    """One start of the program for each look, side by side: look -> what the probe saw."""
+    started, seen = {}, {}
+    try:
+        for look in ("now", "paper"):
+            home = tmp_path_factory.mktemp("start")
+            ui_json(home, {"look": look, "bands": {"GratefulDead": {"gel": GEL, "name": 7}}})
+            env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "PYTHONDONTWRITEBYTECODE": "1"}
+            started[look] = subprocess.Popen([sys.executable, "-c", START_PROBE], cwd=ROOT, env=env,
+                                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                             text=True)
+        for look, process in started.items():
+            out, err = process.communicate(timeout=60)
+            assert process.returncode == 0, err[-1500:]
+            seen[look] = json.loads(out.splitlines()[-1])
+    finally:
+        for process in started.values():
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+    return seen
+
+
+def test_r1_todays_look_never_loads_the_second_way_of_sending(starts):
+    seen = starts["now"]
+    assert seen["renderer"] == "Renderer" and seen["loaded"]
+    assert seen["modules"] == [] and seen["threads"] == ["ui-renderer"]
+    assert seen["interval"] == seen["interval_at_start"] == pytest.approx(0.005)
+    assert seen["frozen"] == 0 and seen["frozen_on"] == []
+
+
+def test_r19_the_paper_look_starts_with_two_threads_and_freezes_once(starts):
+    seen = starts["paper"]
+    assert seen["renderer"] == "PaperRenderer" and seen["loaded"]
+    assert seen["threads"] == ["ui-push", "ui-renderer"]
+    assert seen["interval_at_start"] == seen["interval"] == pytest.approx(0.0005)
+    assert seen["frozen_on"] == ["ui-loader"] and seen["frozen"] > 0
+    assert seen["own"] == {"GratefulDead": {"gel": GEL}}  # as checked: the wrong name is gone
+
+
+# --- tools/ui_demo.py with either look ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("argv, more", (
+    ([], []), (["--look", "now"], []), (["--look", "paper"], ["sending: two threads (ui-push)"]),
+), ids=("no-option", "now", "paper"))
+def test_r25_the_demo_plays_the_tour_the_way_the_look_says(monkeypatch, tmp_path, capsys, process_state, argv, more):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    demo = load_file(ROOT / "tools" / "ui_demo.py", "paper_engine_ui_demo_look")
+    monkeypatch.setattr(sys, "path", list(sys.path))  # the tool's engine adds to it
+    sys.setswitchinterval(0.004)
+    seen = {}
+
+    def post(renderer):
+        seen["renderer"] = type(renderer).__name__
+        seen["interval"] = sys.getswitchinterval()
+        renderer.post(plain())
+        wait_until(lambda: renderer._drawn)
+        seen["threads"] = sorted(t.name for t in threading.enumerate() if t.name.startswith("ui-"))
+
+    tour = [demo.Beat("one picture", post, 0.0)]
+    assert demo.main(["--no-panel", "--live", *argv], pace=0.01, sleep=lambda s: None, tour=tour) == 0
+    block = capsys.readouterr().out.partition("--- paste this back ---\n")[2].splitlines()
+    assert block[0].startswith("rotation 90, offset 0, ")
+    assert block[1:] == more + ["no pre-built frames (--live)"]
+    paper = bool(more)
+    assert seen["renderer"] == ("PaperRenderer" if paper else "Renderer")
+    assert seen["threads"] == (["ui-push", "ui-renderer"] if paper else ["ui-renderer"])
+    assert seen["interval"] == pytest.approx(0.0005 if paper else 0.004)
+    assert sys.getswitchinterval() == pytest.approx(0.004)
+    assert not [t for t in threading.enumerate() if t.name.startswith("ui-")]
