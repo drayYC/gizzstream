@@ -133,6 +133,17 @@ class Row:
 
 
 @dataclass(frozen=True)
+class Art:
+    """Which scenes of the full-screen art may be shown at one moment of a show, by name."""
+
+    step: int  # rises with every step and every opening; the scene changes only when it does
+    part: tuple  # (song number, part of the song) it was made for
+    names: tuple  # names to try, best first
+    spare: tuple = ()  # names to try when all of `names` are out or failed
+    then: tuple = ()  # `names` for the next song at second 0; () on the last song
+
+
+@dataclass(frozen=True)
 class ListData:
     """What a list or a question says: `level` is the level's name, "tapes" or "bands"."""
 
@@ -277,6 +288,7 @@ class Spin:
     show: object
     state: str = "play"
     seek: object = None
+    data: object = field(default=None, compare=False, repr=False)  # as `Static.data`
     name = "Spin"
     after = None
 
@@ -547,6 +559,7 @@ class Landing:
 
     show: object
     pre: object = field(default=None, compare=False)
+    data: object = field(default=None, compare=False, repr=False)  # as `Static.data`
     name = "Landing"
     crossfades = False
     moves_tier = False
@@ -669,6 +682,7 @@ class Opening:
     show: object
     pre: object = field(default=None, compare=False)
     align: object = None
+    data: object = field(default=None, compare=False, repr=False)  # as `Static.data`
     name = "Opening"
     crossfades = False
     moves_tier = False
@@ -733,6 +747,7 @@ class Ambient:
     caption: bool = False
     scene: str = ""  # the scene's name; "" at step 0, so the request equals Opening's hand-over
     warm: object = field(default=None, compare=False)  # a `prebuild.SceneWarm` holding the new scene, if one is warming
+    data: object = field(default=None, compare=False, repr=False)  # as `Static.data`
     name = "Ambient"
     after = None
     keeps = (HOME, OLD)
