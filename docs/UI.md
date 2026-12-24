@@ -1233,6 +1233,8 @@ icon. The controller's own scene names are ignored in this look.
   first, and the show's seed deals the rest. It is dealt once, at the show's first choice, and kept.
 - A cue word in the song's title picks its scene, the owner's `cues` first. A cue word with no `a-z` or digit is
   ignored. From 9 minutes into a song the band's deep list takes over. The same scene never comes twice in a row.
+  A cue counts in a song's first three minutes only, and in them the last song of a show with more than one song takes
+  the first scene of the order, whatever it is called.
 - With `art` `false`, Band art is left out, from the order and from the cues.
 
 A choice (`anim.Art`) holds names in order of preference, spare names (the band's own list, for when the owner's are all

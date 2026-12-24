@@ -26,7 +26,7 @@ from timemachine.ui.papermoon.night import Night, View
 from timemachine.ui.text import clean_track
 
 from .test_art_packs import png_bytes, put_pack, tool  # noqa: F401  `tool` is a fixture
-from .test_paper_lists import a_list, say
+from .test_paper_lists import a_list, open_row, say
 from . import ui_samples
 from .test_paper_engine import levels, no_ui_thread_left  # noqa: F401  the guard runs for every test here
 from .test_paper_stage import (BAND, DESIGN, Desk, FIRST, GD, PHISH, box_on_dial, closing_frame, kinds_of,
@@ -300,6 +300,52 @@ def test_r4_an_owners_word_the_package_cannot_read_is_left_out(tmp_path):
 def test_r4_a_choice_says_the_song_and_part_it_was_made_for(seconds, part):
     choice = chooser_for()(a_view(n=4), (), seconds, 7)
     assert (choice.step, choice.part) == (7, (4, part))
+
+
+def asked(chooser, title, seconds=0, code=CODE, N=2):
+    """The first name chosen for the first of N songs of the show, when that song is called `title`."""
+    return chooser(a_view(code, n=1, N=N), (title,), seconds, 1).names[0]
+
+
+def test_r4_every_word_of_every_cue_row_asks_whole_and_only_whole():
+    chooser, plain = chooser_for(), dealt(a_view())[0]
+    for words, scene in program.CUES:
+        for word in words:
+            assert asked(chooser, f"{word.title()} Jam") == scene, word
+            inside = (f"Q{word}q",) if " " in word else (f"Q{word}", f"{word.title()}q")
+            for title in inside:
+                assert asked(chooser, title) == plain, title
+
+
+def test_r4_the_owners_rows_are_asked_first_in_their_order_and_for_their_band_alone(tmp_path):
+    rows = [[["Harry Hood"], "scope"], [["hood", "SEA"], "scales"]]
+    chooser = chooser_for(bands={CODE: loaded(tmp_path, {"cues": rows})})
+    plain = dealt(a_view())[0]
+    for title, scene in (("Harry Hood", "scope"), ("harry - HOOD!", "scope"), ("Hood", "scales"),
+                         ("Sea", "scales"), ("Ocean", "sea"), ("Harry Hoodoo", plain)):
+        assert asked(chooser, title) == scene, title
+    assert asked(chooser, "Hood", code="GratefulDead") == dealt(a_view("GratefulDead"))[0]
+
+
+@pytest.mark.parametrize("code", [*program.BANDS_DEEP, "DeadAndCompany", "SomeOtherBand"])
+def test_r4_from_nine_minutes_the_bands_deep_list_takes_over(code):
+    chooser, order = chooser_for(), dealt(a_view(code))
+    deep = program.BANDS_DEEP.get(code, program.DEEP)
+    assert asked(chooser, "Sea", 539.9, code) == order[2 % len(order)]
+    for step in range(3, 3 + len(deep) + 1):  # round the list and once more
+        choice = chooser(a_view(code, n=1, N=2), ("Sea",), step * 180.0, 1)
+        assert choice.names[0] == deep[step % len(deep)], step
+        assert set(order) <= set(choice.names)
+
+
+def test_r4_a_show_of_one_song_has_no_last_song_and_nothing_ahead():
+    chooser, order = chooser_for(), dealt(a_view())
+    one = chooser(a_view(n=1, N=1), ("Ocean",), 0, 1)
+    assert (one.names[0], one.then) == ("sea", ())
+    # of two songs the last comes home, whatever it is called
+    assert chooser(a_view(n=2, N=2), ("", "Ocean"), 0, 1).names[0] == order[0] != "sea"
+    assert asked(chooser, "Ocean", 180, N=1) == order[1]
+    assert asked(chooser, "Ocean", 540, N=1) == program.BANDS_DEEP[CODE][3 % len(program.BANDS_DEEP[CODE])]
 
 
 # ---------------------------------------------------------------- `art: false`
@@ -665,6 +711,131 @@ def test_r7_a_new_show_is_chosen_for_afresh():
     rig.start_show("1977-05-08")
     assert rig.choices.parts[made:] == [(1, 0)]
     assert sent(rig) == rig.choices.made[-1]
+
+
+def read(rig, after, pos):
+    """One reading, `pos`, `after` seconds from the last."""
+    rig.clock.advance(after)
+    rig.ctl.on_position(pos, 200.0, rig.clock())
+    rig.ctl.step()
+
+
+@pytest.mark.parametrize("start, after, to, played", [
+    (170.0, 1, 201.0, False),
+    (178.0, 1, 183.9, True),
+    (178.0, 1, 184.1, False),
+    (178.0, 10, 183.1, True),
+    (178.0, 10, 182.9, False),
+], ids=["30-ahead", "ahead-inside", "ahead-outside", "behind-inside", "behind-outside"])
+def test_r6_a_position_is_played_to_only_within_5_seconds_of_the_clock(start, after, to, played):
+    rig = art_on()
+    seek(rig, start)
+    made = len(rig.choices.made)
+    read(rig, after, to)
+    assert rig.choices.parts[made:] == ([(1, 1)] if played else [])
+
+
+def over_the_menu(rig):
+    rig.press("month")
+
+
+def over_a_message(rig):
+    rig.ctl.show_notice("Title", "A message", "", None)
+
+
+def over_the_volume(rig):
+    open_row(rig, "volume")
+
+
+@pytest.mark.parametrize("cover, state, control", [
+    (over_the_menu, "menu", "stop"),
+    (over_a_message, "notice", "select"),
+    (over_the_volume, "volume", "stop"),
+], ids=["menu", "message", "volume"])
+def test_r6_under_a_cover_a_seek_is_no_step_and_playing_and_a_new_song_are(cover, state, control):
+    rig = art_on()
+    cover(rig)
+    assert rig.ctl.state == state
+    made = len(rig.choices.made)
+    seek(rig, 400.0)  # over two boundaries: with the art closed this would choose
+    seek(rig, 530.0)
+    assert len(rig.choices.made) == made
+    rig.run(12)  # played through 540
+    assert rig.choices.parts[made:] == [(1, 3)]
+    rig.run(3, track=1)
+    assert rig.choices.parts[made:] == [(1, 3), (2, 0)]
+    assert rig.ctl.state == state
+    rig.press(control)
+    assert rig.ctl.state == "ambient" and len(rig.choices.made) == made + 2
+    assert sent(rig) == rig.choices.made[-1]
+
+
+def test_r2_an_opening_chooses_for_the_seconds_of_now_and_after_a_closing_the_art_is_closed_again():
+    def opened(rig):
+        return [r for r in rig.renderer.requests() if isinstance(r, Opening)][-1].data.part
+
+    rig = playing()
+    seek(rig, 400.0)
+    rig.run(50)
+    assert rig.ctl.state == "ambient" and opened(rig) == (1, 2)
+    rig.press("select")  # any control closes the art
+    seek(rig, 900.0)  # nothing is on to keep
+    assert rig.ctl.state == "playing" and rig.choices.parts[-1] == (1, 5)
+    rig.run(50)
+    assert rig.ctl.state == "ambient" and opened(rig) == (1, 5)
+
+
+def test_r7_a_position_lost_and_back_in_step_with_the_clock_is_a_seek():
+    rig = art_on()
+    seek(rig, 170.0)
+    made = len(rig.choices.made)
+    for lost in (12, 200):  # back past 180, then past 360, just where the clock says
+        silent(rig, lost)
+        rig.pos += lost
+        rig.run(1)
+    assert len(rig.choices.made) == made
+    rig.run(541 - rig.pos)
+    assert rig.choices.parts[made:] == [(1, 3)]
+
+
+def test_r7_a_stalled_stream_that_returns_in_step_with_the_clock_raises_no_step():
+    rig = art_on()
+    seek(rig, 179.0)
+    made = len(rig.choices.made)
+    silent(rig, 10, pos=179.0)
+    assert rig.ctl.offline
+    rig.run(1)  # 180, one second after the last reading of the stall
+    assert not rig.ctl.offline and len(rig.choices.made) == made
+    rig.run(361 - rig.pos)
+    assert rig.choices.parts[made:] == [(1, 2)]
+
+
+def test_r7_while_a_command_is_under_way_the_position_is_unknown():
+    rig = playing(ambient_delay_s=10_000)
+    seek(rig, 170.0)
+    made = len(rig.choices.made)
+    rig.hold("ffwd")  # the box shows 200 at once; the player has not answered
+    assert ("seek", 30) in rig.commands()
+    assert len(rig.choices.made) == made
+    rig.ctl.call_done("seek")
+    rig.pos = 200.0
+    rig.run(1)
+    assert rig.choices.parts[made:] == [(1, 1)]
+
+
+def test_r7_while_a_skip_is_being_gathered_the_position_is_unknown():
+    rig = playing(ambient_delay_s=10_000)
+    seek(rig, 400.0)
+    made = len(rig.choices.made)
+    rig.press("rewind")  # on the first song: the same song from its start, sent a moment later
+    rig.ctl.step()
+    assert rig.ctl.track == 0 and len(rig.choices.made) == made
+    read(rig, 1, 402.0)  # sent, and not answered
+    assert ("jump_to", 0) in rig.commands() and len(rig.choices.made) == made
+    rig.ctl.call_done("jump_to")
+    rig.pos = 0.0
+    rig.run(1)
+    assert rig.choices.parts[made:] == [(1, 0)]
 
 
 # ---------------------------------------------------------------- the scenes on the screen

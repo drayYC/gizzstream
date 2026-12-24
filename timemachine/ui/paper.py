@@ -71,7 +71,7 @@ FLIGHT_ALONE = 0.45
 LANDING_LATE = 5.0  # seconds the flight waits at most for that stage, once the sound is ready
 # Seconds of Playing before the Dial and the art are made ahead: a box that is being worked leaves Playing again before
 AHEAD = 1.2
-ART_FROM = 6.0  # a scene's own time when it comes on: at 0 the rose has hardly opened
+ART_FROM = 6.0  # a scene's own time when it comes on: at 0 the art has hardly begun
 SLOW_LIMIT = 3  # scenes left out as too slow that turn the full-screen art off until the next start
 FROM_MOON = record.MX, record.MY, record.MR  # where the record opens the art from Playing: its middle and size
 FROM_MIDDLE = core.W / 2, core.H / 2, 8.0  # and where it opens one scene onto the next
@@ -700,9 +700,9 @@ class PlayingPart(Part):
 
 
 class ArtPart(Part):
-    """The full-screen art: one scene at a time, `rose`. It is Playing until the first is made; then the record
-    opens onto it from the moon, or it comes as a cut. The record opens from the middle onto the next one. Closing
-    runs the record back to Playing."""
+    """The full-screen art: one scene at a time, the one on screen held in `rose`. It is Playing until the first is
+    made; then the record opens onto it from the moon, or it comes as a cut. The record opens from the middle onto
+    the next one. Closing runs the record back to Playing."""
 
     kind = "art"
 
@@ -799,7 +799,7 @@ class ArtPart(Part):
                 self.moving = self.opens and not self.scene.rose_failed
                 image = self.under.picture(now)
                 self.night = self.under.night
-                self._song = self.night.v.n, self.night.v.track  # a name rises over the rose only
+                self._song = self.night.v.n, self.night.v.track  # a name rises over the art only
                 return image
         self.night = st = self.under.night
         returned = self.since is None  # back from under a cover: the scene that was on is drawn first
@@ -1327,7 +1327,7 @@ class Scene:
         self.part.save(Saving(message))
 
     def _to_art(self, message):
-        """The rose: opening on an Opening, else a cut. While it is on, the app's posts change the view only."""
+        """The art: opening on an Opening, else a cut. While it is on, the app's posts change the view only."""
         view = view_of(message.request.show)
         part = self.part
         if part is not None and part.kind == "art" and part.closing is None and not part.away:
@@ -1343,10 +1343,10 @@ class Scene:
         self.part = ArtPart(self, under, isinstance(message.request, anim.Opening))  # not `_bring`: `under` stays
 
     def _to_closing(self, message):
-        """The rose closes, back to Playing."""
+        """The art closes, back to Playing."""
         view = view_of(message.request.show)
         part = self.part
-        # with no `since`, the rose has not been drawn since a cover: there is no picture of it to close from
+        # with no `since`, the scene has not been drawn since a cover: there is no picture of it to close from
         if part is not None and part.kind == "art" and part.rose is not None and part.since is not None:
             part.close(view)
         else:
