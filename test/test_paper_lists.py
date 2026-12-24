@@ -2705,3 +2705,45 @@ def test_r31_one_line_a_minute_under_a_busy_message_and_none_under_a_still_one(c
         assert len(lines) == (2 if moves else 0), (what, lines)
         assert all(line.startswith(f"paper: {request.name} ") for line in lines), (what, lines)
         assert not stage.g.problems, what
+
+
+# ---- the docs
+
+UI_DOC = (pathlib.Path(__file__).parents[1] / "docs" / "UI.md").read_text()
+
+
+def ui_section(title):
+    return UI_DOC.split(f"\n## {title}\n", 1)[1].split("\n## ", 1)[0]
+
+
+def test_r33_the_table_of_requests_in_the_docs_is_the_codes():
+    table = ui_section("The paper look").split("| Request | Message |", 1)[1].split("\n\n", 1)[0]
+    kinds, after = {}, {}
+    for line in table.splitlines()[2:]:  # past the header and its rule
+        requests, message, follows = (cell.strip() for cell in line.strip().strip("|").split("|"))
+        names = re.findall(r"`(\w+)`", requests)
+        if not names or names[0] == "Static":
+            continue  # "any other", and `Static`, which is told apart by its `data` and not by its class
+        kinds.update({name: message.split(",")[0] for name in names})
+        followers = re.findall(r"`(\w+)`", follows)
+        if followers:  # "`Ambient` after `Opening`" names both; else the row's own request is followed
+            after[followers[1] if len(followers) == 2 else names[0]] = followers[0]
+    assert kinds == {cls.__name__: kind for cls, kind in paper.KINDS.items()}
+    assert after == {cls.__name__: name for cls, name in paper.AFTER.items()}
+
+
+def test_r33_the_docs_list_both_menu_orders():
+    menu = ui_section("The menus")
+    today = re.search(r"\| `menu` \| S10 main menu: ([^|]+?) \|", menu).group(1)
+    assert today.split(", ") == [name for name, _ in menus.MAIN]
+    paper_order = dict(re.findall(r"^- `(menu|settings)`: (.+)$", menu, re.MULTILINE))
+    assert paper_order.keys() == menus.PAPER_MENU.keys()
+    for level, rows in menus.PAPER_MENU.items():
+        assert paper_order[level].split(", ") == [name for name, _ in rows], level
+
+
+def test_r33_the_docs_record_the_decisions():
+    for number in (53, 58, 59, 60, 61):
+        assert f"\n- **GZ-D-{number:03d}.** " in UI_DOC, number
+    assert "GZ-D-053, GZ-D-058 to GZ-D-061" in (
+        pathlib.Path(__file__).parents[1] / "agents" / "IMPLEMENTATION.md").read_text()

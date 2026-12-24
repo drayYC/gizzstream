@@ -43,6 +43,7 @@ The package is `timemachine/ui/` (GZ-D-022).
 | `render.py` | The renderer: one thread that draws; in today's look it also pushes and fades the light. | exists |
 | `push.py` | The paper look's way of sending: `PaperRenderer` draws while the thread `ui-push` sends. | exists |
 | `paper.py` | The paper look's screens: turns the app's posts into pictures drawn by `papermoon/`. | exists |
+| `paper_lists.py` | The paper look's lists, questions, messages, Volume, Info, Wi-Fi code and Collecting shows. | exists |
 | `papermoon/` | The drawing code of the paper look. See "The paper look". | exists |
 | `anim.py` | The requests the renderer takes, and the animation each one runs. | exists |
 | `app.py` | The program for `UI: gizz`: the threads and the wiring. | exists |
@@ -66,7 +67,7 @@ libraries load when `main` runs. Nothing in the package imports `livemusic`, whi
 The one link back from `viz` to `scenes` is made inside `show_scenes` and `make_scene`, so there is no import circle.
 `scenes` imports `artpack` inside the methods that need it, so importing `scenes` opens no image. `overlay` imports
 `artpack` and `viz`; `anim` and `settings` import `overlay`. Importing `overlay` converts nothing.
-`push.py`, `paper.py` and `papermoon/` are loaded only in the paper look. `tools/ui_demo.py --look paper` loads
+`push.py`, `paper.py`, `paper_lists.py` and `papermoon/` are loaded only in the paper look. `tools/ui_demo.py --look paper` loads
 `push.py` too: it sends today's screens the paper way.
 
 ## Bands
@@ -701,7 +702,8 @@ once it has opened.
 because the two run side by side. Down when the average is over 31, 45 or 60 ms; up when it is at or under 26, 38 or
 52 ms. The windows are the same 2 s and 5 s. The top is `paper_fps`; `fps_cap` does not count. A request never runs
 faster than its own rate. Today's requests run at 20, so they stay at 20 frames a second here too. The screens of the
-paper look run at 30, and all of them move the tier, the landing, the opening and the closing too.
+paper look run at 30 and move the tier, the landing, the opening and the closing too. Only the two messages of Shut
+down and Restart leave it alone.
 
 ### What is pushed
 
@@ -1115,13 +1117,27 @@ screens for Shut down and Restart. The default stays `now`. The owner has not ch
 | `Static` with `about` set, after one of the screens above the lists | saving | |
 | any other | none: the renderer gets it as it is | as it is |
 
-**Lists.** A list or a question lies over the screen that is on. That screen is kept and drawn again when it is
-posted: a rose comes back open, without its record.
+**What a request says.** A paper screen cannot read back what a `draw` function writes, so each list and message
+request carries a second field, `data`: a `ListData` (the level, its `Row`s of plain values, the chosen row, a question
+and its note) or a `Said` (the kind of message and the names it needs). The controller fills it only in the paper look.
+It is left out when two requests are compared, and today's look draws from `draw` as before.
 
-**Messages, Volume, Info** lie over the screen in the same way. The kept screen is let go when it can not come back:
-starting, loading, a change of band, and "This show didn't load". In a message the moon says what happens: fallen
-(still after 6.25 s), up, or at work with the bus on its way. A new status under the same title goes on where the old
-one had got to. The words are `paper_lists.SAYS`.
+**Covers.** A list, a question, a message, Volume, Info, the Wi-Fi code and Collecting shows lie over the screen that
+is on. That screen is kept and comes back when it is posted again:
+
+- A flight whose sound started under the cover lands.
+- A rose comes back open, without its record.
+- Another show than the kept one comes on as on a fresh screen.
+- The Dial comes back when it was the Dial underneath. From any other kept screen it is drawn anew.
+- The kept screen is let go when it cannot come back: starting, looking for Wi-Fi, loading, a change of band, "This
+  show didn't load" and Collecting shows.
+
+A cover wears the colors of the last screen drawn. The box's own messages (starting, loading, Shut down and others) use
+the home colors, and a change of band uses the new band's.
+
+**Messages, Volume, Info.** In a message the moon says what happens: fallen (still after 6.25 s), up, or at work with
+the bus on its way. A new status under the same title goes on where the old one had got to. The words are
+`paper_lists.SAYS`.
 
 **Shut down and Restart** are messages whose moon sets in 2.0 s. Then the light goes out, as after today's
 `ShutDown`. The power-off and the reboot wait as in today's look, and the reboot still waits until its own picture is
@@ -1136,8 +1152,28 @@ turns with its words every 6 s. Collecting shows has a moon for each band to loa
 slow-scene guard and `stats()` work as before.
 
 The scene reads the clock itself and does not count frames, so a slow box shows fewer pictures of the same move. A
-picture that will not change any more ends its run, and nothing is drawn or sent until the next post. An error in
-drawing forgets what is on; the next post starts afresh.
+picture that will not change any more ends its run, and nothing is drawn or sent until the next post.
+
+### When a picture cannot be made
+
+- **A list or a question.** Today's picture of it is shown instead, so a menu can always be used. The log has one line,
+  `paper: list <level> failed, today's picture is shown`, with the traceback. While that list is open, its later posts
+  stay in today's picture. The screen under it is kept, and a list of another level is tried in the paper look.
+- **A message, Volume, Info, the Wi-Fi code or Collecting shows.** The request is dropped as any request that cannot be
+  drawn (see "Errors"): the last picture stays, and the next post starts afresh.
+- **Anything else** forgets what is on in the same way.
+- **`Screen trouble`** is today's plain notice in both looks.
+
+### Adding a list, a message or a row
+
+- **A row of the menu:** `menus.py` (`PAPER_MENU` for the order and the level, `paper_rows` for the value, `MAIN` and
+  `main_rows` for today's look) and the `Controller` method `_row_<action>`.
+- **A list:** a function in `menus.py` that returns its `ListData`, passed as `data=self._data(...)` where the request
+  is posted; a menu level also goes into `menus.LEVELS`, `_post_level` and `_level_data`.
+- **A message:** its words in `paper_lists.SAYS`, and `data=self._data(lambda: Said(kind, names))` where `states.py`
+  posts it. A notice from `states.NOTICES` also needs its entry in `SAID_NOTICES`.
+- **A request class:** `paper.KINDS`, and its row in the table above. Until it is in `KINDS` it is drawn by today's
+  code.
 
 ### The screens
 
@@ -1229,6 +1265,16 @@ In `tools/papermoon/`:
 - **GZ-D-057.** The paper look sits between the app and the renderer, as `paper.Front`, and the renderer is not
   taught the screens. A queue of messages goes beside the renderer's one request slot, because the slot keeps only the
   newest post and no turn or landing may be lost.
+- **GZ-D-053.** The menu of the paper look has ten rows and a Settings level for the rows used least. Today's look keeps
+  its fifteen rows. Both orders are data in `menus.py`.
+- **GZ-D-058.** A request carries what it says as `data` beside `draw`. It is filled only in the paper look, so today's
+  requests and pictures are what they were.
+- **GZ-D-059.** The screen under a list or a message is kept, not made again, so closing a menu costs nothing. It is
+  let go when it cannot come back.
+- **GZ-D-060.** When the paper picture of a list or a question fails, today's picture is shown, so a fault in the
+  drawing never leaves the box without a menu.
+- **GZ-D-061.** In the paper look Restart goes dark as Shut down does: the moon sets and the light goes out. The reboot
+  waits as before.
 
 ## The menus
 
@@ -1239,9 +1285,22 @@ inbox message. Month on the Dial, Playing, Paused or Ambient opens the main menu
 Ambient it is a cut. On the tape list Month closes the list. On the boot screens, Travel, notices and confirms Month does what it did before, and Sleep only
 wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one row.
 
+The two looks order the rows differently (GZ-D-053). Today's look has one main menu, `menu` in the table below. The
+paper look has these two levels; a box without favorites has no Favorites row in either look:
+
+- `menu`: Random show, This day, Favorites, Artist, Tapes, Speaker, Volume, Tour mode, Settings, Back
+- `settings`: Visuals, Wi-Fi, Info, Update, Restart, Shut down, Back
+
+What a row does, when it is muted and every timer are the same in both. In the paper look Settings opens from its row;
+Month or Back there goes up to the main menu on the Settings row, Stop or 30 s with no input closes, and Info, Update,
+the Wi-Fi question, a restart or shut down that was canceled or refused all lead back to Settings. Visuals flips and
+stays there. So where the table and the notes below lead from Info, Update, Wi-Fi, Restart or Shut down to S10, read
+Settings in the paper look.
+
 | State | Screen | Opened by | Goes on to |
 | --- | --- | --- | --- |
 | `menu` | S10 main menu: ARTIST, SPEAKER, RANDOM SHOW, FAVORITES, THIS DAY, TOUR MODE, TAPES, VISUALS, VOLUME, INFO, WI-FI, UPDATE, RESTART, SHUT DOWN, BACK | Month | the rows below; Month or Stop closes |
+| `settings` | Settings, the paper look only | SETTINGS on the main menu | the rows below; the main menu (Month, BACK), the origin (Stop, idle) |
 | `thisday` | S22: the shows on today's month and day, oldest first, BACK last | THIS DAY | S10 (Month, idle), the origin (Stop), or Travel for a chosen show |
 | `favorites` | S25: RANDOM FAVORITE, SAVE or REMOVE THIS SHOW, the favorites, BACK | FAVORITES | S10 (Month, idle), the origin (Stop), Travel for a chosen show, `confirm` for REMOVE |
 | `volume` | S23: the level 0-100 and a bar | VOLUME | S10 (Select, Month, idle), the origin (Stop); the level is saved on any close |
@@ -1257,7 +1316,7 @@ wakes. GZ-D-026 keeps the Update row here, which overrides GZ-D-014 for that one
 - **Moving.** Any knob moves one row per detent, whatever the step count (on VOLUME it moves the level). The list stops at both ends. Muted and
   searching rows are skipped; the highlight stays when none is left that way. Select, or a Day or Year press, chooses
   on press-down. Month goes back one level and closes from S10. Stop closes from any level. 30 s with no input closes
-  `menu`, `artist`, `speaker`, `confirm`, `thisday`, `volume` and `favorites`, not Info, Update, a switch or a power screen. Closing redraws the screen the
+  `menu`, `settings`, `artist`, `speaker`, `confirm`, `thisday`, `volume` and `favorites`, not Info, Update, a switch or a power screen. Closing redraws the screen the
   menu came from, as it is now. BACK is always last. Holds do nothing in a menu.
 - **Music keeps playing.** Opening, moving in, going back and closing send no player command (except a VOLUME turn, which sets the jack's level). Play/Pause, FFwd and Rew
   act as on Playing and leave the menu open. On Info they only close it. A track that ends while a menu is open shows

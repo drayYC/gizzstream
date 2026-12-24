@@ -45,7 +45,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 
 - Choosing a date, playing, skipping, seeking, and a random show (hold Play/Pause).
 - Dates with no show are skipped while turning.
-- The menu (press the Month knob). Classic: Artist, Speaker, Update code, Shutdown, Restart, Info. New screen: Artist, Speaker, Random show, Favorites, This day, Tour mode, Tapes, Visuals, Volume, Info, Wi-Fi, Update, Restart, Shut down.
+- The menu (press the Month knob). Classic: Artist, Speaker, Update code, Shutdown, Restart, Info. New screen: Artist, Speaker, Random show, Favorites, This day, Tour mode, Tapes, Visuals, Volume, Info, Wi-Fi, Update, Restart, Shut down (in the "Paper Moon" look: see the design intent below).
 - This day (new screen): lists the shows from today's date across the years and plays the one you pick. Tour mode keeps the music going from show to show. Volume sets the box's own output from a menu; for a Sonos room it is still set in the Sonos app.
 - Favorites (new screen): hold Year to save or remove a show; Menu > Favorites lists them. Each is copied to the card, except a recording that may only be streamed, for which another of the same date is copied if there is one. Plex shows and shows stored on the box cannot be saved. The owner has not yet checked this on a real box.
 - "Update code" (in the menu, or hold Stop). The box follows the `stable` branch, which the owner moves forward by hand. If the new version does not start and stay up, the box goes back by itself and shows "Rolled back" once.
@@ -61,7 +61,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 
 - Calibration and the options-page services are not adapted. Wi-Fi setup exists only on the new screen (a box with no network makes its own Wi-Fi, and you pick your network from a phone); the classic screen has none. The owner has not yet checked it on a real box.
 - The Power button showing the Restart / Shut down confirm.
-- "Paper Moon" in menus and messages: they keep today's look. The paper look also has only one full-screen picture, a rose, in place of the art scenes.
+- "Paper Moon" has only one full-screen picture, a rose, in place of the art scenes.
 
 ## New screen: design intent
 
@@ -74,4 +74,4 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - The new screen is the default. The classic screen stays as a choice, for at least one release. The option `UI` chooses between them.
 - Full design: `plans/ui-engine/design/`. The design code decides pixels; the written spec decides behaviour.
 - "Paper Moon" is the chosen new look: a cut-paper stage with one lamp behind it. Its design is `plans/paper-engine/design/`. The points above describe today's look.
-- A box shows "Paper Moon" only when its owner switches it on (`tools/ui_look.py`); today's look stays the default. Switched on, it draws the date knobs' screen, the way to a show, the playing screen and the rose. The owner has not yet checked this on a real box.
+- A box shows "Paper Moon" only when its owner switches it on (`tools/ui_look.py`); today's look stays the default. Switched on, it draws the date knobs' screen, the way to a show, the playing screen, the rose, the menus and the messages. Its menu is shorter: ten rows, with Visuals, Wi-Fi, Info, Update, Restart and Shut down under Settings. The owner has not yet checked this on a real box.
