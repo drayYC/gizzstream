@@ -6,6 +6,8 @@ panel of conftest.py. So a run is the same every time, and two renderers can be 
 import ast
 import hashlib
 import importlib.util
+import json
+import logging
 import os
 import subprocess
 import sys
@@ -15,6 +17,7 @@ import pytest
 
 from timemachine.ui import display as display_mod
 from timemachine.ui import render as render_mod
+from timemachine.ui import settings as settings_mod
 from timemachine.ui import theme
 
 from . import test_artists_fixes, ui_samples
@@ -461,3 +464,244 @@ def test_r26_the_old_pin_allows_exactly_the_new_pictures():
     delivered = {f"papermoon/{p.relative_to(DESIGN / 'reference').as_posix()}" for p in (DESIGN / "reference").rglob("*.png")}
     assert len(delivered) == 123
     assert {name for name in test_artists_fixes.REDRAWN if name.startswith("papermoon/")} == delivered
+
+
+# --- the settings of the paper look ---------------------------------------------------------------------
+
+
+def ui_json(tmp_path, data=None):
+    """The path of a ui.json under tmp_path as HOME would have it; written when `data` is given."""
+    path = tmp_path / ".gizzstream" / "ui.json"
+    path.parent.mkdir(exist_ok=True)
+    if data is not None:
+        path.write_text(data if isinstance(data, str) else json.dumps(data))
+    return path
+
+
+def loaded_with_log(path, caplog):
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=settings_mod.logger.name):
+        loaded = settings_mod.load(path)
+    return loaded, [record.getMessage() for record in caplog.records]
+
+
+@pytest.mark.parametrize("data, look, lines", (
+    ({"look": "paper"}, "paper", 0), ({"look": "now"}, "now", 0), ({}, "now", 0),
+    ({"look": "Paper"}, "now", 1), ({"look": "paper "}, "now", 1), ({"look": True}, "now", 1),
+    ({"look": None}, "now", 1),
+))
+def test_r17_the_look_is_paper_only_for_that_exact_text(tmp_path, caplog, data, look, lines):
+    loaded, logged = loaded_with_log(ui_json(tmp_path, data), caplog)
+    assert loaded.look == look
+    assert len(logged) == lines and all("look" in line for line in logged)
+
+
+@pytest.mark.parametrize("data, fps, lines", (
+    ({}, 30, 0), ({"paper_fps": 1}, 1, 0), ({"paper_fps": 30}, 30, 0), ({"paper_fps": 12}, 12, 0),
+    ({"paper_fps": 0}, 30, 1), ({"paper_fps": 31}, 30, 1), ({"paper_fps": 20.5}, 30, 1), ({"paper_fps": True}, 30, 1),
+    ({"paper_fps": "20"}, 30, 1), ({"paper_fps": None}, 30, 1),
+))
+def test_r17_paper_fps_is_a_whole_number_from_1_to_30(tmp_path, caplog, data, fps, lines):
+    loaded, logged = loaded_with_log(ui_json(tmp_path, data), caplog)
+    assert loaded.paper_fps == fps and loaded.fps_cap == 20
+    assert len(logged) == lines and all("paper_fps" in line for line in logged)
+
+
+def saved(settings, path):
+    assert settings_mod.save(settings, path) is True
+    return json.loads(path.read_text())
+
+
+def paper_lines(data):
+    return {key: data[key] for key in ("look", "paper_fps") if key in data}
+
+
+def test_r17_a_save_with_no_file_writes_neither_line(tmp_path):
+    path = ui_json(tmp_path)
+    assert paper_lines(saved(settings_mod.Settings(look="paper", paper_fps=12), path)) == {}
+    assert "look" not in settings_mod.SETTING_KEYS and "paper_fps" not in settings_mod.SETTING_KEYS
+
+
+@pytest.mark.parametrize("lines", ({"look": "paper", "paper_fps": 24}, {"look": "Paper", "paper_fps": 99},
+                                   {"look": "now"}, {"paper_fps": None}))
+def test_r17_a_save_keeps_the_lines_as_written_also_after_a_toggle(tmp_path, lines):
+    path = ui_json(tmp_path, {**lines, "mine": 1})
+    loaded = settings_mod.load(path)
+    assert saved(loaded, path) == {**lines, "mine": 1}
+    loaded.visuals = False
+    assert saved(loaded, path) == {**lines, "mine": 1, "visuals": False}
+
+
+def test_r17_a_toggle_while_the_app_runs_does_not_undo_what_changed_on_disk(tmp_path):
+    path = ui_json(tmp_path, {"visuals": True})
+    running = settings_mod.load(path)
+    path.write_text(json.dumps({"visuals": True, "look": "paper", "paper_fps": 15}))  # added under the app
+    running.visuals = False
+    assert saved(running, path) == {"visuals": False, "look": "paper", "paper_fps": 15}
+    running = settings_mod.load(path)
+    path.write_text(json.dumps({"visuals": False}))  # and taken away again
+    running.tour = True
+    assert saved(running, path) == {"visuals": False, "tour": True}
+
+
+def test_r17_a_save_after_the_file_is_gone_keeps_the_lines_it_was_loaded_with(tmp_path):
+    path = ui_json(tmp_path, {"look": "paper", "paper_fps": 15})
+    loaded = settings_mod.load(path)
+    path.unlink()
+    assert saved(loaded, path) == {"look": "paper", "paper_fps": 15}
+
+
+def test_r17_a_file_broken_while_the_app_runs_is_set_aside_first(tmp_path):
+    path = ui_json(tmp_path, {"look": "paper"})
+    loaded = settings_mod.load(path)
+    path.write_text('{"look": "now",')
+    assert saved(loaded, path) == {"look": "paper"}
+    assert (path.parent / "ui.json.broken").read_text() == '{"look": "now",'
+
+
+# --- a band's gel -----------------------------------------------------------------------------------------
+
+GEL = [[255, 255, 255], [0, 0, 0], [1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12], [13, 14, 15]]
+
+
+def test_r18_a_good_gel_is_kept_and_changes_nothing_in_todays_look(tmp_path, caplog):
+    before = theme.band("Phish", {})
+    loaded, logged = loaded_with_log(ui_json(tmp_path, {"bands": {"Phish": {"gel": GEL}}}), caplog)
+    assert loaded.bands == {"Phish": {"gel": GEL}} and logged == []
+    assert theme.band("Phish", loaded.bands) == before
+
+
+@pytest.mark.parametrize("gel", (
+    GEL[:6], GEL + [GEL[0]], GEL[:6] + [[0, 0, 256]], GEL[:6] + [[0, -1, 0]], GEL[:6] + [[0, 1.0, 0]],
+    GEL[:6] + [[True, 0, 0]], GEL[:6] + [[0, 0]], "gel", None,
+))
+def test_r18_a_bad_gel_is_dropped_whole_and_the_other_fields_stay(tmp_path, caplog, gel):
+    loaded, logged = loaded_with_log(ui_json(tmp_path, {"bands": {"Phish": {"gel": gel, "name": "Osees"}}}), caplog)
+    assert loaded.bands == {"Phish": {"name": "Osees"}}
+    assert logged == ["ui.json: bands field Phish.gel is not valid; dropped"]
+
+
+def test_r18_the_settings_do_not_import_the_drawing_code():
+    assert "papermoon" not in Path(settings_mod.__file__).read_text(encoding="utf-8")
+
+
+# --- tools/ui_look.py -------------------------------------------------------------------------------------
+
+LOOK_TOOL = ROOT / "tools" / "ui_look.py"
+
+
+class FakeRestart:
+    """In place of subprocess.run: a test never restarts anything."""
+
+    def __init__(self, code=0, error=None):
+        self.code, self.error, self.calls = code, error, []
+
+    def __call__(self, command, check):
+        self.calls.append(command)
+        if self.error:
+            raise self.error
+        return subprocess.CompletedProcess(command, self.code)
+
+
+@pytest.fixture
+def look_tool(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    return load_file(LOOK_TOOL, "ui_look_under_test")
+
+
+def test_r24_paper_and_back_keeps_every_other_key_in_its_order(tmp_path, look_tool, capsys):
+    other = {"visuals": False, "zz": [1, {"a": "b"}], "look": "Paper", "brightness": "x"}
+    path = ui_json(tmp_path, other)
+    path.chmod(0o640)
+    run = FakeRestart()
+    assert look_tool.main(["paper"], run=run) == 0
+    assert list(json.loads(path.read_text()).items()) == list({**other, "look": "paper"}.items())
+    assert capsys.readouterr().out == "look: now -> paper\nrestarted\n"
+    assert look_tool.main(["paper", "--fps", "24"], run=run) == 0
+    assert json.loads(path.read_text()) == {**other, "look": "paper", "paper_fps": 24}
+    assert look_tool.main(["paper"], run=run) == 0  # without --fps the rate that is there stays
+    assert json.loads(path.read_text())["paper_fps"] == 24
+    capsys.readouterr()
+    assert look_tool.main(["now"], run=run) == 0
+    assert list(json.loads(path.read_text())) == ["visuals", "zz", "brightness"]
+    assert capsys.readouterr().out == "look: paper -> now\nrestarted\n"
+    assert run.calls == [look_tool.RESTART] * 4
+    assert path.stat().st_mode & 0o777 == 0o640
+    assert [p.name for p in path.parent.iterdir()] == ["ui.json"]
+
+
+def test_r24_with_no_file_paper_makes_one_and_now_does_not(tmp_path, look_tool, capsys):
+    path = tmp_path / ".gizzstream" / "ui.json"
+    assert look_tool.main(["now", "--no-restart"], run=FakeRestart()) == 0
+    assert not path.parent.exists()
+    assert look_tool.main(["paper", "--fps", "1", "--no-restart"], run=FakeRestart()) == 0
+    assert json.loads(path.read_text()) == {"look": "paper", "paper_fps": 1}
+    assert capsys.readouterr().out.splitlines()[-2:] == [
+        "look: now -> paper", "not restarted; the new look starts at the next restart"]
+
+
+def test_r24_a_linked_file_stays_a_link(tmp_path, look_tool):
+    real = tmp_path / "mine.json"
+    real.write_text("{}")
+    path = ui_json(tmp_path)
+    path.symlink_to(real)
+    assert look_tool.main(["paper", "--no-restart"]) == 0
+    assert path.is_symlink() and json.loads(real.read_text()) == {"look": "paper"}
+
+
+@pytest.mark.parametrize("text", ("{not json", "[1, 2]", "", "null", b"\xff\xfe\x00"))
+def test_r24_a_broken_file_is_left_as_it_is(tmp_path, look_tool, capsys, text):
+    path = ui_json(tmp_path)
+    data = text if isinstance(text, bytes) else text.encode()
+    path.write_bytes(data)
+    run = FakeRestart()
+    assert look_tool.main(["paper"], run=run) == 2
+    assert path.read_bytes() == data and run.calls == []
+    assert "nothing was changed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", ([], ["gizz"], ["paper", "--fps", "0"], ["paper", "--fps", "31"],
+                                  ["paper", "--fps", "20.5"], ["paper", "--fps"], ["now", "--fps", "20"]))
+def test_r24_bad_arguments_write_nothing(tmp_path, look_tool, argv):
+    path = ui_json(tmp_path, '{"look": "paper"}')
+    run = FakeRestart()
+    assert look_tool.main(argv, run=run) == 2
+    assert path.read_text() == '{"look": "paper"}' and run.calls == []
+
+
+@pytest.mark.parametrize("fails", ("open", "replace"))
+def test_r24_a_file_it_cannot_read_or_write_is_left_as_it_is(tmp_path, monkeypatch, look_tool, capsys, fails):
+    path = ui_json(tmp_path, "{}")
+    run = FakeRestart()
+
+    def deny(*args, **kwargs):
+        raise PermissionError(13, "no")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(*(("builtins.open",) if fails == "open" else (os, "replace")), deny)
+        assert look_tool.main(["paper"], run=run) == 2
+    assert path.read_text() == "{}" and run.calls == []
+    assert [p.name for p in path.parent.iterdir()] == ["ui.json"]
+    assert "nothing was changed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("run", (FakeRestart(code=1), FakeRestart(error=FileNotFoundError())))
+def test_r24_a_refused_restart_exits_1_with_the_file_written(tmp_path, look_tool, capsys, run):
+    assert look_tool.main(["paper"], run=run) == 1
+    assert json.loads(ui_json(tmp_path).read_text()) == {"look": "paper"}
+    assert "install_service.sh" in capsys.readouterr().err
+
+
+def test_r24_the_restart_is_the_one_of_ui_switch(look_tool):
+    assert look_tool.RESTART == load_file(ROOT / "tools" / "ui_switch.py", "ui_switch_for_ui_look").RESTART
+
+
+def test_r24_the_tool_imports_the_standard_library_only():
+    names = set()
+    for node in ast.walk(ast.parse(LOOK_TOOL.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0
+            names.add(node.module.split(".")[0])
+    assert names <= set(sys.stdlib_module_names)
