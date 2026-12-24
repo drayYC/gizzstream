@@ -7,14 +7,24 @@ only post, emit a command for a worker to run, or change a level. `docs/UI.md` (
 from collections import namedtuple
 
 from . import theme
+from .anim import Row
 from .screens import RowView
 
 SKIPPED_KINDS = ("muted", "searching")  # rows the knob steps over; a Select press on them does nothing
-LEVELS = ("menu", "artist", "speaker", "confirm", "info", "update", "switching", "power", "thisday", "volume", "favorites")
+LEVELS = ("menu", "settings", "artist", "speaker", "confirm", "info", "update", "switching", "power", "thisday", "volume",
+          "favorites")
 # The S10 rows in order: (name, action). The action names the Controller handler that a press runs.
 MAIN = (("ARTIST", "artist"), ("SPEAKER", "speaker"), ("RANDOM SHOW", "random"), ("FAVORITES", "favorites"),
         ("THIS DAY", "thisday"), ("TOUR MODE", "tour"), ("TAPES", "tapes"), ("VISUALS", "visuals"), ("VOLUME", "volume"), ("INFO", "info"),
         ("WI-FI", "wifi"), ("UPDATE", "update"), ("RESTART", "restart"), ("SHUT DOWN", "shutdown"), ("BACK", "back"))
+# The rows of the paper look's two levels, in the same form. The order, and which level holds a row, are here only.
+PAPER_MENU = {
+    "menu": (("Random show", "random"), ("This day", "thisday"), ("Favorites", "favorites"), ("Artist", "artist"),
+             ("Tapes", "tapes"), ("Speaker", "speaker"), ("Volume", "volume"), ("Tour mode", "tour"),
+             ("Settings", "settings"), ("Back", "back")),
+    "settings": (("Visuals", "visuals"), ("Wi-Fi", "wifi"), ("Info", "info"), ("Update", "update"),
+                 ("Restart", "restart"), ("Shut down", "shutdown"), ("Back", "back")),
+}
 CONFIRMS = {  # what -> (title, question, note, yes)
     "restart": ("Restart", "Restart?", "Back in about a minute.", "Restart"),
     "shutdown": ("Shut down", "Shut down?", "The music will stop.", "Shut down"),
@@ -57,6 +67,51 @@ def favorites_value(count):
     return f"{count} show" + ("" if count == 1 else "s")
 
 
+def parent(action, paper):
+    """The level that holds the row of `action`. Today's look has the one; "back" is in both, so it has no parent."""
+    if paper:
+        for level, rows in PAPER_MENU.items():
+            if any(held == action for _, held in rows):
+                return level
+    return "menu"
+
+
+def level_actions(level, paper, favorites=True):
+    """The (name, action) pairs of a level in the order of its rows, so a press can go by place. Without
+    `favorites` there is no row for them, as in the rows."""
+    rows = PAPER_MENU[level] if paper else MAIN
+    return tuple(pair for pair in rows if favorites or pair[1] != "favorites")
+
+
+def _muted(count, today_count, jack):
+    """The rows the knob steps over: the same in both looks."""
+    return {"tapes": count < 2, "thisday": today_count == 0, "volume": not jack}
+
+
+def paper_rows(menu_level, band, speaker, count, iso, visuals, *, today, today_count, tour, jack, level,
+               favorites=None, foreign=False):
+    """The rows of "menu" or "settings" in the paper look as `Row`s; the facts are those of `main_rows`."""
+    values = {
+        "random": "Surprise me", "thisday": this_day_value(*today, today_count),
+        "favorites": None if favorites is None else favorites_value(favorites), "artist": band,
+        "tapes": "Not for this favorite" if foreign else tapes_value(count, iso), "speaker": speaker,
+        "volume": volume_value(jack, level), "tour": "On: play the next show" if tour else "Off: stop at the end",
+        "settings": "Wi-Fi, update, power", "back": "Back to the music" if menu_level == "menu" else "",
+        "visuals": "Full-screen art: " + ("on" if visuals else "off"), "wifi": "Set up a network",
+        "info": "Address and version", "update": "Get the latest version", "restart": "Back in about a minute",
+        "shutdown": "Turn off safely",
+    }
+    muted = _muted(count, today_count, jack)
+    return tuple(Row((action,), name, values[action], "dim" if muted.get(action) else "")
+                 for name, action in level_actions(menu_level, True, favorites is not None))
+
+
+def row_view(row):
+    """A menu `Row` as the knob and today's drawing take it."""
+    kind = "back" if row.key == ("back",) else "muted" if row.flags == "dim" else "item"
+    return RowView(row.name, row.value, kind)
+
+
 def main_rows(band, speaker, count, iso, visuals, *, today, today_count, tour, jack, level, favorites=None,
               foreign=False):
     """The rows of S10 with their values. `today` is (month, day). `favorites` is how many shows are saved, or
@@ -72,7 +127,7 @@ def main_rows(band, speaker, count, iso, visuals, *, today, today_count, tour, j
         "WI-FI": "Set up a network", "UPDATE": "Get the latest version", "RESTART": "Restart the Time Machine",
         "SHUT DOWN": "Turn off safely", "BACK": "Back to the music",
     }
-    muted = {"tapes": count < 2, "thisday": today_count == 0, "volume": not jack}
+    muted = _muted(count, today_count, jack)
     rows = []
     for name, action in MAIN:
         if values[name] is None:

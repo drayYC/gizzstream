@@ -1199,9 +1199,11 @@ def test_r1_both_looks_post_the_same_requests():
 
     def said(request):
         names = getattr(request, "__slots__", None) or [field.name for field in dataclasses.fields(request)]
-        # `pre` and `warm` are what was made ahead for today's look; a Static's function is new each time
+        # `pre` and `warm` are what was made ahead for today's look; a Static's function is new each time; `data`
+        # is what only the paper look is told; and the paper look has its own menu, so that picture is its own
+        menu = getattr(request, "name", None) == "Menu"
         return type(request), [(name, request.draw().tobytes() if name == "draw" else getattr(request, name))
-                               for name in names if name not in ("pre", "warm")]
+                               for name in names if name not in ("pre", "warm", "data") and not (menu and name == "draw")]
 
     assert [said(r) for r in posted["paper"]] == [said(r) for r in posted["now"]]
     now = posted["now"]

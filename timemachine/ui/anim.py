@@ -118,6 +118,39 @@ def _frame(make, panel):
     return Frame(make, panel=panel) if panel is not None else Frame(make())
 
 
+@dataclass(frozen=True)
+class Row:
+    """One row of a list, as what it says: plain values only, so a request carries no drawing code."""
+
+    key: tuple  # which row it is while the list is rebuilt: ("back",), ("room", name, n), ("fav", band, iso)
+    name: str
+    value: object = ""  # a text, or (stars, text)
+    flags: str = ""  # "", "on" (in use) or "dim" (cannot be chosen)
+    look: object = None  # (collection, screen name, (month, day, year) or None, (first, last) or None)
+    part: object = None  # how much of a favorite's copy is here, 0.0 to 1.0; None: whole, or not a favorite
+    venue: object = None  # the raw venue line of a dated row, or None when it has none or it is not read
+
+
+@dataclass(frozen=True)
+class ListData:
+    """What a list or a question says: `level` is the level's name, "tapes" or "bands"."""
+
+    level: str
+    rows: tuple
+    sel: int
+    title: str = ""  # the question and its note
+    small: str = ""
+
+
+@dataclass(frozen=True)
+class Said:
+    """What a message, Volume, Info or the Wi-Fi code says: its kind and the names that kind needs."""
+
+    kind: str
+    names: tuple = ()
+    look: object = None
+
+
 class _StaticRun:
     rate = 20.0
     length = 1
@@ -137,6 +170,8 @@ class Static:
     draw: object
     # What a save notice says, for a look that draws it itself: the words inside `draw` cannot be read back
     about: object = field(default=None, compare=False, repr=False)
+    # What the picture says (`ListData`, `Said`), for a look that draws it itself; None in today's look
+    data: object = field(default=None, compare=False, repr=False)
     after = None
 
     def start(self, shared):
@@ -313,6 +348,7 @@ class Boot:
     status: str = "Connecting to Wi-Fi"
     sub: str = "This can take a minute"
     collection: object = None
+    data: object = field(default=None, compare=False, repr=False)  # as `Static.data`
     name = "Boot"
     after = None
 
@@ -466,6 +502,8 @@ class RandomTrip:
 
     show: object
     years: tuple
+    # A favorite was drawn: the paper look says so in flight. The same trip either way, so out of comparisons
+    favorite: bool = field(default=False, compare=False)
     name = "RandomTrip"
     keeps = (TUNNEL,)
 
@@ -901,6 +939,7 @@ class ListMenu:
     sel: int
     acc: tuple
     current: object = None
+    data: object = field(default=None, compare=False, repr=False)  # as `Static.data`
     name = "ListMenu"
     after = None
 

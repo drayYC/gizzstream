@@ -268,7 +268,7 @@ class App:
                                      pre_for=None if self._paper else self.pre_for, artists_of=self.artists_of,
                                      pre_ahead=None if self._paper else self.pre_ahead, tape_rows=self.tape_rows,
                                      warm_for=None if self._paper else self.warm_scene,
-                                     facts_known=lambda iso: iso in self._facts)
+                                     facts_known=lambda iso: iso in self._facts, paper=self._paper)
         self.favorites = favorites
         if favorites is not None:
             favorites.attach(self._post)
