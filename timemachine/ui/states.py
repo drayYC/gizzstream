@@ -1853,8 +1853,15 @@ class Controller:
         self._search_start()
         rows = self._level_rows("speaker")
         self.menus.sel["speaker"] = next((i for i, r in enumerate(rows) if r.text.upper() == self.speaker.upper()), 0)
+        if self._paper:
+            self.menus.sel["speaker"] = 0  # no room is found yet: a row whose text is the output's is one of the box's
         self._enter("speaker")
         self._post_level("speaker")
+
+    def _speaker_keys(self):
+        """What each row of the Speaker list stands for, in the order of its views: a room may be called like a row
+        of the box's own, and two rooms may share a name."""
+        return [row.key for row in menus.speaker_data(self.rooms, self._searching, self.speaker, 0).rows]
 
     def _search_start(self):
         """A new search: its number is the only one whose rooms are taken. The search runs on ui-menu."""
@@ -1871,11 +1878,15 @@ class Controller:
         if self.state == "speaker":
             rows = self._level_rows("speaker")
             keep = rows[min(self.menus.at("speaker"), len(rows) - 1)].text
+            key = self._speaker_keys()[min(self.menus.at("speaker"), len(rows) - 1)] if self._paper else None
         self.rooms, self._searching = tuple(names), not done
         if self.state != "speaker":
             return
         rows = self._level_rows("speaker")
         at = next((i for i, r in enumerate(rows) if r.text == keep and r.kind not in menus.SKIPPED_KINDS), None)
+        if self._paper:
+            at = next((i for i, held in enumerate(self._speaker_keys())
+                       if held == key and rows[i].kind not in menus.SKIPPED_KINDS), None)
         if at is None:
             at = menus.next_row(rows, min(self.menus.at("speaker"), len(rows) - 1), -1)
         self.menus.sel["speaker"] = at
@@ -2051,6 +2062,8 @@ class Controller:
             self._menu_back(e, now)
         elif row.kind in menus.SKIPPED_KINDS:
             return
+        elif self._paper:
+            self._paper_speaker_choose(row, e, now)
         elif row.text == "SEARCH AGAIN":
             self._search_start()
             self.menus.sel["speaker"] = 0
@@ -2060,11 +2073,26 @@ class Controller:
         else:
             self._speaker_switch(row)
 
+    def _paper_speaker_choose(self, row, e, now):
+        """SELECT on `row` by what it stands for. The jack is "", and no room's name is."""
+        key = self._speaker_keys()[self.menus.at("speaker")]
+        used = "" if self.speaker == "This box" else self.speaker
+        if key == ("search",):
+            self._search_start()
+            self.menus.sel["speaker"] = 0
+            self._post_level("speaker")
+        elif (key[1] if key[0] == "room" else "").upper() == used.upper():
+            self._menu_close(e, now)
+        else:
+            self._speaker_switch(row)
+
     def _speaker_switch(self, row):
         """Another output: S16 stays, the row shows LOOKING and no control does anything until `on_switched`. The
         player gets where the show is now, because the old player is stopped first and loses it."""
         self._give_up_tour()
         target = "" if row.text == "THIS BOX" else row.text
+        if self._paper:
+            target = "" if self.menus.at("speaker") == 0 else row.text  # the box's own row is the first
         self._switch = target
         self._emit("switch", target, self.track, self._pos, self.play_state)
         sel = self.menus.at("speaker")

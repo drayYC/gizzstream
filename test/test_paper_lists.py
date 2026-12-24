@@ -3,8 +3,10 @@
 A test is named `test_r<n>_...`. The clock is made up, and the controller is driven by hand through `MenuRig`: no
 thread and no sleep. A rig is in today's look unless it is made by `paper_rig`.
 """
+import collections
 import dataclasses
 import datetime
+import gc
 import importlib
 import json
 import logging
@@ -36,9 +38,9 @@ from . import ui_samples
 from .test_favorites import EMPTY_ISO, ROW_GD, ROW_HERE, ROW_KG, fav_rig
 from .test_paper_engine import (BAR_ROWS, BAR_TEXT, Stepped, dithered, levels,
                                 no_ui_thread_left)  # noqa: F401  the guard runs for every test here
-from .test_paper_stage import (BAND, DESIGN, FIRST, Box, Paper, ScenesReady, box_on_dial, boxes_of, give, landed_box,
-                               look, made, on_panel, open_rose, pick, playing_desk, posted, recorded, right_show,
-                               rose_on, same, shows, unslept)  # noqa: F401  `unslept` is a fixture
+from .test_paper_stage import (BAND, DESIGN, FIRST, Box, Desk, Paper, ScenesReady, box_on_dial, boxes_of, give,
+                               landed_box, look, made, on_panel, open_rose, pick, playing_desk, posted, recorded,
+                               right_show, rose_on, same, shows, unslept)  # noqa: F401  `unslept` is a fixture
 from .test_ui_app import make_app, open_dial
 from .ui_fakes import MENU_TWO, AppClock, MenuRig, RecordingRenderer, menu_snapshot
 
@@ -3077,3 +3079,308 @@ def test_r4_a_row_that_becomes_muted_under_the_cursor_does_nothing_and_is_left_b
         rig.ctl.menus.sel["menu"] = at
         rig.turn("day", direction=direction)
         assert (rig.ctl.menus.at("menu"), rig.last.data.sel) == (to, to)
+
+
+# --- the Speaker list: a room is told from the box's own rows by its place --------------------------------------------
+
+
+def speaker_list(speaker="This box"):
+    """The Speaker list on a box that plays on `speaker`, the search for rooms still running."""
+    rig = on_origin("playing")
+    rig.ctl.speaker = speaker
+    open_row(rig, "speaker")
+    return rig
+
+
+def found(rig, *rooms, done=False):
+    rig.ctl.on_rooms(rig.ctl._search, rooms, done)
+
+
+def lit(rig):
+    """The key of the highlighted row."""
+    data = rig.last.data
+    return data.rows[data.sel].key
+
+
+@pytest.mark.parametrize("key, before, after", [
+    (("room", "THIS BOX", 1), ("THIS BOX",), ("THIS BOX", "Office")),
+    (("room", "Den", 2), ("Den", "Den"), ("Den", "Den", "Office")),
+    (("back",), (), ("BACK",)),
+])
+def test_r10_rooms_that_arrive_leave_the_highlight_on_its_row_whatever_the_rooms_are_called(key, before, after):
+    rig = speaker_list()
+    found(rig, *before)
+    turn_to(rig, [row.key for row in rig.last.data.rows].index(key))
+    found(rig, *after)
+    assert lit(rig) == key
+    found(rig, *after, done=True)
+    assert lit(rig) == key
+
+
+@pytest.mark.parametrize("speaker, room, key, target", [
+    ("This box", "THIS BOX", ("room", "THIS BOX", 1), "THIS BOX"),
+    ("Den", "THIS BOX", ("room", "THIS BOX", 1), "THIS BOX"),
+    ("This box", "SEARCH AGAIN", ("room", "SEARCH AGAIN", 1), "SEARCH AGAIN"),
+    ("THIS BOX", "THIS BOX", ("box",), ""),
+])
+def test_r10_select_takes_the_row_at_its_place_whatever_the_rooms_are_called(speaker, room, key, target):
+    rig = speaker_list(speaker)
+    found(rig, room)
+    turn_to(rig, [row.key for row in rig.last.data.rows].index(key))
+    rig.commands()
+    rig.press("select")
+    assert rig.ctl.state == "switching"
+    assert [c[:2] for c in rig.commands()] == [("switch", target)]
+    assert lit(rig) == key and rig.last.data.rows[rig.last.data.sel].name == "Looking..."
+
+
+def test_r10_the_room_in_use_closes_the_list_and_the_own_search_again_searches():
+    rig = speaker_list("BACK")
+    found(rig, "BACK", done=True)
+    turn_to(rig, 1)
+    rig.press("select")
+    assert rig.ctl.state == "playing"
+    rig = speaker_list()
+    found(rig, "SEARCH AGAIN", done=True)
+    turn_to(rig, 2)
+    rig.commands()
+    rig.press("select")
+    assert [c[0] for c in rig.commands()] == ["discover"] and rig.ctl.state == "speaker"
+
+
+@pytest.mark.parametrize("speaker", ["Back", "Looking", "This box", "Den"])
+def test_r10_the_speaker_list_opens_on_no_row_of_the_boxs_own_for_a_room_of_that_name(speaker):
+    """No room is found yet: the highlight is at the top, and not on a row that shares the room's name."""
+    assert lit(speaker_list(speaker)) == ("box",)
+
+
+# --- long lists ------------------------------------------------------------------------------------------------------
+
+
+class Band:
+    """The part of one list, given each request and drawn 30 times a second, with no renderer around it."""
+
+    def __init__(self, request):
+        self.now = 1000.0
+        self.part = paper_lists.ListPart(paper_lists.home(), SimpleNamespace(kind="list", request=request))
+
+    def post(self, request):
+        self.part.post(SimpleNamespace(kind="list", request=request))
+
+    def picture(self):
+        self.now += 1 / 30
+        image = self.part.picture(self.now)
+        assert image.shape == (128, 160, 3) and image.std() > 0
+        return self.part.at
+
+    def settle(self):
+        """Where the highlight was at each picture until it lay still."""
+        seen = [self.picture()]
+        while not self.part.still:
+            assert len(seen) < 60
+            seen.append(self.picture())
+        return seen
+
+
+def many_artists():
+    rig = on_origin("playing")
+    rig.ctl.installed, rig.ctl.chosen = CODES, ("GratefulDead",)
+    open_row(rig, "artist")
+    return rig
+
+
+def favorites_rig(rows):
+    """The Favorites list from the Dial on a date with no show: no row for a show of its own."""
+    rig = fav_rig("dial", rows=rows, extra={"paper": True})
+    rig.go_to(EMPTY_ISO)
+    open_row(rig, "favorites")
+    return rig
+
+
+def many_favorites():
+    return favorites_rig(tuple(kept(f"19{60 + i}-05-08", "Barton Hall, Ithaca, NY") for i in range(40)))
+
+
+def many_tapes():
+    rig = on_origin("playing")
+    ids = tuple(f"gd1977.{i}.sbd" for i in range(60))
+    rig.ctl.tapes_of, rig.ctl.tape_rows = lambda iso: ids, lambda iso: ((showdata.SBD, 4.0, 3),) * 60
+    open_row(rig, "tapes")
+    return rig
+
+
+# name -> (the list, its rows)
+LONG = {"26 artists": (many_artists, 28), "40 favorites": (many_favorites, 42), "60 tapes": (many_tapes, 61)}
+
+
+@pytest.mark.parametrize("name", LONG)
+def test_r12_forty_clicks_one_by_one_and_at_once_end_on_the_controllers_row(name):
+    make, rows = LONG[name]
+    rig = make()
+    turn_to(rig, 0)
+    assert len(rig.last.data.rows) == rows
+    band, seen = Band(rig.last), [0.0]
+    for click in range(1, 41):
+        rig.turn("day")
+        assert rig.last.data.sel == min(click, rows - 1)
+        band.post(rig.last)
+        seen.append(band.picture())
+        assert seen[-1] <= rig.last.data.sel
+    end = rig.last.data.sel
+    seen += band.settle()
+    assert seen == sorted(seen) and seen[-1] == end
+    for click in range(40):  # all of them before the next picture
+        rig.turn("day", direction=-1)
+        band.post(rig.last)
+    home = rig.last.data.sel
+    assert home == max(end - 40, 0)
+    back = band.settle()
+    assert home < back[0] < end  # it rolls there and does not jump
+    assert back == sorted(back, reverse=True) and back[-1] == home
+
+
+def test_r12_forty_turns_in_one_round_put_the_last_row_on_the_panel():
+    rig = many_tapes()
+    stage = on_stage(rig.last)
+    for _ in range(40):
+        rig.turn("day")
+        stage.front.post(rig.last, knob=True)
+    stage.run(1.0)
+    assert rig.last.data.sel == stage.scene.part.at == 40
+    shows(stage.g, the_apps_own(rig.last.data))
+    assert not stage.g.problems
+
+
+def test_r12_a_date_of_one_tape_has_no_list_to_open_and_its_list_would_draw():
+    rig = on_origin("playing")
+    rig.ctl.tapes_of = lambda iso: ("gd1977.1.sbd",)
+    open_row(rig, "tapes")
+    assert rig.ctl.state == "menu"
+    data = menus.tapes_data(("gd1977.1.sbd",), None, 0, 0)
+    assert [row.name for row in data.rows][1:] == ["Back"]
+    band = Band(Static("Tapes", lambda: None, data=data))
+    band.picture()
+    band.post(Static("Tapes", lambda: None, data=dataclasses.replace(data, sel=1)))
+    assert band.settle()[-1] == 1.0
+
+
+# --- lists that change while they are open, and lists with nothing in them --------------------------------------------
+
+
+def test_r10_rooms_that_arrive_while_the_knob_turns_keep_the_row_and_the_roll_goes_on():
+    rig = speaker_list()
+    band = Band(rig.last)
+    turn_to(rig, len(rig.last.data.rows) - 1)  # Back, under Looking
+    band.post(rig.last)
+    left = rig.last.data.sel - band.picture()
+    assert left > 0
+    for rooms in (("Den",), ("Den", "Office", "Attic")):
+        found(rig, *rooms)
+        band.post(rig.last)
+        sel = rig.last.data.sel
+        assert lit(rig) == ("back",) and sel == len(rooms) + 2
+        now_left = sel - band.picture()
+        assert 0 <= now_left < left  # the rows moved under it, and it goes on from the same place among them
+        left = now_left
+    rig.turn("day", direction=-1)
+    band.post(rig.last)
+    found(rig, "Den", "Office", "Attic", done=True)  # Looking gives way to Search again, the row it turned to
+    band.post(rig.last)
+    assert band.settle()[-1] == rig.last.data.sel and lit(rig) != ("looking",)
+
+
+SHOWS = tuple(kept(f"19{70 + i}-05-08", "Barton Hall, Ithaca, NY", "saving" if i == 2 else "saved", 40 if i == 2 else 0)
+              for i in range(4))
+NEWER = kept("1989-07-04", "Rich Stadium, Orchard Park, NY")
+DONE = tuple(f._replace(state="saved", pct=0) for f in SHOWS)
+
+
+@pytest.mark.parametrize("new, on", [
+    (DONE, SHOWS[2]),  # its copy finishes
+    ((NEWER, *SHOWS), SHOWS[2]),  # one is added above it
+    (SHOWS[1:], SHOWS[2]),  # one above it goes
+    (SHOWS[:2] + SHOWS[3:], SHOWS[3]),  # it goes: the one that moves into its place
+    (SHOWS[:2], None),  # it goes with all after it: Back
+    ((), None),
+])
+def test_r10_favorites_that_change_while_the_list_is_open_keep_the_row_or_its_neighbour(new, on):
+    rig = favorites_rig(SHOWS)
+    turn_to(rig, [row.key for row in rig.last.data.rows].index(("fav", SHOWS[2].band, SHOWS[2].iso)))
+    band = Band(rig.last)
+    band.picture()
+    rig.clock.advance(states.LIST_EVERY)
+    rig.ctl.on_favorites(new)
+    assert lit(rig) == (("back",) if on is None else ("fav", on.band, on.iso))
+    band.post(rig.last)
+    seen = band.settle()
+    assert seen[-1] == rig.last.data.sel
+    assert all(0 <= at <= len(rig.last.data.rows) - 1 for at in seen)
+    if on == SHOWS[2]:
+        assert seen == [float(rig.last.data.sel)]  # the same entry: nothing is seen to move
+    if not new:
+        assert [row.name for row in rig.last.data.rows] == ["Back"]
+        rig.press("select")
+        assert rig.ctl.state == "menu"
+
+
+def test_r11_a_this_day_whose_shows_are_gone_is_only_back_and_can_be_left():
+    rig = on_origin("playing", today=SHOW_DAY)
+    open_row(rig, "thisday")
+    rig.ctl._this_day = ()
+    rig.ctl.on_facts(MENU_TWO)
+    assert [row.name for row in rig.last.data.rows] == ["Back"]
+    Band(rig.last).picture()
+    posts = len(rig.renderer.requests())
+    rig.turn("day")
+    rig.turn("day", direction=-1)
+    assert len(rig.renderer.requests()) == posts
+    rig.press("select")
+    assert (rig.ctl.state, row_under_cursor(rig)) == ("menu", "This day")
+
+
+def test_r11_a_speaker_list_with_no_sonos_says_so_and_can_be_left():
+    rig = speaker_list()
+    found(rig, done=True)
+    assert [row.name for row in rig.last.data.rows] == ["This box", "No Sonos found", "Search again", "Back"]
+    Band(rig.last).picture()
+    rig.turn("day")
+    assert lit(rig) == ("search",)  # the row that only says so is stepped over
+    rig.turn("day")
+    rig.press("select")
+    assert (rig.ctl.state, row_under_cursor(rig)) == ("menu", "Speaker")
+
+
+# --- memory ----------------------------------------------------------------------------------------------------------
+
+
+def held():
+    """How many of the app's own objects are alive, by their class."""
+    gc.collect()
+    return collections.Counter(type(o).__name__ for o in gc.get_objects()
+                               if str(type(o).__module__).startswith("timemachine.ui"))
+
+
+def test_r32_500_openings_of_menus_over_a_screen_leave_nothing_more_behind():
+    day = on_origin("playing", today=SHOW_DAY)
+    open_row(day, "thisday")
+    lists_ = [at_level("menu").last, many_artists().last, day.last, favorites_at(1, KEPT)]
+    desk, screen = Desk(), Spin(G)
+    desk.post(screen)
+    desk.picture()
+
+    def open_and_close(times):
+        for i in range(times):
+            message = paper.Message("list", lists_[i % len(lists_)], "list", desk.now, "")
+            desk.scene.put(message)
+            desk.scene.take(message)
+            desk.picture()
+            assert desk.scene.part.kind == "list"
+            desk.post(screen)
+            assert desk.scene.under is None
+
+    open_and_close(len(lists_) * 2)
+    before = held()
+    open_and_close(500)
+    after = held()
+    assert before["Night"] > 0
+    assert after == before, (after - before, before - after)
