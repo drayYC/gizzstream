@@ -72,6 +72,7 @@ LANDING_LATE = 5.0  # seconds the flight waits at most for that stage, once the 
 # Seconds of Playing before the Dial and the art are made ahead: a box that is being worked leaves Playing again before
 AHEAD = 1.2
 ART_FROM = 6.0  # a scene's own time when it comes on: at 0 the rose has hardly opened
+SLOW_LIMIT = 3  # scenes left out as too slow that turn the full-screen art off until the next start
 FROM_MOON = record.MX, record.MY, record.MR  # where the record opens the art from Playing: its middle and size
 FROM_MIDDLE = core.W / 2, core.H / 2, 8.0  # and where it opens one scene onto the next
 NO_CHOICE = anim.Art(0, (0, 0), ("rose",))  # for a show that no request has said a choice of scenes for
@@ -130,8 +131,9 @@ def _first_dial(make):
 
 def _bloom(name, view, stops=None):
     """The scene `name` of the song of `view`, and its first picture, which the record opens onto. It has a Night
-    of its own: the one on stage changes while it plays, and some scenes keep reading theirs."""
-    scene = program.make(name, Night(view), stops)
+    of its own: the one on stage changes while it plays, and some scenes keep reading theirs. `stops(view)` gives
+    the stops of the drive, read now; without it the drive has this show alone."""
+    scene = program.make(name, Night(view), stops(view) if name == "drive" and stops else None)
     return scene, scene.draw(ART_FROM)
 
 
@@ -200,9 +202,11 @@ class Job:
 
     The scene looks at `finished` and never waits for it; then `result` is what `make` returned, unless `failed`.
     A job `put_off` before it began makes nothing and ends like any other; on one that has begun it has no effect.
+    So does a job whose `off` says, as it is about to begin, that what it makes may not be made.
     """
 
     view = None  # no text frames are wanted from it
+    off = None
 
     def __init__(self, kind, make):
         self.kind, self._make = kind, make
@@ -217,7 +221,8 @@ class Job:
 
     def build(self, i, ctx):
         self._made = True
-        if self.put_off:  # read here only: from here on the job runs to its end and keeps its result
+        # Read here only: from here on the job runs to its end and keeps its result
+        if self.put_off or (self.off is not None and self.off()):
             return
         # In this order: the scene cancels and then looks at `begun`, so neither can miss the other
         self.begun = True
@@ -747,6 +752,11 @@ class ArtPart(Part):
     def cancel(self):
         self.under.cancel()
 
+    @property
+    def shown(self):
+        """The name of the scene on screen, or None."""
+        return None if self.rose is None else self._key[0]
+
     def back(self, message):
         """Back from under a cover: a scene that was on its show, or coming, is there again, open and with no record.
         Its clock starts with the first picture, and a song that changed meanwhile raises no name. One that was
@@ -822,7 +832,8 @@ class ArtPart(Part):
                 self.scene.fail(self._key[0])
                 raise
             self._reached = 1.0
-            self.watch = self.rose
+            # one that is left out as too slow is not timed again while it waits for the next
+            self.watch = None if self.scene.left_out(self._key[0]) else self.rose
         self.moving = opening or self.away
         self._plain = image
         song = st.v.n, st.v.track
@@ -853,9 +864,11 @@ class ArtPart(Part):
 class Scene:
     """What is on screen, and the queue of what was posted. `put` is for `ui-app`, all else for `ui-renderer`."""
 
-    def __init__(self, builder, clock, today, visuals=lambda: True):
+    def __init__(self, builder, clock, today, visuals=lambda: True, stops=None):
         self.builder, self.clock, self.today = builder, clock, today
         self.visuals = visuals  # whether the full-screen art is on: with it off no scene is made
+        self._stops = stops  # for the drive, see `_bloom`
+        self._out = set()  # the names of the scenes that were too slow, for every show until the next start
         # Made ahead for one show: the Dial that a knob would open, and the scenes of the art
         self._of = None
         self._dial_job = None
@@ -1015,14 +1028,17 @@ class Scene:
     def next_for(self, night, shown, changing=False):
         """With the art on and `shown` on screen: ((name, song number), (scene, its first picture)) of the scene
         that is to take its place, once that is made. It is asked for until then; with none to come, the next
-        song's is, but not while the record is `changing` one scene for the other."""
+        song's is, but not while the record is `changing` one scene for the other. With the art off, None: the
+        scene on screen stays."""
         self._harvest()
+        if self._art_off():
+            return None
         choice, name = self._choice, shown[0]
         names = choice.names + choice.spare
         if choice.step != self._step:  # a step of the show: pick anew, never the scene that is on
             self._step, self._pick_part = choice.step, choice.part
             self._pick = self._first_of(names, name) or name
-        elif self._pick in self._failed:
+        elif self._barred(self._pick):
             self._pick = self._first_of(names, name) or name
         if self._pick != name:
             self._target = self._pick, self._pick_part[0]
@@ -1042,16 +1058,41 @@ class Scene:
     def fail(self, name):
         """The scene `name` could not be made or drawn: it is not tried again for this show."""
         self._failed.add(name)
+        self._forget(name)
+
+    def slow(self, fps):
+        """The scene on screen is drawn too slowly: it is left out for every show until the next start, and stays
+        on until another is made. True when so many are out that the art is over."""
+        part = self.part
+        name = part.shown if isinstance(part, ArtPart) else None
+        if name is not None and name not in self._out:
+            self._out.add(name)
+            self._forget(name)
+            LOG.info("paper: %s left out, %.1f a second", name, fps)
+        return len(self._out) >= SLOW_LIMIT
+
+    def left_out(self, name):
+        """The scene `name` was too slow."""
+        return name in self._out
+
+    def _art_off(self):
+        """No scene is to be asked for or made. Also called on `ui-prebuild`: it only reads."""
+        return not self.visuals() or len(self._out) >= SLOW_LIMIT
+
+    def _forget(self, name):
         for key in [key for key in self._kept if key[0] == name]:
             del self._kept[key]
 
+    def _barred(self, name):
+        return name in self._failed or name in self._out
+
     def _first_of(self, names, shown=None):
-        return next((name for name in names if name != shown and name not in self._failed), None)
+        return next((name for name in names if name != shown and not self._barred(name)), None)
 
     def _opening(self):
         """(name, song number) of the scene an opening shows now, or None. A part of a song keeps its pick."""
         choice = self._choice
-        if self._pick is None or self._pick_part != choice.part or self._pick in self._failed:
+        if self._pick is None or self._pick_part != choice.part or self._barred(self._pick):
             self._pick, self._pick_part = self._first_of(choice.names + choice.spare), choice.part
         self._target = None if self._pick is None else (self._pick, choice.part[0])
         return self._target
@@ -1071,15 +1112,15 @@ class Scene:
             self._drop_job()
             if self._job is not None:  # it has begun: the next one waits until it has ended
                 return
-        if key is None or key in self._kept or not self.visuals():
+        if key is None or key in self._kept or self._art_off():
             return
         if not at_once and self._asked and now - self._wished_at < AHEAD:
             return
         name, n = key
         if n and n != view.n:  # the next song's: its name is not known here, and no scene draws it
             view = dataclasses.replace(view, n=n, track="", frac=0.0)
-        job = Job(name, lambda: _bloom(name, view, None))
-        job.key, job.of = key, self._kept  # `_kept` is a new one for every show
+        job = Job(name, lambda: _bloom(name, view, self._stops))
+        job.key, job.of, job.off = key, self._kept, self._art_off  # `_kept` is a new one for every show
         self._job, self._asked = job, True
         self.builder.queue(job)
 
@@ -1392,11 +1433,12 @@ class _Minute:
 
 
 class Front:
-    """The renderer as the app sees it in the paper look. All on `ui-app`; what it does not name is the renderer's."""
+    """The renderer as the app sees it in the paper look. All on `ui-app` but `slow`; what it does not name is the
+    renderer's."""
 
-    def __init__(self, renderer, builder, clock, venue_of, today, visuals):
+    def __init__(self, renderer, builder, clock, venue_of, today, visuals, stops=None):
         self._renderer, self._clock, self._venue_of = renderer, clock, venue_of
-        self.scene = Scene(builder, clock, today, visuals)
+        self.scene = Scene(builder, clock, today, visuals, stops)
         self._put_off_scene = self.scene.put_off_scene  # all `hold` needs of the scene beyond its night and builder
         self._before = None  # what the request before this one was: a "screen", a "cover", or None for a foreign one
         self._asleep = False
@@ -1423,6 +1465,10 @@ class Front:
                 job.cancel()
             self._mark = None
         self._renderer.release()
+
+    def slow(self, fps):
+        """On `ui-renderer`: see `Scene.slow`."""
+        return self.scene.slow(fps)
 
     def post(self, request, knob=False):
         self._renderer.post(self._queued(request), knob)

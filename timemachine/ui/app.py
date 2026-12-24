@@ -13,7 +13,8 @@ Who does what (all daemons):
   ui-loader    waits for an address, loads the archive, wires the knobs and the input, starts the updater and the
                refresh, ends.
   ui-refresh   downloads the show lists again in the background and swaps them in when nothing is playing, ends.
-  ui-renderer  and ui-prebuild belong to `Renderer` and `Builder`; `on_slow_scene` only queues a message here.
+  ui-renderer  and ui-prebuild belong to `Renderer` and `Builder`; `on_slow_scene` queues a message here, in the
+               paper look only after it has told the scene, which is that thread's.
 """
 import contextlib
 import dataclasses
@@ -259,13 +260,18 @@ class App:
         self._players_post = _PlayerPost(self)
         # The one choice of the look. The paper look draws live: it takes no frames or scenes made ahead
         self._paper = getattr(settings, "look", "now") == "paper"
-        art_for = None
+        art_for = self._front = None
+        # ui-player's: the dates of the drive as the chooser last published them, and those not yet asked about
+        self._tour, self._to_ask = (), []
         if self._paper:
             # inside: today's look never loads them or the drawing code behind them
             from timemachine.ui import paper, paper_art
             art_for = paper_art.Chooser(settings, lambda: self._snap.artists, self._venue_of)
-            renderer = paper.Front(renderer, builder, clock, self._venue_of, datetime.date.today,
-                                   lambda: self.settings.visuals)  # asked each time: the menu changes it as we run
+            renderer = self._front = paper.Front(
+                renderer, builder, clock, self._venue_of, datetime.date.today,
+                lambda: self.settings.visuals,  # asked each time: the menu changes it as we run
+                art_for.stops)
+        self._chooser = art_for
         self._poster = _Poster(renderer)
         self.controller = Controller(self._poster, clock, self.lookup, settings, tapes_of=self.tapes_of,
                                      pre_for=None if self._paper else self.pre_for, artists_of=self.artists_of,
@@ -487,8 +493,10 @@ class App:
             (self.menu_work if name in MENU_COMMANDS else self.work).put((name, *args))
 
     def on_slow_scene(self, name, fps):
-        """Called on the renderer's thread: only queues."""
-        self._post(("slow", name, fps))
+        """Called on the renderer's thread: only queues. The paper look first leaves the scene out, and the
+        Controller hears of it only when that ends the art."""
+        if self._front is None or self._front.slow(fps):
+            self._post(("slow", name, fps))
 
     def on_shown(self, request):
         """Called on the thread that pushes (`ui-renderer`, or `ui-push` in the paper look): only queues.
@@ -1129,6 +1137,7 @@ class App:
                 adapter = self._adapter
                 position, duration, read_at = adapter.progress()
                 self._post(("position", position, duration, read_at, adapter.track_index()))
+                self._ask_venue()
             found, changed = self._updater, False
             if found is not None and found.last_update_time != self._seen_update:
                 self._seen_update = found.last_update_time
@@ -1142,6 +1151,17 @@ class App:
                 self._post(("snapshot", snap))
         except Exception as e:
             logger.warning("idle read failed: %s", type(e).__name__)
+
+    def _ask_venue(self):
+        """The venues of the drive's dates, for a show that plays: one date in a round, only with nothing else to
+        do, and none twice for a show whatever came of it."""
+        if self._chooser is None:
+            return
+        tour = self._chooser.tour
+        if tour is not self._tour:
+            self._tour, self._to_ask = tour, list(tour)
+        if self._to_ask and self.work.empty() and self.controller.play_state == "play":
+            self._ask(self._to_ask.pop(0))
 
     # ------------------------------------------------------------------ ui-menu
 

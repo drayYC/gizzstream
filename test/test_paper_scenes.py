@@ -26,10 +26,12 @@ from .test_art_packs import png_bytes, put_pack
 from .test_paper_lists import a_list, say
 from . import ui_samples
 from .test_paper_engine import levels, no_ui_thread_left  # noqa: F401  the guard runs for every test here
-from .test_paper_stage import (BAND, DESIGN, Desk, FIRST, GD, PHISH, closing_frame, kinds_of, landed_box, look,
-                               looks_app, one_evening, playing_desk, same, shows,
-                               unslept)  # noqa: F401  `unslept` is a fixture
-from .ui_fakes import MENU_TITLES, MenuRig, RecordingRenderer
+from .test_paper_stage import (BAND, DESIGN, Desk, FIRST, GD, PHISH, box_on_dial, closing_frame, kinds_of,
+                               landed_box, look, looks_app, names_of, one_evening, pick, playing_desk, rose_on, same,
+                               shows, unslept)  # noqa: F401  `unslept` is a fixture
+from .test_ui_app import (FLOW_DATES, SavedArchive, SavedPlayer, SavedTape, fl_adapters, flow_tape, make_app,
+                          saved_archive)
+from .ui_fakes import AppClock, MENU_TITLES, MenuRig, RecordingRenderer
 
 # ---------------------------------------------------------------- shared helpers
 CODE = "Phish"
@@ -1720,3 +1722,312 @@ def test_r13_a_hold_over_a_waiting_scene_queues_and_marks_and_does_nothing_more(
     desk.hold()
     assert order == [] and [job.kind for job in desk.scene.builder.jobs[-2:]] == ["sea", "postmark"]
     assert desk.scene.builder.jobs[-2].put_off
+
+
+# ---------------------------------------------------------------- a scene that is drawn too slowly
+def left_out_lines(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == paper.__name__ and r.getMessage().startswith("paper: ")]
+
+
+def settled(desk):
+    """The art once the scene it now wants is made and the record has let go of it."""
+    look(desk, 0.1)  # asked for
+    make_all(desk)
+    look(desk, 0.1)
+    look(desk, paper.motion.OPEN + 0.1)
+    return desk.scene.part
+
+
+def test_r22_a_slow_scene_is_left_out_and_the_next_comes_from_the_middle(caplog):
+    caplog.set_level("INFO", logger=paper.__name__)
+    names = ("sea", "tunnel", "rays", "kaleido")
+    desk = playing_with(chosen(1, *names))
+    part = open_art(desk, chosen(2, *names))
+    first = part.rose
+    assert is_a(first, "sea") and part.watch is first
+
+    assert desk.scene.slow(9.8) is False
+    assert desk.scene.slow(9.8) is False  # the same scene again counts nothing
+    assert left_out_lines(caplog) == ["paper: sea left out, 9.8 a second"]
+    assert " late, " not in left_out_lines(caplog)[0]
+    assert not [key for key in desk.scene._kept if key[0] == "sea"]
+    look(desk, 0.1)
+    assert part.rose is first and part.watch is None  # it stays on until the next one is made
+
+    make_all(desk)
+    look(desk, 0.1)
+    assert is_a(part.rose, "tunnel") and part.opens and part._at == paper.FROM_MIDDLE
+    assert part.watch is None  # none during a change
+    part = settled(desk)
+    assert part.watch is part.rose
+
+    assert desk.scene.slow(8.0) is False  # the second
+    part = settled(desk)
+    assert is_a(part.rose, "rays")
+    assert desk.scene.slow(7.0) is True  # the third ends the art
+    assert [line.split()[1] for line in left_out_lines(caplog)] == ["sea", "tunnel", "rays"]
+    assert desk.scene.visuals()  # the owner's switch is as it was
+    asked = asked_for(desk)
+    shown = part.rose
+    tell(desk, chosen(3, *names, part=1), after=paper.AHEAD + 1.0)
+    make_all(desk)
+    look(desk, 0.1)
+    assert asked_for(desk) == asked and part.rose is shown and part.watch is None
+
+
+@pytest.mark.parametrize("data", (chosen(3, "sea", "tunnel"),
+                                  anim.Art(step=3, part=(1, 0), names=("sea",), spare=("tunnel",))),
+                         ids=("the list has another", "the spare"))
+def test_r22_a_scene_that_was_too_slow_is_not_picked_again_in_any_show(data):
+    desk = playing_with(data)
+    open_art(desk, data)
+    desk.scene.slow(9.0)
+    desk.post(Closing(GD))  # the opening after it, in the same show
+    desk.post(Spin(GD, data=data))
+    for _ in range(3):
+        look(desk, paper.AHEAD + 0.1)
+        make_all(desk)
+    assert is_a(open_art(desk, data).rose, "tunnel")
+    desk.post(Spin(PHISH, data=data))  # and in another show
+    look(desk)
+    desk.scene.builder.step()
+    look(desk, 0.1)
+    look(desk, paper.AHEAD + 0.1)
+    make_all(desk)
+    assert asked_for(desk)[0] == "sea" and set(asked_for(desk)[1:]) == {"tunnel"}
+
+
+def test_r22_the_app_tells_the_controller_of_the_third_scene_alone(monkeypatch, unslept, caplog):  # noqa: F811
+    caplog.set_level("INFO", logger=paper.__name__)
+    box = landed_box(ambient_delay_s=6)
+    heard, called, real_heard = [], [], box.app.controller.on_slow_scene
+
+    def on_slow(name, fps):
+        called.append(box.scene.part.shown)
+        box.app.on_slow_scene(name, fps)
+
+    box.app.controller.on_slow_scene = lambda name, fps: (heard.append(name), real_heard(name, fps))
+    box.g.renderer._on_slow_scene = on_slow  # as `app.main` wires it
+    rose_on(box)
+    real = paper.ArtPart.picture
+
+    def slow(part, now):
+        image = real(part, now)
+        if part.watch is not None:
+            box.g.clock.advance(0.2)  # five pictures a second, of a scene that is settled
+        return image
+
+    monkeypatch.setattr(paper.ArtPart, "picture", slow)
+    started = box.g.clock()
+    while not box.app.controller._ambient_off and box.g.clock() - started < 90.0:
+        box.g.renderer.step()  # not `run`: it would set the clock back over the time a picture took
+        box.builder.step()
+        box.g.clock.advance(0.01)
+        box.app.tick()
+    assert box.app.controller._ambient_off and heard == ["Ambient"]
+    assert len(called) == len(set(called)) == 3  # one call for each scene, none during a change
+    assert [line.split()[1] for line in left_out_lines(caplog)] == called
+    box.press("select")
+    box.run(2.0)
+    jobs = len(box.builder.jobs)
+    del box.shown[:]
+    box.g.clock.advance(60.0)
+    box.run(3.0)
+    assert box.app.controller.state == "playing" and not {"Opening", "Ambient"} & set(names_of(box))
+    assert not [job for job in box.builder.jobs[jobs:] if job.kind in program.SCENES]
+
+
+def test_r22_todays_look_hears_of_every_slow_scene():
+    app = make_app(RecordingRenderer(), AppClock())
+    app.on_slow_scene("Ambient", 9.0)
+    app.on_slow_scene("Ambient", 9.0)
+    assert [app.inbox.get_nowait() for _ in range(app.inbox.qsize())] == [("slow", "Ambient", 9.0)] * 2
+
+
+@pytest.mark.parametrize("off", ("switch", "three slow"))
+def test_r21_a_scene_that_waits_when_the_art_goes_off_is_not_made(scenes_made, off):
+    on = [True]
+    desk = Desk()
+    desk.scene = paper.Scene(playing_desk().scene.builder, lambda: desk.now, desk.scene.today, lambda: on[0])
+    desk.post(Spin(GD, data=chosen(1, "sea", then=("rays",))))
+    look(desk)
+    look(desk, 2.0)
+    make_all(desk)
+    look(desk, 0.1)
+    part = open_art(desk, chosen(2, "sea", then=("rays",)))
+    assert asked_for(desk) == ["sea", "rays"]  # the next song's waits
+    waiting = scene_jobs(desk)[-1]
+    if off == "switch":
+        on[0] = False
+    else:
+        desk.scene._out.update(("bounce", "dish"))
+        assert desk.scene.slow(9.0) is True
+    make_all(desk)
+    assert waiting.finished.is_set() and not waiting.begun and waiting.result is None and not waiting.failed
+    assert len(scenes_made) == 1
+    look(desk, 0.1)
+    look(desk, paper.AHEAD + 0.1)
+    assert asked_for(desk) == ["sea", "rays"] and is_a(part.rose, "sea")
+
+
+# ---------------------------------------------------------------- the stops of the drive
+LATER = tuple(f"1996-01-{day:02}" for day in range(1, 10))
+HALLS = {iso: f"Hall {n}, Town {n}, NY" for n, iso in enumerate(LATER, 1)}
+THIS = "Barton Hall, Ithaca, NY"
+DRIVES = {CODE: {"scenes": ["drive"]}}
+
+
+def drive_view(venue=THIS):
+    return Night(paper.view_of(a_view(venue=venue))).v
+
+
+def stops_for(artists, venues):
+    return paper_art.Chooser(ui_settings.Settings(), lambda: artists, lambda iso: venues.get(iso, "")).stops(
+        drive_view())
+
+
+def stop(iso, venue):
+    year, month, day = map(int, iso.split("-"))
+    return (month, day, year), venue
+
+
+def test_r23_the_stops_are_this_show_and_the_known_ones_of_the_next_seven_dates():
+    artists = {"1995-12-30": (CODE,), "1995-12-31": (CODE,), **{iso: (CODE,) for iso in LATER},
+               "1996-01-03": ("Other", CODE),  # the venue known for this date is the other band's
+               "1995-12-31x": ("Other",), "1996-01-015": ("Other",)}
+    venues = {**HALLS, "1995-12-30": "Before, Ithaca, NY"}
+    del venues["1996-01-02"]
+    expected = [(DATE, THIS), *(stop(iso, HALLS[iso]) for iso in (LATER[0], *LATER[3:7]))]
+    assert stops_for(artists, venues) == expected  # 8 and 9 January are past the seven
+
+
+@pytest.mark.parametrize("artists", ({"1995-12-30": (CODE,), "1995-12-31": (CODE,), "1996-01-01": ("Other",)},
+                                     {"1995-12-31": (CODE,)}),
+                         ids=("the bands last show", "a band with one show"))
+def test_r23_with_no_later_show_the_drive_has_this_one_alone(artists):
+    assert stops_for(artists, HALLS) == [(DATE, THIS)]
+
+
+def test_r23_the_venues_are_read_when_the_drive_is_made_and_for_no_other_scene():
+    venues, reads = {}, []
+    chooser = paper_art.Chooser(ui_settings.Settings(), lambda: {iso: (CODE,) for iso in LATER},
+                                lambda iso: (reads.append(iso), venues.get(iso, ""))[1])
+    view = paper.view_of(a_view(venue=THIS))
+    paper._bloom("sea", view, chooser.stops)
+    assert reads == []
+    job = paper.Job("drive", lambda: paper._bloom("drive", view, chooser.stops))
+    venues[LATER[0]] = HALLS[LATER[0]]  # read after the drive was asked for
+    job.build(0, {})
+    assert [date for date, _ in job.result[0].stops] == [DATE, (1, 1, 1996)]
+    assert len(paper._bloom("drive", view)[0].stops) == 1  # without the call: this show alone
+
+
+def test_r23_two_nights_in_one_hall_are_one_stop():
+    venues = {LATER[0]: "Hall 1, Town 1, NY", LATER[1]: "Hall 1, Town 1, NY", LATER[2]: "Hall 3, Town 3, NY"}
+    stops = stops_for({iso: (CODE,) for iso in LATER[:3]}, venues)
+    assert len(program.make("drive", Night(paper.view_of(a_view(venue=THIS))), stops).stops) == 3
+
+
+@pytest.mark.parametrize("bands, titles, asked", [
+    (DRIVES, (), True),
+    ({CODE: {"scenes": ["sea"]}}, ("Zzz",), False),
+    ({CODE: {"scenes": ["sea"], "cues": [[["zzz"], "drive"]]}}, ("", "01 Zzz"), True),
+], ids=("in the order", "no drive", "a title asks"))
+def test_r23_venues_are_wanted_only_when_the_drive_can_come(bands, titles, asked):
+    artists = {iso: (CODE,) for iso in ("1995-12-31", *LATER)}
+    chooser = paper_art.Chooser(ui_settings.Settings(bands=bands), lambda: artists, lambda iso: "")
+    assert chooser.tour == ()
+    chooser(a_view(), titles, 0, 1)
+    assert chooser.tour == (LATER[:7] if asked else ())
+    held = chooser.tour
+    chooser(a_view(n=2), titles, 0, 2)
+    assert chooser.tour is held  # the same show: nothing to ask again
+    chooser(a_view(date=(1, 2, 1996)), titles, 0, 3)
+    assert chooser.tour == (LATER[2:9] if asked else ())
+
+
+def test_r23_one_venue_is_asked_for_at_a_time_and_none_twice(monkeypatch):
+    app = make_app(RecordingRenderer(), AppClock(), settings=ui_settings.Settings(look="paper"))
+    app._archive = saved_archive()
+    app._adapter = fl_adapters.PlayerAdapter(SavedPlayer(progress=lambda: (1.0, 200.0, 1.0)))
+    app._chooser.tour = ("1969-03-12", "1969-05-20", "1971-06-01")
+
+    def rounds(times=1):
+        for _ in range(times):
+            app._idle()
+        return [item for item in app.work.queue]
+
+    def run_one():
+        app.execute(app.work.get_nowait())
+
+    assert rounds() == []  # no show
+    app._playing = ("gd", "Hall", "1969-03-05")
+    app.controller.play_state = "pause"
+    assert rounds() == []
+    app.controller.play_state = "play"
+    app.work.put(("health",))
+    assert rounds() == [("health",)]  # not beside other work
+    app.work.get_nowait()
+    assert rounds(2) == [("facts", "1969-03-12")]
+    run_one()
+    assert rounds(2) == [("facts", "1969-05-20")]
+
+    def failing(iso):
+        raise OSError("no network")
+
+    monkeypatch.setattr(app, "_do_facts", failing)
+    run_one()
+    assert rounds() == [("facts", "1971-06-01")]  # a failed read holds nothing up
+    run_one()
+    app._asked.clear()  # as a new snapshot does
+    assert rounds(3) == []
+    app._chooser.tour = ("1972-05-08",)  # another show
+    assert rounds(2) == [("facts", "1972-05-08")]
+
+
+def test_r23_the_venues_go_from_the_app_to_the_drive_on_the_panel(monkeypatch, unslept):  # noqa: F811
+    made, real = [], program.make
+
+    def noted(kind, st, stops=None):
+        scene, times = real(kind, st, stops), []
+        draw = scene.draw
+        scene.draw = lambda t: (times.append(t), draw(t))[1]
+        made.append((scene, times, stops))
+        return scene
+
+    monkeypatch.setattr(paper.program, "make", noted)
+    box = box_on_dial(ambient_delay_s=6, bands={BAND: {"scenes": ["drive"]}})
+    later = FLOW_DATES[1:]
+    halls = {iso: f"Hall {n}, Town {n}, NY" for n, iso in enumerate(later, 1)}
+    box.app._archive = SavedArchive({iso: [SavedTape(BAND, f"gd{iso}", halls[iso])] for iso in later})
+    box.app._adapter = fl_adapters.PlayerAdapter(SavedPlayer(progress=lambda: (1.0, 200.0, box.g.clock())))
+    pick(box, FIRST, 0.1)
+    box.app.inbox.put(("playing", flow_tape(FIRST, venue=THIS)))
+    box.app._playing = ("gd", THIS, FIRST)
+    box.run(0.2, made=False)
+    while not box.app.work.empty():  # what the app had asked for itself
+        box.app.work.get_nowait()
+    for _ in range(len(later) + 2):
+        box.app._idle()
+        while not box.app.work.empty():
+            item = box.app.work.get_nowait()
+            if item[0] == "facts":
+                box.app.execute(item)
+        box.app.tick()
+    box.run(0.2)
+    box.g.clock.advance(4.5)
+    box.run(0.2)
+    box.g.clock.advance(1.5)
+    box.run(0.8)
+    part = box.scene.part
+    assert box.app.controller.state == "ambient" and part.rose is not None
+    [(times, stops)] = [(times, stops) for scene, times, stops in made if scene is part.rose]
+    expected = [stop(FIRST, THIS), *(stop(iso, halls[iso]) for iso in later)]
+    assert stops == expected and len(part.rose.stops) >= 2
+    box.g.clock.advance(20.0)
+    one_picture(box)
+    reference = real("drive", Night(part.under.night.v), expected)
+    for t in times:
+        picture = reference.draw(t)
+    same(box.scene.picture, picture)
+    shows(box.g, core.to565(box.scene.picture))

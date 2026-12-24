@@ -3707,21 +3707,24 @@ def test_r20_the_end_of_the_show_closes_the_rose(unslept):
 def test_r20_a_rose_too_slow_is_turned_off_by_the_guard_and_playing_stays(unslept, monkeypatch):
     box = landed_box(ambient_delay_s=6)
     box.g.renderer._on_slow_scene = box.app.on_slow_scene  # as `app.main` wires it; the rig only notes it
-    real = paper.Rose.draw
+    real = paper.ArtPart.picture
 
-    def slow(rose, t):
-        box.g.clock.advance(0.2)  # five pictures a second
-        return real(rose, t)
+    def slow(part, now):
+        image = real(part, now)
+        if part.watch is not None:
+            box.g.clock.advance(0.2)  # five pictures a second, of whichever scene is settled
+        return image
 
     rose_on(box)
     assert not box.app.controller._ambient_off
-    monkeypatch.setattr(paper.Rose, "draw", slow)
+    monkeypatch.setattr(paper.ArtPart, "picture", slow)
     started = box.g.clock()
-    while not box.app.controller._ambient_off and box.g.clock() - started < 12.0:
+    while not box.app.controller._ambient_off and box.g.clock() - started < 90.0:
         box.g.renderer.step()  # not `run`: it would set the clock back over the time a picture took
+        box.builder.step()  # the scene that takes a slow one's place
         box.g.clock.advance(0.01)
         box.app.tick()
-    assert box.app.controller._ambient_off
+    assert box.app.controller._ambient_off and len(box.scene._out) == paper.SLOW_LIMIT
     box.press("select")  # as today, the art on show goes with the next control
     box.run(2.0)
     del box.shown[:]
