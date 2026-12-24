@@ -1899,6 +1899,262 @@ def test_r13_a_hold_over_a_waiting_scene_queues_and_marks_and_does_nothing_more(
     assert desk.scene.builder.jobs[-2].put_off
 
 
+# ---------------------------------------------------------------- the jobs: skips, late ends, failures
+TEN = ("rays", "scales", "donuts", "dish", "works", "scope", "tiedye", "rose", "bounce", "sea")
+
+
+def during_the_first_scene(monkeypatch, act):
+    """`act()` is called while the first scene from now on is being made, so its job has begun and has not ended.
+    No thread: whoever steps the builder is inside that job, and `act` is all that happens meanwhile."""
+    real, waiting = paper._bloom, [act]
+
+    def making(*args):
+        if waiting:
+            waiting.pop()()
+        return real(*args)
+
+    monkeypatch.setattr(paper, "_bloom", making)
+
+
+@pytest.mark.parametrize("each_made", (False, True), ids=("only the last is made", "each is made"))
+@pytest.mark.parametrize("apart", (0.5, 0.05), ids=("art open", "art changing"))
+def test_r10_ten_skips_with_the_art_on_end_on_the_last_and_keep_three_scenes_at_most(scenes_made, apart, each_made):
+    """1. The art is on one scene; 0.05 s apart, all ten skips also fall into one change of scene.
+    2. Ten songs are skipped to. `each_made`: the builder gets its turn after every one, else only after the last.
+    3. As many scenes are made as the builder had turns with a new wish; no more than three are alive at any time.
+    4. The scene of the last song is the one that stays."""
+    changing = apart < 0.1
+    desk, part = art_on_with("kaleido", "tunnel" if changing else None)
+    if changing:
+        tell(desk, NEW_SONG)
+        assert part.moving and is_a(part.rose, "tunnel")
+    before, most = len(scenes_made), 0
+    for song, name in enumerate(TEN, 3):
+        tell(desk, chosen(song + 1, name, song=song), after=apart)
+        if each_made:
+            make_all(desk)
+            most = max(most, alive(desk, scenes_made))
+    for _ in range(3):
+        make_all(desk)
+        look(desk, paper.motion.OPEN + 0.1)
+    assert len(scenes_made) - before == (len(TEN) if each_made else 1)
+    assert is_a(part.rose, TEN[-1]) and not part.moving
+    assert max(most, alive(desk, scenes_made)) <= 3
+
+
+@pytest.mark.parametrize("outcome", ("a scene", "a failure"))
+@pytest.mark.parametrize("moment", ("made and not taken in", "still being made"))
+def test_r11_what_a_scene_job_of_a_show_that_was_left_ends_with_is_not_taken(monkeypatch, moment, outcome):
+    """1. A show's sea is asked for.
+    2. Another show comes, either while the sea is being made, or after it has ended under a menu, where nothing
+       has looked at the job.
+    3. The other show asks for a sea of its own and gets that one: not the old show's picture, and not its failure."""
+    real = paper._bloom
+    desk = playing_desk()
+    other = Spin(PHISH, data=chosen(2, "sea", "tunnel"))
+    results = []
+
+    def first(*args):
+        monkeypatch.setattr(paper, "_bloom", real)
+        if moment == "still being made":
+            desk.post(other)
+            look(desk)
+        if outcome == "a failure":
+            raise OSError("no card")
+        results.append(real(*args))
+        return results[0]
+
+    monkeypatch.setattr(paper, "_bloom", first)
+    desk.post(Spin(GD, data=chosen(1, "sea", "tunnel")))
+    look(desk)
+    look(desk, 2.0)
+    if moment == "made and not taken in":
+        say(desk, a_list("One", "Back"))
+        look(desk, 0.1)
+    make_all(desk)
+    if moment == "made and not taken in":
+        assert scene_jobs(desk)[0].finished.is_set()
+        desk.post(other)
+    for _ in range(3):
+        look(desk, paper.AHEAD + 0.1)
+        make_all(desk)
+    part = open_art(desk, chosen(3, "sea", "tunnel"), PHISH)
+    assert asked_for(desk) == ["sea", "sea"]
+    assert is_a(part.rose, "sea") and all(part.rose is not scene for scene, _ in results)
+
+
+def test_r11_a_drop_while_a_scene_is_made_drops_its_result_and_asks_again_only_once_it_has_ended(monkeypatch):
+    desk = playing_desk()
+    meanwhile = []
+
+    def drop_and_come_back():
+        desk.scene.drop()
+        desk.post(Spin(GD, data=chosen(1, "sea")))
+        look(desk)
+        look(desk, 2.0)
+        meanwhile.append(asked_for(desk))
+
+    during_the_first_scene(monkeypatch, drop_and_come_back)
+    desk.post(Spin(GD, data=chosen(1, "sea")))
+    look(desk)
+    look(desk, 2.0)
+    make_all(desk)  # the Dial and the first sea, during which all of the above happens
+    job = scene_jobs(desk)[0]
+    assert meanwhile == [["sea"]] and job.cancelled and job.result is None
+    look(desk, paper.AHEAD + 0.1)
+    assert asked_for(desk) == ["sea", "sea"]
+    make_all(desk)
+    assert is_a(open_art(desk, chosen(2, "sea")).rose, "sea")
+
+
+@pytest.mark.parametrize("covered", (False, True), ids=("open", "under a menu"))
+def test_r12_a_flight_while_a_scene_is_made_keeps_it_and_asks_for_none(order, monkeypatch, covered):
+    desk = with_a_scene_waiting(order)
+    job = scene_jobs(desk)[0]
+
+    def fly():
+        desk.post(Travel(GD, 1968))
+        if covered:
+            say(desk, a_list("One", "Back"))
+        look(desk, paper.FLIGHT_ALONE + 0.1)
+
+    during_the_first_scene(monkeypatch, fly)
+    desk.build()
+    assert job.begun and not job.cancelled and job.result is not None
+    for _ in range(20):
+        look(desk, 0.1)
+        desk.build()
+    assert asked_for(desk) == ["sea"]
+    desk.post(Landing(GD))
+    to_playing(desk)
+    look(desk, paper.AHEAD + 0.1)
+    desk.build()
+    assert open_art(desk, chosen(2, "sea")).rose is job.result[0]
+    assert order == ["sea", "landing"] and asked_for(desk) == ["sea"]
+
+
+@pytest.mark.parametrize("held_first", (True, False), ids=("hold before the step is drawn", "hold after it"))
+def test_r12_a_hold_in_the_round_of_a_step_has_the_postmark_cut_first(order, held_first):
+    """With the art on, the next song's scene is waiting. The step wants another one, at once: whichever of the
+    hold and the step's picture comes first, the postmark is cut before it, and the one not wanted is not made."""
+    desk = with_a_scene_waiting(order)
+    desk.build()
+    desk.post(Opening(GD, data=chosen(2, "sea", then=("rays",))))
+    look(desk)
+    look(desk, 1.0)
+    assert asked_for(desk) == ["sea", "rays"] and order == ["sea"]
+    desk.post(Ambient(GD, data=chosen(3, "tunnel", part=1)))
+    if held_first:
+        desk.hold()
+    look(desk, 0.1)
+    if not held_first:
+        desk.hold()
+    for _ in range(3):
+        desk.build()
+        look(desk, 0.1)
+    assert order == ["sea", "postmark", "tunnel"]
+    assert is_a(desk.scene.part.rose, "tunnel")
+
+
+def test_r9_the_first_scene_of_each_show_is_asked_for_without_a_wait():
+    desk = playing_desk()
+    desk.post(Spin(GD, data=chosen(1, "sea")))
+    look(desk)
+    look(desk, paper.AHEAD + 0.01)  # the first picture that may make anything ahead
+    assert asked_for(desk) == ["sea"]
+    desk.post(Spin(PHISH, data=chosen(2, "rays")))
+    look(desk)
+    make_all(desk)  # the other show's stage
+    look(desk)
+    look(desk, paper.AHEAD + 0.01)
+    assert asked_for(desk) == ["sea", "rays"]
+
+
+ALL_SCENES = tuple(sorted(program.SCENES))
+
+
+def breaking_every_scene(monkeypatch, where):
+    """Stands in for every scene, one that fails at `where`; returns the names it was made with, in order. The
+    scenes themselves are not drawn: what happens after a failure does not depend on their pictures."""
+    tries = []
+
+    def make(kind, st, stops=None):
+        tries.append(kind)
+
+        class Broken:
+            def draw(self, t):
+                if where == "first picture" or (where == "later picture" and t > paper.ART_FROM):
+                    raise OSError("no card")
+                return Night(st.v).g.lamp.copy()  # the gel's own array is shared by every Night
+
+        if where == "made":
+            raise OSError("no card")
+        return Broken()
+
+    monkeypatch.setattr(paper.program, "make", make)
+    return tries
+
+
+@pytest.mark.parametrize("where", ("made", "first picture"))
+def test_r14_every_scene_that_cannot_be_made_is_tried_once_and_one_at_a_time(monkeypatch, where):
+    tries = breaking_every_scene(monkeypatch, where)
+    data = chosen(1, *ALL_SCENES)
+    desk = playing_with(data)
+    for done in range(1, len(ALL_SCENES) + 3):
+        for _ in range(3):  # pictures with no turn for the builder ask for nothing more
+            look(desk, paper.AHEAD + 0.1)
+        assert asked_for(desk) == list(ALL_SCENES[:done + 1])
+        make_all(desk)
+    assert tries == list(ALL_SCENES)
+    part = open_art(desk, chosen(2, *ALL_SCENES))
+    for _ in range(3):
+        make_all(desk)
+        look(desk, 1.5)
+    assert tries == list(ALL_SCENES) and part.rose is None and not part.moving and desk.scene.rose_failed
+
+
+def test_r14_every_scene_that_fails_at_a_later_picture_is_drawn_that_far_once(monkeypatch):
+    tries = breaking_every_scene(monkeypatch, "later picture")
+    data = chosen(2, *ALL_SCENES)
+    desk = playing_desk()
+    for name in ALL_SCENES:
+        desk.post(Opening(GD, data=data))
+        look(desk)
+        make_all(desk)
+        look(desk, 0.1)
+        assert desk.scene.part.shown == name
+        with pytest.raises(OSError):
+            look(desk, 1.0)  # past the record, where the scene runs on
+    desk.post(Opening(GD, data=data))
+    for _ in range(3):
+        look(desk, 1.5)
+        make_all(desk)
+    assert tries == list(ALL_SCENES) == asked_for(desk)
+    assert desk.scene.part.rose is None and not desk.scene.part.moving
+
+
+def test_r13_the_chooser_draws_nothing_and_reads_no_file(monkeypatch):
+    """A first choice of a show with everything that could tempt it: the owner's list and cues, the drive with its
+    later dates, and a later step."""
+    touched = []
+    bands = {CODE: {"scenes": ["drive", "art"], "cues": [[["harry"], "sea"]]}}
+    chooser = paper_art.Chooser(ui_settings.Settings(bands=bands), lambda: {"1996-01-01": (CODE,)},
+                                lambda iso: touched.append("venue") or "")
+    view = a_view(venue="Barton Hall, Ithaca, NY")
+    with monkeypatch.context() as patch:
+        for owner, name in (("builtins", "open"), ("io", "open"), ("os", "open"), ("os", "stat"), ("os", "scandir"),
+                            ("os", "listdir"), ("PIL.Image", "new"), ("PIL.Image", "open"), ("PIL.ImageDraw", "Draw"),
+                            ("timemachine.ui.papermoon.core", "shape"),
+                            ("timemachine.ui.papermoon.program", "make")):
+            real = getattr(sys.modules[owner], name)
+            patch.setattr(sys.modules[owner], name,
+                          lambda *a, _what=f"{owner}.{name}", _real=real, **k: (touched.append(_what), _real(*a, **k))[1])
+        chooser(view, ("Harry Hood", "Bertha"), 0, 1)
+        choice = chooser(view, ("Harry Hood", "Bertha"), 200, 2)
+    assert touched == []
+    assert choice.names and chooser.tour == ("1996-01-01",)
+
+
 # ---------------------------------------------------------------- a scene that is drawn too slowly
 def left_out_lines(caplog):
     return [r.getMessage() for r in caplog.records if r.name == paper.__name__ and r.getMessage().startswith("paper: ")]
