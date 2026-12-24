@@ -12,13 +12,15 @@ import functools
 import logging
 import math
 import threading
+import types
 
 import numpy as np
 
 from timemachine.ui import anim
-from timemachine.ui.papermoon import adapter, core, favorites, motion, trip
+from timemachine.ui.papermoon import adapter, core, favorites, messages, motion, record, trip
 from timemachine.ui.papermoon.night import layer
 from timemachine.ui.papermoon.playing import playing
+from timemachine.ui.papermoon.rose import Rose
 from timemachine.ui.text import KIND_NAMES, clean_track
 from timemachine.ui.theme import band
 
@@ -55,6 +57,9 @@ SETTLED = -math.inf  # since when a lamp or a sign that did not have to move has
 # Seconds of flight before the stage of the show is made: the street falls away in them, a move that gets the box to itself
 FLIGHT_ALONE = 0.45
 LANDING_LATE = 5.0  # seconds the flight waits at most for that stage, once the sound is ready
+# Seconds of Playing before the Dial and the art are made ahead: a box that is being worked leaves Playing again before
+AHEAD = 1.2
+ART_FROM = 6.0  # the rose's own time when it comes on: at 0 it has hardly opened
 
 _DROP = object()  # in the queue: forget what is on before taking what follows
 
@@ -83,6 +88,19 @@ def _days_and_counts(request):
 
 def _new_dialer(view, days, counts):
     return motion.Dialer(adapter.Posted(view, days, counts), view.date)
+
+
+def _first_dial(make):
+    """A Dialer with its first picture drawn, so that the first turn of a knob finds what that picture needs."""
+    dialer = make()
+    dialer.frame(0.0)
+    return dialer
+
+
+def _bloom(look):
+    """The rose of a show and its first picture, which the record opens onto."""
+    rose = Rose(look)
+    return rose, rose.draw(ART_FROM)
 
 
 def _empty_shelf(night):
@@ -212,6 +230,7 @@ class Screen:
 class _Run:
     rate = RATE
     length = None
+    watch = None
 
     def __init__(self, screen, continues):
         self._screen, self.continues = screen, continues
@@ -219,6 +238,7 @@ class _Run:
     def frame(self, i):
         screen = self._screen
         packed, part = screen.scene.draw()
+        self.watch = part.watch
         # A run with a length hands over to `after`, or ends and leaves its last picture on the panel
         if part.still or (screen.after is not None and not part.moving):
             self.length = i + 1
@@ -271,6 +291,7 @@ class Part:
     night = None  # the Night on show
     moving = False  # a move is under way, which `after` waits for
     still = False  # the picture will not change any more
+    watch = None  # what the renderer's slow guard counts the pictures of
 
     def picture(self, now):
         raise NotImplementedError
@@ -536,6 +557,16 @@ class PlayingPart(Part):
     def cancel(self):
         self._drop_wanted()
 
+    @property
+    def waiting(self):
+        """Another stage is wanted and is not on yet."""
+        return self._wanted is not None
+
+    def follow(self, now):
+        """Let the stage that is wanted take over, also while this picture is not the one on show."""
+        if self._wanted is not None:
+            self._take_over(now)
+
     def _drop_wanted(self):
         """The stage that was to take over is not wanted any more."""
         if self._wanted is not None:
@@ -584,8 +615,9 @@ class PlayingPart(Part):
         return want if was == want else motion.lamp(was, want, now - since)
 
     def picture(self, now):
-        if self._wanted is not None:
-            self._take_over(now)
+        self.follow(now)
+        if self.state == "play" and not self.waiting and now - self.scene.up >= AHEAD:
+            self.scene.make_ahead(self.night)
         st, at = self.night, self._at(now)
         _, notice, words, n, frac = _row(st.v, self.state, self.seek)
         turn, flip = motion.sign(at - self.scene.up, len(st.turns))
@@ -612,11 +644,126 @@ class PlayingPart(Part):
         return self._kept[1]
 
 
+class ArtPart(Part):
+    """The rose. It is Playing until the rose is made; then the record opens onto it, or it comes as a cut. Closing
+    runs the record back to Playing."""
+
+    kind = "art"
+
+    def __init__(self, scene, under, opens):
+        self.scene = scene
+        self.under = under  # the Playing that the rose is over: it keeps the stage, the song and the clocks
+        self.opens = opens  # the record opens onto the rose; else it comes as a cut
+        self.rose = None  # set with the first picture that has it
+        self.since = None  # when it came on
+        self.closing = None  # when the record began to run back
+        self.away = False  # it closes for another show: the rose stays until that stage is made
+        self.then = None  # (view, state, seek): what Playing shows after the closing
+        self._of = None  # the show the rose is of
+        self._first = self._old = None  # the two pictures the record opens between
+        self._from = self._back = None  # the two it closes between
+        self._reached = 1.0  # how far the record has opened
+        self._song = under.night.v.n, under.night.v.track
+        self._named = -math.inf  # when the song's name came up
+
+    def close(self, view):
+        """Run the record back, from wherever the opening had got to. For another show there is no move."""
+        then = view, "play", None
+        st = self.under.night
+        if self.closing is not None:
+            self.then = then
+        elif (view.code, view.date) != (st.v.code, st.v.date):
+            self.away = self.moving = True
+            self.under.update(*then)
+        else:
+            self.closing, self.then, self.moving = self.scene.clock(), then, True
+            self.under.update(*then)  # the picture it closes to says what Playing will say
+            self._from, self._back = self.scene.picture, playing(st, 0.0)
+
+    def leave(self):
+        if self.rose is None or self.away:
+            # Playing is what shows, or it waits for another show's stage, which a new part would not: it goes on
+            self.scene.part = self.under
+            return
+        self.scene.play(self.under.night)
+        if self.then is not None:
+            self.scene.part.update(*self.then)
+
+    def cancel(self):
+        self.under.cancel()
+
+    def current(self, now):
+        if self.away:
+            self.under.follow(now)
+            if self.under.waiting:
+                return self
+            self.scene.part = self.under
+        elif self.closing is not None and motion.closing(now - self.closing)[0] <= 0:
+            self.scene.play(self.under.night)
+            self.scene.part.update(*self.then)
+        return self.scene.part
+
+    def picture(self, now):
+        self.watch = None
+        if self.closing is not None:
+            self.night = self.under.night
+            p, turn = motion.closing(now - self.closing)
+            return record.through(self.night, self._back, self._from, min(p, self._reached), record.MX, record.MY,
+                                  record.MR, turn)
+        if not self.away:
+            self.under.follow(now)
+            v = self.under.night.v
+            if self.rose is not None and self._of != (v.code, v.date):
+                self.rose, self.opens = None, False
+            if self.rose is None and not self._come_on(now):
+                self.moving = self.opens and not self.scene.rose_failed
+                image = self.under.picture(now)
+                self.night = self.under.night
+                self._song = self.night.v.n, self.night.v.track  # a name rises over the rose only
+                return image
+        self.night = st = self.under.night
+        s = now - self.since
+        opening = self.opens and s < motion.OPEN
+        if opening:
+            p, turn = motion.opening(s)
+            image = record.through(st, self._old, self._first, p, record.MX, record.MY, record.MR, turn)
+            self._reached = p
+        else:
+            image = self.rose.draw(ART_FROM + s - (motion.OPEN if self.opens else 0.0))
+            self._reached = 1.0
+            self.watch = self.rose
+        self.moving = opening or self.away
+        song = st.v.n, st.v.track
+        if song != self._song:
+            self._song, self._named = song, now
+        up = motion.named(now - self._named)
+        # a copy: the picture may be the one the opening keeps
+        return messages.caption(image.copy(), st, up) if up > 0 else image
+
+    def _come_on(self, now):
+        """Put the rose on, if it is made. False: Playing goes on."""
+        if self.under.waiting:
+            return False
+        v = self.under.night.v
+        made = self.scene.rose_for(self.under.night)
+        if made is None:
+            return False
+        if self.opens:
+            self._old = self.under.picture(now)
+        self.rose, self._first = made
+        self._of, self.since = (v.code, v.date), now
+        return True
+
+
 class Scene:
     """What is on screen, and the queue of what was posted. `put` is for `ui-app`, all else for `ui-renderer`."""
 
-    def __init__(self, builder, clock, today):
+    def __init__(self, builder, clock, today, visuals=lambda: True):
         self.builder, self.clock, self.today = builder, clock, today
+        self.visuals = visuals  # whether the full-screen art is on: with it off no rose is made
+        # Made ahead for one show: the Dial that a knob would open and the rose
+        self._of = None
+        self._dial_job = self._rose_job = None
         self._queue = collections.deque()
         self._lock = threading.Lock()  # for the queue only; nothing is drawn under it
         self.part = None
@@ -669,6 +816,10 @@ class Scene:
         part, self.part, self._minute = self.part, None, None
         if part is not None:
             part.cancel()
+        self._drop_dial()
+        # a rose that is made stays with the last Playing Night, and one that failed stays failed
+        if self._rose_job is not None and not self._rose_job.finished.is_set():
+            self._drop_rose()
 
     def _apply(self, message):
         kind = message.kind
@@ -676,7 +827,59 @@ class Scene:
             self.last = message
         if kind in SHOWS:  # noted before the part is made: an `after` needs it when that fails
             self.show, self.state = message.request.show, getattr(message.request, "state", "play")
+        if kind in SHOWS or kind == "flight":
+            show = message.request.show
+            self._belong((show.collection, tuple(show.date)))
         getattr(self, "_to_" + kind)(message)
+
+    # ---- what is made ahead
+
+    def make_ahead(self, night):
+        """The Dial and then the rose of the show on `night`, which plays: asked for once each."""
+        if self._dial_job is None:
+            self._dial_job = self._ask("dial", functools.partial(_first_dial, self._playing_dialer(self.dial)))
+        self._ask_rose(night)
+
+    def rose_for(self, night):
+        """(the rose, its first picture) when they are made, else None. Asks for them if nothing has."""
+        self._ask_rose(night)
+        job = self._rose_job
+        if job is None or not job.finished.is_set() or job.failed:
+            return None
+        return job.result
+
+    @property
+    def rose_failed(self):
+        job = self._rose_job
+        return job is not None and job.finished.is_set() and job.failed
+
+    def _ask_rose(self, night):
+        if self._rose_job is None and self.visuals():
+            # not the Night itself: the job would keep it alive after another stage has taken its place
+            look = types.SimpleNamespace(seed=night.seed, R=night.R)
+            self._rose_job = self._ask("rose", functools.partial(_bloom, look))
+
+    def _ask(self, kind, make):
+        job = Job(kind, make)
+        self.builder.queue(job)
+        return job
+
+    def _belong(self, of):
+        """What was made ahead is for one show: another one lets it go."""
+        if of != self._of:
+            self._of = of
+            self._drop_dial()
+            self._drop_rose()
+
+    def _drop_dial(self):
+        if self._dial_job is not None:
+            self._dial_job.cancel()
+            self._dial_job = None
+
+    def _drop_rose(self):
+        if self._rose_job is not None:
+            self._rose_job.cancel()
+            self._rose_job = None
 
     def _bring(self, part):
         """`part` comes on in place of what was there."""
@@ -691,8 +894,9 @@ class Scene:
         last, self.dial = self.dial, message
         fresh = self.part is None or self.part.kind != "dial"
         if fresh:
+            ahead = self._dialer_ahead()  # also taken when it is of no use: what a knob has turned cannot be used again
             if self.part is not None and self.part.kind in ("playing", "art"):  # only a knob opens it from these
-                dialer = self._dialer_ahead() or self._playing_dialer(last)
+                dialer = ahead or self._playing_dialer(last)()
             else:
                 request = message.request
                 view = _dial_view(request.show, message.venue, request.options.get("combined"))
@@ -703,15 +907,20 @@ class Scene:
 
     def _dialer_ahead(self):
         """The Dialer of the show that plays, made before a knob asks for it, or None."""
-        return None  # nothing is made ahead yet
+        job = self._dial_job
+        if job is None:
+            return None
+        self._drop_dial()
+        return job.result if job.finished.is_set() and not job.failed else None
 
     def _playing_dialer(self, last):
-        """A Dialer at the show that plays, for the turn away from it. `last`: the Dial message before, if any."""
+        """The call that makes a Dialer at the show that plays, for the turn away from it. `last`: the Dial message
+        before, if any."""
         combined, days, counts = None, (), {}
         if last is not None:
             combined = last.request.options.get("combined")
             days, counts = _days_and_counts(last.request)
-        return _new_dialer(_dial_view(self.show, self.show.venue, combined), days, counts)
+        return functools.partial(_new_dialer, _dial_view(self.show, self.show.venue, combined), days, counts)
 
     def _to_flight(self, message):
         """The flight to another date: a Travel, or a RandomTrip."""
@@ -737,17 +946,28 @@ class Scene:
     def _to_playing(self, message):
         """Playing, in any of its states."""
         request = message.request
-        view = view_of(request.show)
+        self._show_playing(view_of(request.show), request.state, request.seek)
+
+    def _show_playing(self, view, state, seek):
         part = self.part
+        if part is not None and part.kind == "art":
+            if part.closing is not None:
+                part.then = view, state, seek
+                return
+            if part.away:
+                part.under.update(view, state, seek)
+                return
+            if part.rose is None:
+                part = self.part = part.under  # Playing is what shows: it goes on
         if part is not None and part.kind == "flight" and part.of == (view.code, view.date):
-            if part.landed is not None and request.state == "play" and not request.seek:
+            if part.landed is not None and state == "play" and not seek:
                 part.say(view)  # the landing goes on
             else:
-                part.cut(view, request.state, request.seek)
+                part.cut(view, state, seek)
         elif part is None or part.kind != "playing":
-            self.play(_on_stage(view, self.kept_night), request.state, request.seek)
+            self.play(_on_stage(view, self.kept_night), state, seek)
         else:
-            self.part.update(view, request.state, request.seek)
+            part.update(view, state, seek)
 
     def play(self, night, state="play", seek=None, t0=None):
         """Playing comes on, on `night`. With `t0` the record and the weather go on from then; the sign and the
@@ -768,12 +988,29 @@ class Scene:
         self.part.save(Saving(message))
 
     def _to_art(self, message):
-        """The rose: opening on an Opening, then open."""
-        raise NotImplementedError("the paper look's rose")
+        """The rose: opening on an Opening, else a cut. While it is on, the app's posts change the view only."""
+        view = view_of(message.request.show)
+        part = self.part
+        if part is not None and part.kind == "art" and part.closing is None and not part.away:
+            part.under.update(view, "play", None)
+            return
+        if part is not None and part.kind == "art":
+            under = part.under
+        else:
+            if part is None or part.kind != "playing":
+                self.play(_on_stage(view, self.kept_night))
+            under = self.part
+        under.update(view, "play", None)
+        self.part = ArtPart(self, under, isinstance(message.request, anim.Opening))  # not `_bring`: `under` stays
 
     def _to_closing(self, message):
         """The rose closes, back to Playing."""
-        raise NotImplementedError("the paper look's closing")
+        view = view_of(message.request.show)
+        part = self.part
+        if part is not None and part.kind == "art" and part.rose is not None:
+            part.close(view)
+        else:
+            self._show_playing(view, "play", None)
 
     # ---- drawing
 
@@ -843,7 +1080,11 @@ class Front:
 
     def __init__(self, renderer, builder, clock, venue_of, today):
         self._renderer, self._clock, self._venue_of = renderer, clock, venue_of
-        self.scene = Scene(builder, clock, today)
+        # The setting is the app's, and `venue_of` is the app's own method: the app is asked through it, each time,
+        # as a menu switches the art on and off
+        app = getattr(venue_of, "__self__", None)
+        self.scene = Scene(builder, clock, today,
+                           lambda: getattr(getattr(app, "settings", None), "visuals", True))
         self._paper = False  # the request before this one was a paper one
         self._asleep = False
         self._mark = None  # the job that cuts a postmark, and when the hold bar it is for came up

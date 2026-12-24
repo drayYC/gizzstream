@@ -576,7 +576,7 @@ class Paper:
 
     def __init__(self):
         self.g = Stepped(push.PaperRenderer, 90)
-        self.front = paper.Front(self.g.renderer, None, self.g.clock, lambda iso: f"Venue of {iso}",
+        self.front = paper.Front(self.g.renderer, HandBuilder(), self.g.clock, lambda iso: f"Venue of {iso}",
                                  datetime.date.today)
         self.scene = self.front.scene
 
@@ -595,7 +595,7 @@ def stage(applied):
 def recorded(renderer=None):
     renderer = renderer or RecordingRenderer()
     clock = AppClock()
-    return paper.Front(renderer, None, clock, lambda iso: f"Venue of {iso}", datetime.date.today), renderer
+    return paper.Front(renderer, HandBuilder(), clock, lambda iso: f"Venue of {iso}", datetime.date.today), renderer
 
 
 def test_r2_a_paper_post_goes_on_as_a_screen_under_todays_name():
@@ -794,11 +794,12 @@ def test_r25_the_move_ends_its_run_and_what_follows_takes_nothing(stage, applied
     assert [message.kind for message in applied] == ["landing"] and not stage.g.problems
 
 
-def test_r25_a_part_that_is_not_there_yet_is_a_drawing_error():
+def test_r25_a_part_that_raises_is_a_drawing_error(monkeypatch):
+    monkeypatch.setattr(paper.ArtPart, "picture", lambda self, now: 1 / 0)
     stage = Paper()
     stage.front.post(Ambient(show_of(1)))
     stage.run()
-    assert [(name, type(error)) for name, error in stage.g.problems] == [("Ambient", NotImplementedError)]
+    assert [(name, type(error)) for name, error in stage.g.problems] == [("Ambient", ZeroDivisionError)]
 
 
 def minute_lines(caplog):
@@ -953,7 +954,7 @@ class Desk:
 
     def __init__(self):
         self.now = 1000.0
-        self.scene = paper.Scene(None, lambda: self.now, datetime.date.today)
+        self.scene = paper.Scene(HandBuilder(), lambda: self.now, datetime.date.today)
 
     def post(self, request, venue=None):
         kind = paper.KINDS[type(request)]
@@ -2004,3 +2005,269 @@ def test_r19_the_dials_two_drawings_of_one_picture_pass_the_time_once(monkeypatc
     desk.post(posted(hot=1))
     look(desk, 0.1)
     assert len(steps) == 1 and steps[0] > 0
+
+
+# --- the art and what is made ahead for it -------------------------------------------------------------------------
+
+GD = ui_samples.GD
+
+
+def kinds_of(desk):
+    return [job.kind for job in desk.scene.builder.jobs]
+
+
+def resting(show=GD, seconds=2.0, made=True):
+    """A desk whose Playing has been up long enough to ask for what is wanted next; with `made`, that is made."""
+    desk = playing_desk()
+    desk.post(Spin(show))
+    look(desk)
+    look(desk, seconds)
+    if made:
+        desk.scene.builder.step()
+    return desk
+
+
+def turned_on(show=GD):
+    """A desk with the rose on and open, and the time of its own that it shows."""
+    desk = resting(show)
+    desk.post(Opening(show))
+    look(desk)
+    look(desk, 1.0)
+    return desk
+
+
+def open_rose(part, seconds):
+    """The rose of `part`'s show `seconds` after it has opened."""
+    return paper.Rose(part.under.night).draw(6.0 + seconds)
+
+
+def test_r22_the_dial_and_then_the_rose_are_asked_for_a_moment_into_playing():
+    desk = playing_desk()
+    desk.post(Spin(GD))
+    look(desk)
+    look(desk, 1.1)
+    assert kinds_of(desk) == []
+    look(desk, 0.2)
+    look(desk, 1.0)
+    assert kinds_of(desk) == ["dial", "rose"]
+    paused = playing_desk()
+    paused.post(Spin(GD, state="pause"))
+    look(paused)
+    look(paused, 5.0)
+    assert kinds_of(paused) == []
+
+
+@pytest.mark.parametrize("leaves", ("another show", "a drop"))
+def test_r22_what_is_not_made_yet_is_cancelled_when_its_show_is_left(leaves):
+    desk = resting(made=False)
+    if leaves == "a drop":
+        desk.scene.drop()
+    else:
+        desk.post(Spin(PHISH))
+    assert [job.cancelled for job in desk.scene.builder.jobs[:2]] == [True, True]
+
+
+def test_r22_a_made_rose_stays_over_a_drop_and_a_pause_and_is_not_made_again():
+    desk = resting()
+    desk.post(Spin(GD, state="pause"))
+    look(desk, 0.1)
+    desk.scene.drop()
+    desk.post(Ambient(GD))
+    picture = look(desk, 0.1)
+    assert kinds_of(desk) == ["dial", "rose"]
+    same(picture, desk.scene.part.rose.draw(6.0))  # after a menu it is a cut: no record
+
+
+def test_r22_a_dial_over_playing_is_the_one_made_ahead_and_is_used_once():
+    desk = resting()
+    ahead = desk.scene.builder.jobs[0].result
+    desk.post(posted(hot=1))
+    assert desk.dialer is ahead
+    desk.post(Spin(GD))
+    look(desk, 0.1)
+    look(desk, 2.0)
+    assert kinds_of(desk) == ["dial", "rose", "dial"]
+
+
+def test_r22_a_rose_that_fails_leaves_playing_and_is_not_asked_for_again(monkeypatch):
+    monkeypatch.setattr(paper, "_bloom", lambda look_: 1 / 0)
+    desk = resting()
+    desk.post(Opening(GD))
+    look(desk, 0.1)
+    part = desk.scene.part
+    assert part.rose is None and not part.moving and part.watch is None
+    same(desk.scene.picture, part.under.picture(desk.now))
+    desk.post(Ambient(GD))
+    look(desk, 3.0)
+    assert kinds_of(desk) == ["dial", "rose"]
+
+
+def test_r23_the_record_opens_onto_the_rose(monkeypatch):
+    desk = resting()
+    desk.post(Opening(GD))
+    first = look(desk).copy()
+    part, since = desk.scene.part, desk.now
+    shown = open_rose(part, 0.0)
+    half = look(desk, 0.3)
+    p, turn = paper.motion.opening(desk.now - since)
+    same(half, paper.record.through(part.night, part._old, shown, p, paper.record.MX, paper.record.MY,
+                                    paper.record.MR, turn))
+    assert 0 < p < 1 and part.moving and part.watch is None and (first != half).any()
+    look(desk, 0.6)
+    same(desk.scene.picture, open_rose(part, desk.now - since - paper.motion.OPEN))
+    assert not part.moving and part.watch is part.rose
+
+
+def test_r23_playing_goes_on_until_the_rose_is_made_and_the_record_opens_then():
+    desk = resting(made=False)
+    desk.post(Opening(GD))
+    look(desk, 0.1)
+    part = desk.scene.part
+    assert part.rose is None and part.moving
+    same(desk.scene.picture, part.under.picture(desk.now))
+    desk.scene.builder.step()
+    look(desk, 0.1)
+    since = desk.now
+    look(desk, 0.3)
+    assert part.moving and part.since == since
+
+
+def test_r23_without_an_opening_the_rose_comes_as_a_cut_when_it_is_made():
+    desk = resting(made=False)
+    desk.post(Ambient(GD))
+    look(desk, 0.1)
+    part = desk.scene.part
+    assert part.rose is None and not part.moving
+    desk.scene.builder.step()
+    same(look(desk, 0.1), open_rose(part, 0.0))
+
+
+def test_r23_the_songs_name_rises_over_the_rose_and_sinks_again():
+    desk = turned_on()
+    part, since = desk.scene.part, desk.scene.part.since
+    desk.post(Ambient(dataclasses.replace(GD, n=13, track="Deal")))
+    assert desk.scene.part is part
+    look(desk, 0.1)
+    named = desk.now
+    plain_rose = lambda: open_rose(part, desk.now - since - paper.motion.OPEN)
+    picture = look(desk, 0.5)
+    up = paper.motion.named(desk.now - named)
+    same(picture, paper.messages.caption(plain_rose().copy(), part.night, up))
+    assert up == 1 and (picture != plain_rose()).any()
+    same(look(desk, 6.0), plain_rose())
+
+
+def closing_frame(part, shown, p, turn):
+    return paper.record.through(part.night, playing(part.night, 0.0), shown, p, paper.record.MX, paper.record.MY,
+                                paper.record.MR, turn)
+
+
+def test_r23_the_record_runs_back_to_playing_and_the_paused_show_follows():
+    desk = turned_on()
+    part, shown = desk.scene.part, desk.scene.picture.copy()
+    desk.post(Closing(GD))
+    posted_at = desk.now
+    picture = look(desk, 0.2)
+    p, turn = paper.motion.closing(desk.now - posted_at)
+    same(picture, closing_frame(part, shown, p, turn))
+    assert part.moving and part.watch is None
+    look(desk, 0.3)
+    assert desk.scene.part.kind == "playing" and desk.scene.part.night is part.under.night
+    desk.post(Spin(GD, state="pause"))
+    look(desk, 0.1)
+    assert desk.scene.part.state == "pause"
+
+
+def test_r23_the_record_runs_back_to_the_song_that_the_closing_names():
+    desk = turned_on()
+    part, shown = desk.scene.part, desk.scene.picture.copy()
+    desk.post(Closing(dataclasses.replace(GD, n=13, track="Deal")))
+    posted_at = desk.now
+    picture = look(desk, 0.2)
+    assert part.night.v.track == "Deal"
+    same(picture, closing_frame(part, shown, *paper.motion.closing(desk.now - posted_at)))
+
+
+def test_r23_closing_while_opening_runs_back_from_where_it_had_got_to():
+    desk = resting()
+    desk.post(Opening(GD))
+    look(desk)
+    reached = paper.motion.opening(0.2)[0]
+    shown = look(desk, 0.2).copy()
+    part = desk.scene.part
+    desk.post(Closing(GD))
+    posted_at = desk.now
+    picture = look(desk, 0.01)
+    p, turn = paper.motion.closing(desk.now - posted_at)
+    assert p > reached
+    same(picture, closing_frame(part, shown, reached, turn))
+
+
+def test_r23_closing_before_the_rose_is_there_is_playing_at_once():
+    desk = resting(made=False)
+    desk.post(Opening(GD))
+    desk.post(Closing(GD))
+    assert desk.scene.part.kind == "playing"
+
+
+def test_r23_closing_for_another_show_keeps_the_rose_until_that_stage_is_made():
+    desk = turned_on()
+    part, since = desk.scene.part, desk.scene.part.since
+    desk.post(Closing(PHISH))
+    desk.post(Spin(PHISH))
+    picture = look(desk, 0.1)
+    assert desk.scene.part is part and part.moving
+    same(picture, paper.Rose(part.night).draw(6.0 + desk.now - since - paper.motion.OPEN))
+    desk.scene.builder.step()
+    look(desk, 0.1)
+    assert desk.scene.part.kind == "playing" and desk.scene.part.night.v.code == "Phish"
+
+
+def test_r23_a_saving_notice_while_another_show_is_awaited_leaves_it_awaited():
+    desk = turned_on()
+    desk.post(Closing(PHISH))
+    save(desk, "failed")
+    look(desk, 0.1)
+    desk.scene.builder.step()
+    look(desk, 0.1)
+    assert desk.scene.part.kind == "playing" and desk.scene.part.night.v.code == "Phish"
+
+
+@pytest.mark.parametrize("request_, kind", [(Spin(GD, state="pause"), "playing"), (Spin(GD), "playing"),
+                                            (posted(hot=1), "dial")], ids=("pause", "playing", "dial"))
+def test_r23_any_other_message_cuts_the_rose(request_, kind):
+    desk = turned_on()
+    desk.post(request_)
+    look(desk, 0.1)
+    assert desk.scene.part.kind == kind
+
+
+def test_r23_a_closing_and_a_flight_in_one_round_are_the_flight(unslept):
+    desk = turned_on()
+    desk.post(Closing(GD))
+    desk.post(Travel(asked(), 1977))
+    look(desk, 0.1)
+    assert desk.scene.part.kind == "flight"
+
+
+def test_r22_the_guard_is_given_the_rose_under_the_name_ambient():
+    desk = turned_on()
+    message = paper.Message("art", Ambient(GD), "Ambient", desk.now)
+    desk.scene.put(message)
+    screen = paper.Screen(desk.scene, message, "Ambient")
+    run = screen.start({})
+    assert run.watch is None
+    desk.now += 0.1
+    run.frame(0)
+    assert run.watch is desk.scene.part.rose and screen.name == "Ambient"
+
+
+@pytest.mark.parametrize("visuals", (True, False))
+def test_r22_with_the_art_off_nothing_asks_for_a_rose(visuals):
+    renderer = RecordingRenderer()
+    app = make_app(renderer, AppClock(), settings=ui_settings.Settings(look="paper", visuals=visuals))
+    scene = app._poster._renderer.scene
+    assert scene.visuals() is visuals
+    scene.builder, scene.clock = HandBuilder(), lambda: 1000.0
+    scene.rose_for(paper.adapter.stage(paper.view_of(GD)))
+    assert [job.kind for job in scene.builder.jobs] == (["rose"] if visuals else [])
