@@ -8,8 +8,10 @@ text.py    one-line text, fitting and wrapping, chips, track-title cleaning and 
 screens.py every screen as a pure function of a view, checked against reference pictures.
 input.py   the input model, the board adapter and the press guard.
 display.py the panel: block pushes, the backlight and the screen flags. Standard library on import.
-render.py  the renderer: one thread that draws, pushes, fades the light and picks the frame rate.
+render.py  the renderer: draws and picks the frame rate; in today's look it also pushes and fades the light.
 anim.py    the requests the renderer takes, and the animation each one runs.
+push.py    the paper look's way of sending: a second renderer, with a thread that sends whole pictures.
+papermoon/ the paper look's drawing code, as delivered; no screen of the app uses it yet.
 app.py     the program for `UI: gizz`: the threads and the wiring to the board, archive and players.
 states.py  the screen state machine, pure: events and a clock in, requests out.
 adapters.py the archive, the players, the network and the date logic behind small interfaces.

@@ -4,7 +4,8 @@ Only the standard library loads on import: numpy, viz, board, digitalio, adafrui
 gpiozero load when a Display is made or used, so the classic screen, which imports screen_flags from
 here, loads nothing new.
 
-After the renderer has started, only its thread may call a Display. There is no lock here on purpose.
+After the renderer has started, only one thread may call a Display: `ui-renderer`, or in the paper look
+`ui-push` (`ui.push`). There is no lock here on purpose.
 """
 import logging
 import os

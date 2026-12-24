@@ -558,6 +558,9 @@ class App:
             source = self._make_input(self.board, self.controller.label_for, lambda: self.controller.screen)
             if self.favorites is not None:
                 self._post(("favorites", self.favorites.start()))  # before "loaded": the Dial opens with its hearts
+            if self.settings.look == "paper":
+                from timemachine.ui import push
+                push.freeze_memory()  # here, while Collecting is still up, so that no first turn of a knob is late
             self._post(("loaded", model, date, snap, source))
             if self.favorites is not None:
                 self.favorites.start_copying()  # before the updater, whose first run can take minutes
@@ -1365,10 +1368,15 @@ def main(parms):
     board = controls.Time_Machine_Board(mdy_bounds=None, with_screen=False)
     display = Display(brightness=settings.brightness)
     made = []
-    renderer = Renderer(display, time.monotonic, settings.fps_cap,
-                        on_slow_scene=lambda name, fps: made[0].on_slow_scene(name, fps) if made else None,
-                        on_error=_renderer_error,
-                        on_shown=lambda request: made[0].on_shown(request) if made else None)
+    renderer_class, rate = Renderer, settings.fps_cap
+    if settings.look == "paper":
+        from timemachine.ui import push  # inside: today's look never loads it or the drawing code behind it
+        push.prepare(settings)
+        renderer_class, rate = push.PaperRenderer, settings.paper_fps
+    renderer = renderer_class(display, time.monotonic, rate,
+                              on_slow_scene=lambda name, fps: made[0].on_slow_scene(name, fps) if made else None,
+                              on_error=_renderer_error,
+                              on_shown=lambda request: made[0].on_shown(request) if made else None)
     app = App(renderer, time.monotonic, settings, board=board, builder=Builder(display.rotation),
               get_ip=adapters.get_ip, load_archive=default_archive, make_player=default_player,
               make_updater=default_updater, collections=collections, update_now=bool(config.UPDATE_COLLECTIONS),

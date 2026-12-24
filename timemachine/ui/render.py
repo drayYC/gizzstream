@@ -1,4 +1,6 @@
-"""The renderer: one thread that draws and pushes, and the only code that does.
+"""The renderer: one thread that draws, and in today's look also pushes.
+
+In the paper look `push.PaperRenderer` runs this code on the same thread, and `ui-push` sends what it draws.
 
 Other threads call `post()`, `hold()`, `release()`, `sleep()`, `wake()` and `stats()`; each takes one short
 lock that guards an assignment, sets an event and returns. Nothing is drawn, pushed, logged or called back
@@ -7,6 +9,9 @@ A test calls `step()` itself with a fake clock.
 
 There is one slot each for the picture, the hold bar and the light (`sleep` or `wake`), so a new picture can
 never lose a `sleep()` or a `wake()`, and they never lose a picture.
+
+A picture to send is a Pillow picture, dithered on the way, or a finished RGB565 array (`Frame.packed`), whose
+pixels are sent as they are.
 """
 import collections
 import functools
@@ -18,7 +23,7 @@ import numpy as np
 from PIL import Image
 
 from timemachine.ui import anim, screens, viz
-from timemachine.ui.display import HEIGHT, WIDTH, pack565
+from timemachine.ui.display import HEIGHT, WIDTH, _unpack565, pack565
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +67,33 @@ def _soonest(*delays):
     return min(due) if due else None
 
 
+def _unpacked(packed):
+    """The picture of a finished RGB565 array, with the levels the panel shows."""
+    return Image.fromarray(_unpack565(packed), "RGB")
+
+
+def _kept(frame):
+    """`frame`, and when it is a finished picture: its array checked and copied, its picture made only if asked for."""
+    if frame.packed is None:
+        return frame
+    packed = np.asarray(frame.packed)
+    if packed.shape != (HEIGHT, WIDTH) or packed.dtype.kind != "u" or packed.dtype.itemsize != 2:
+        raise ValueError(f"a packed frame of shape {packed.shape} and type {packed.dtype}")
+    packed = packed.astype(">u2")  # a copy: the run may draw its next frame into the same array
+    return anim.Frame(functools.partial(_unpacked, packed), packed=packed)
+
+
+def _over(packed, base, barred):
+    """`packed` with the pixels in which `barred` differs from `base`, its picture, dithered.
+
+    Only those: a second dither of the rest would move some of its levels.
+    """
+    changed = (np.asarray(barred) != np.asarray(base)).any(axis=2)
+    out = packed.copy()
+    out[changed] = pack565(viz.to_panel(barred))[changed]
+    return out
+
+
 def _name(request):
     if request is None:
         return "the screen"
@@ -69,7 +101,9 @@ def _name(request):
 
 
 class _Tiers:
-    """Which of TIERS the Pi keeps up with, judged by what running frames cost (draw plus push).
+    """Which step of speed the Pi keeps up with, judged by what running frames cost.
+
+    `down` and `up` hold one limit for each step, fastest first, as SLOW_DOWN and SPEED_UP do for TIERS.
 
     The tier belongs to the animation: `enter` names the one that begins, and an animation that comes back gets
     the tier it last held. The window starts again after a change, after a pause and on a new animation, so a
@@ -77,7 +111,8 @@ class _Tiers:
     moves the tier, else None.
     """
 
-    def __init__(self):
+    def __init__(self, down=SLOW_DOWN, up=SPEED_UP):
+        self._down, self._up = down, up
         self.index = 0
         self._kind = None  # the animation whose cost the window judges
         self._held = {}  # name -> the index that animation held when another took over
@@ -96,14 +131,15 @@ class _Tiers:
         self._samples = collections.deque()  # (end, cost) of the last UP_AFTER seconds
         self._start = self._end = None
 
-    def add(self, started, ended):
+    def add(self, started, ended, cost=None):
+        """One frame. Its cost is the time it took, unless the caller knows better: draw and push may overlap."""
         if self._end is not None and started - self._end > PAUSE:
             self.reset()
         if self._start is None:
             self._start = started
         self._end = ended
         samples = self._samples
-        samples.append((ended, ended - started))
+        samples.append((ended, ended - started if cost is None else cost))
         while samples[0][0] <= ended - UP_AFTER:
             samples.popleft()
         span = ended - self._start
@@ -111,12 +147,13 @@ class _Tiers:
             return None
         recent = [cost for end, cost in samples if end > ended - WINDOW]
         average = sum(recent) / len(recent)
-        wanted = 2 if average > SLOW_DOWN[2] else 1 if average > SLOW_DOWN[1] else self.index
+        # The slowest step whose limit is passed, so that one move can go down several
+        wanted = next((i for i in range(len(self._down) - 1, 0, -1) if average > self._down[i]), self.index)
         if wanted > self.index:
             return self._move(wanted, average)
         if span >= UP_AFTER and self.index > 0:
             average = sum(cost for _, cost in samples) / len(samples)
-            if average <= SPEED_UP[self.index]:
+            if average <= self._up[self.index]:
                 return self._move(self.index - 1, average)
         return None
 
@@ -224,10 +261,15 @@ class _Numbers:
 
 
 class Renderer:
+    # The speeds it draws at, fastest first, with `_Tiers`' limits for them, and the highest `fps_cap` it takes.
+    # A subclass that sends on another thread has its own, and replaces the few methods where a picture's fate is
+    # known: `_frame_out`, `_pushed`, `_panel_has_picture` and `_show_trouble`.
+    STEPS, DOWN, UP, FASTEST = TIERS, SLOW_DOWN, SPEED_UP, 20
+
     def __init__(self, display, clock=time.monotonic, fps_cap=20, on_slow_scene=None, on_error=None, on_shown=None):
         self._display = display
         self._clock = clock
-        self._fps_cap = min(20, max(1, fps_cap))
+        self._fps_cap = min(self.FASTEST, max(1, fps_cap))
         self._on_slow_scene = on_slow_scene
         self._on_shown = on_shown
         self._on_error = on_error
@@ -240,7 +282,7 @@ class Renderer:
         self._hold = None  # ("hold", text, time of hold()) or ("release",), the newer of the two, not yet taken
         self._stopped = False
         self._thread = None
-        self._tiers = _Tiers()
+        self._tiers = _Tiers(self.DOWN, self.UP)
         self._published = {"tier": self._fps(), "animations": {}}  # for stats()
         # The renderer thread only
         self._shared = {}  # what runs keep between requests
@@ -250,7 +292,8 @@ class Renderer:
         self._last = -1  # the last frame of the run that was drawn
         self._due_at = 0.0  # when the next frame may be drawn: on the grid of the tier, never earlier than its frame
         self._image = None  # the last frame's picture, without the hold bar, or the function that makes it
-        self._sent = None  # what the last push meant the panel to show: the picture with the bar if there is one; None: `_image`
+        self._packed = None  # the last frame's finished RGB565 array, when it came as one: `_image` is then made from it
+        self._sent = None  # what the last push meant the panel to show: the picture with the bar if there is one; None: `_base()`
         self._bar = None  # (text, time of hold()) while a hold bar is up
         self._bar_fill = None  # the fill, in pixels, last pushed; None while the bar is not on the panel
         self._bar_at = 0.0  # when the bar may be pushed again
@@ -472,7 +515,8 @@ class Renderer:
         """A11: the kind of request changes, and there is a picture on the panel to blend from."""
         return (
             getattr(request, "crossfades", True) and self._request is not None and self._image is not None
-            and self._drawn and type(request) is not type(self._request)
+            and type(request) is not type(self._request)
+            and self._panel_has_picture()  # last: asking may have to wait for it
         )
 
     def _fall_asleep(self, now):
@@ -561,12 +605,12 @@ class Renderer:
         """Make the new request's frame 0 now, once: it is the end of the blends and then the first frame drawn."""
         run = self._run
         try:
-            frame = run.frame(0)
+            frame = _kept(run.frame(0))  # copied now: the run may draw over its array while the blends run
             image = frame.image() if callable(frame.image) else frame.image
         except Exception as error:
             self._fail(self._request, error)
             return
-        self._first = (run, anim.Frame(image, frame.push, frame.ready))
+        self._first = (run, anim.Frame(image, frame.push, frame.ready, packed=frame.packed))
         self._fade = _Fade(old.convert("RGB"), image.convert("RGB"), self._clock())  # after the slow first frame, if any
         self._t0 = self._due_at = self._fade.end()  # the request's own clock starts when the blends are over
 
@@ -659,7 +703,7 @@ class Renderer:
         self._after_push(ok, whole)
 
     def _fps(self):
-        return min(self._fps_cap, TIERS[self._tiers.index])
+        return min(self._fps_cap, self.STEPS[self._tiers.index])
 
     def _grid_after(self, run, now):
         """The first point after `now` of this tier's grid. The frame drawn there is still floor(elapsed x rate)."""
@@ -681,6 +725,10 @@ class Renderer:
         self._last = n
         # A late frame is skipped, never queued: the next one is due on the next grid point after the push
         self._due_at = self._grid_after(run, ended)
+        self._frame_out(run, ok, whole, started, drawn, ended, n)
+
+    def _frame_out(self, run, ok, whole, started, drawn, ended, n):
+        """What follows the push of a run's own frame `n`: the resend, the numbers, and `on_shown`."""
         self._after_push(ok, whole)
         self._measure(run, ok, started, drawn, ended, n)
         if ok and not self._asleep and not self._told:
@@ -711,7 +759,7 @@ class Renderer:
             return
         self._request = None  # a wake must not draw it again
         self._end_animation()
-        if not self._drawn:
+        if not self._panel_has_picture():
             self._show_trouble()
         else:
             self._light_up()  # the last good picture stays, and the light with it
@@ -733,30 +781,40 @@ class Renderer:
             return
         request = self._request
         name = _name(request)
+        numbers = self._numbers(name)
+        numbers.add(started, drawn - started, ended - drawn, number, self._from_bytes)
+        self._judge(run, request, started, ended)
+        self._publish(name, numbers)
+
+    def _numbers(self, name):
+        """The numbers of the animation on show, begun under `name` if there are none."""
         if self._current is None:
             self._current = (name, _Numbers())
-        self._current[1].add(started, drawn - started, ended - drawn, number, self._from_bytes)
-        self._count_for_tier(run, request, started, ended)
+        return self._current[1]
+
+    def _judge(self, run, request, started, ended, cost=None):
+        """What a frame of the request on show says about the speed: for the tier, and for the slow-scene guard."""
+        self._count_for_tier(run, request, started, ended, cost)
         if self._fps_cap >= GUARD_FPS:
             fps = self._guard.add(getattr(run, "watch", None), started, ended)
             if fps is not None:
-                self._call(self._on_slow_scene, name, fps)
-        self._publish(name)
+                self._call(self._on_slow_scene, _name(request), fps)
 
-    def _count_for_tier(self, run, request, started, ended):
+    def _count_for_tier(self, run, request, started, ended, cost=None):
         if not getattr(request, "moves_tier", True):
             return  # a short transition runs at the tier in force and says nothing about it
         running = run.length is None or run.length > 1 or request.after is not None
         if not running:
             self._tiers.reset()  # a still picture says nothing about how fast the Pi is
             return
-        moved = self._tiers.add(started, ended)
+        moved = self._tiers.add(started, ended, cost)
         if moved is not None:
             logger.info("Frame rate now %d a second (frames took %.0f ms on average)", self._fps(), moved[1] * 1000)
             self._due_at = self._grid_after(run, ended)
 
-    def _publish(self, name):
-        self._values[name] = self._current[1].values(self._fps())
+    def _publish(self, name, numbers):
+        """Put `numbers`, those of `name`, where `stats()` reads them."""
+        self._values[name] = numbers.values(self._fps())
         published = {"tier": self._fps(), "animations": dict(self._values)}
         with self._lock:
             self._published = published
@@ -780,9 +838,13 @@ class Renderer:
         Until a whole picture has reached the panel every push is one: boxes on top of nothing, or on top of a
         picture that never arrived, would leave the rest of the panel wrong.
         """
-        self._image = frame.image
+        frame = _kept(frame)  # before anything changes: a bad array leaves the last good picture
+        self._image, self._packed = frame.image, frame.packed
         self._from_bytes = False
         mode = anim.ROWS if first or not self._drawn else frame.push
+        if frame.packed is not None and self._bar is None:
+            self._sent = None
+            return self._send_picture(frame.packed), True  # whole: boxes of it could leave the rest of the panel behind
         if frame.panel is not None and self._bar is None and mode is anim.WHOLE:
             # Built ahead: no dither, pack or turn. Not the first frame, not under the bar, not as rows: those
             # need the picture, which `frame.image` still makes
@@ -810,16 +872,32 @@ class Renderer:
         return ok, whole
 
     def _push_picture(self, image, mode, new_fill):
+        if isinstance(image, np.ndarray):
+            return self._send_picture(image), True
         if mode == anim.ROWS:
             return self._push_rows(image), True  # what differs from the panel's picture, which is the whole of it
         if mode is anim.WHOLE:
-            return self._display.push_image(image), True
+            return self._send_picture(image), True
         boxes = [BAR_BOX, *mode] if new_fill else mode  # the part of the bar left of the box
         ok = True
-        for x, y, w, h in boxes:
-            sent = self._display.push_image(image.crop((x, y, x + w, y + h)), x, y)
+        for box in boxes:
+            sent = self._send_picture(image, box)
             ok = ok and sent
         return ok, False
+
+    def _send_picture(self, picture, box=None):
+        """Push a picture to send, or the box (x, y, w, h) of it."""
+        finished = isinstance(picture, np.ndarray)
+        if box is None:
+            return self._display.push(picture, 0, 0, WIDTH, HEIGHT) if finished else self._display.push_image(picture)
+        x, y, w, h = box
+        if finished:
+            return self._display.push(picture[y:y + h, x:x + w], x, y, w, h)
+        return self._display.push_image(picture.crop((x, y, x + w, y + h)), x, y)
+
+    def _base(self):
+        """The last frame as it is sent when no hold bar is over it."""
+        return self._packed if self._packed is not None else self._picture()
 
     def _picture(self):
         """The last frame's picture, made now if the frame left it to be made."""
@@ -828,7 +906,7 @@ class Renderer:
         return self._image
 
     def _resend_whole(self):
-        return self._display.push_image(self._sent if self._sent is not None else self._picture())
+        return self._send_picture(self._sent if self._sent is not None else self._base())
 
     # ------------------------------------------------------------------ the hold bar
 
@@ -845,7 +923,7 @@ class Renderer:
                 self._resend_push = self._resend_whole
             if on_panel:
                 try:
-                    self._push_strip(self._picture())  # its top rows
+                    self._push_strip(self._base())  # its top rows
                 except Exception as error:
                     self._drop_picture(self._request, error)
             return
@@ -853,10 +931,13 @@ class Renderer:
             self._bar, self._bar_fill = (hold[1], hold[2]), None
 
     def _barred(self, image):
-        """`image` under the bar as it is now, and the bar's fill in pixels."""
+        """The picture to send for `image`, the last frame's, under the bar as it is now; and the bar's fill in pixels."""
         text, started = self._bar
         frac = min(1.0, (self._clock() - started) / HOLD_FILL)
-        return screens.hold_bar(image, text, frac), int((WIDTH - 1) * frac)
+        barred = screens.hold_bar(image, text, frac)
+        if self._packed is not None:
+            barred = _over(self._packed, image, barred)
+        return barred, int((WIDTH - 1) * frac)
 
     def _bar_due(self):
         """Push the bar when its fill moved, at most once a frame. Seconds until it is next due, or None.
@@ -883,20 +964,16 @@ class Renderer:
         return None if now >= end else max(0.0, min(self._bar_at, end) - now)
 
     def _push_strip(self, image):
-        """Push the top 17 rows of `image`, or all of it while no whole picture has reached the panel.
+        """Push the top 17 rows of `image`, a picture to send, or all of it while no whole picture has reached the panel.
 
         If the panel takes nothing, the whole of it goes again later; only a whole picture that got through
         cancels that.
         """
         whole = not self._drawn
-        x, y, w, h = BAR_BOX
-        if whole:
-            ok = self._display.push_image(image)
-        else:
-            ok = self._display.push_image(image.crop((x, y, x + w, y + h)), x, y)
+        ok = self._send_picture(image, None if whole else BAR_BOX)
         self._pushed(ok and whole)
         if not ok:
-            self._resend_push = functools.partial(self._display.push_image, image)
+            self._resend_push = functools.partial(self._send_picture, image)
             self._resend_at = self._clock() + RESEND_EVERY
         elif whole:
             self._resend_at = None
@@ -904,7 +981,7 @@ class Renderer:
 
     def _drop_picture(self, request, error):
         """The last frame's picture cannot be made: the request is dropped like any drawing error, and the picture with it."""
-        self._image = self._sent = None
+        self._image = self._packed = self._sent = None
         self._resend_at = None
         self._bar = self._bar_fill = None
         self._fail(request, error)
@@ -923,6 +1000,10 @@ class Renderer:
             sent = self._display.push(part.tobytes(), left, top, right - left + 1, bottom - top + 1)
             ok = ok and sent
         return ok
+
+    def _panel_has_picture(self):
+        """Has a whole picture reached the panel? Here a push has said so before anyone can ask."""
+        return self._drawn
 
     def _pushed(self, ok):
         if ok:
@@ -956,18 +1037,23 @@ class Renderer:
 
         When neither reaches the panel the same attempt is made again once a second, like any whole picture.
         """
-        pushes = []
-        try:
-            notice = screens.notice("Screen trouble", "Could not draw this screen", "Turn the box off and on.")
-            pushes.append(functools.partial(self._display.push_image, notice))
-        except Exception:
-            logger.exception("The notice could not be drawn")
-        grey = np.full((HEIGHT, WIDTH), GREY, ">u2").tobytes()
-        pushes.append(functools.partial(self._display.push, grey, 0, 0, WIDTH, HEIGHT))
+        notice, grey = self._trouble_pictures()
+        pushes = [] if notice is None else [functools.partial(self._display.push_image, notice)]
+        pushes.append(functools.partial(self._display.push, grey.tobytes(), 0, 0, WIDTH, HEIGHT))
         self._resend_push = functools.partial(self._first_that_works, pushes)
         ok = self._resend_push()
         self._pushed(ok)
         self._resend_at = None if ok else self._clock() + RESEND_EVERY
+
+    @staticmethod
+    def _trouble_pictures():
+        """The notice, or None when it cannot be drawn, and the grey picture (RGB565) for when it does not get there."""
+        notice = None
+        try:
+            notice = screens.notice("Screen trouble", "Could not draw this screen", "Turn the box off and on.")
+        except Exception:
+            logger.exception("The notice could not be drawn")
+        return notice, np.full((HEIGHT, WIDTH), GREY, ">u2")
 
     @staticmethod
     def _first_that_works(pushes):

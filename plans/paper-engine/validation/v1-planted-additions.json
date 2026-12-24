@@ -1,0 +1,33 @@
+{
+"about": "Planted pass of V1: laid over v1-base-cases.json, the real results of the older files at 23cd9d8. One passing test per requirement of the spec that has its test in test/test_paper_engine.py, with seconds; the build's real names will differ after test_r<n>_.",
+"passed": {
+"test_paper_engine": {
+"test_r10_drawing_error": 1.0,
+"test_r11_shutdown": 1.0,
+"test_r12_stop": 1.0,
+"test_r13_stuck_panel": 1.0,
+"test_r14_packed": 1.0,
+"test_r15_tiers": 1.0,
+"test_r16_thirty_a_second": 1.0,
+"test_r17_settings": 1.0,
+"test_r18_gel": 1.0,
+"test_r19_gc_and_interval": 1.0,
+"test_r1_one_choice": 1.0,
+"test_r20_as_delivered": 1.0,
+"test_r21_packaging": 1.0,
+"test_r22_references": 1.0,
+"test_r23_tools": 1.0,
+"test_r24_ui_look": 1.0,
+"test_r25_demo_look": 1.0,
+"test_r27_docs": 1.0,
+"test_r2_today_bytes": 1.0,
+"test_r3_whole_pictures": 1.0,
+"test_r4_one_place": 1.0,
+"test_r5_only_ui_push": 1.0,
+"test_r6_results_later": 1.0,
+"test_r7_resend": 1.0,
+"test_r8_light": 1.0,
+"test_r9_on_shown": 1.0
+}
+}
+}
