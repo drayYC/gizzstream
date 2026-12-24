@@ -96,12 +96,16 @@ class Frame:
     `panel`, for a whole frame, is that picture already dithered and in the panel's own order (`Display.push_rotated`
     sends it as it is). `image` is then a function and stays the picture of the frame, for a hold bar, a resend or
     a fade: the renderer sends `panel` only when none of those is in play.
+    `packed` is a finished picture: a (128, 160) array of unsigned 16-bit RGB565 in landscape rows, in any byte
+    order. It goes to the panel bit for bit, so nothing else here is looked at (`image` may be None): a hold bar
+    or a fade makes its picture from the array. The renderer keeps a copy, so a run may draw into it again.
     """
 
     image: object
     push: object = WHOLE
     ready: object = None
     panel: object = None
+    packed: object = None
 
 
 def _built(pre, i, show):

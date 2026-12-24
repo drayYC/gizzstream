@@ -13,8 +13,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
+from PIL import Image
 
+from timemachine.ui import anim, screens, viz
 from timemachine.ui import display as display_mod
 from timemachine.ui import render as render_mod
 from timemachine.ui import settings as settings_mod
@@ -705,3 +708,290 @@ def test_r24_the_tool_imports_the_standard_library_only():
             assert node.level == 0
             names.add(node.module.split(".")[0])
     assert names <= set(sys.stdlib_module_names)
+
+
+# --- finished RGB565 pictures (`Frame.packed`) --------------------------------------------------------------
+
+# every way of sending; a second renderer class is added here and runs the same cases
+RENDERERS = (render_mod.Renderer,)
+BOXES = ((10, 20, 30, 40), (100, 90, 20, 10))
+BAR_TEXT = "Hold to sleep"
+BAR_ROWS = 17
+
+
+@pytest.fixture(params=RENDERERS, ids=lambda cls: cls.__name__)
+def stepped(request):
+    return Stepped(request.param, 90)
+
+
+def noise(seed):
+    return np.random.default_rng(seed).integers(0, 1 << 16, (128, 160), dtype=np.uint16)
+
+
+def dithered_picture(seed):
+    """A smooth picture as the paper look's drawing code finishes it."""
+    from timemachine.ui.papermoon import core
+
+    y, x = np.mgrid[0:128, 0:160]
+    return core.to565(np.dstack([x + seed * 40, y * 2 - seed * 20, (x + y) / 2 + seed * 10]) % 256)
+
+
+KINDS = pytest.mark.parametrize("make", (noise, dithered_picture), ids=("noise", "to565"))
+
+
+class Packed:
+    """A request whose frames are finished pictures, all of them drawn into one array as a run may do."""
+
+    after = None
+
+    def __init__(self, *pictures, push=anim.WHOLE, order=">u2"):
+        self.name = "Packed"
+        self.pictures, self.push = pictures, push
+        self.buffer = np.zeros(pictures[0].shape, np.asarray(pictures[0]).dtype.newbyteorder(order))
+
+    def start(self, shared):
+        request = self
+
+        class Run:
+            rate, length = 20.0, len(request.pictures)
+
+            def frame(self, i):
+                request.buffer[...] = request.pictures[i]
+                return anim.Frame(None, request.push, packed=request.buffer)
+
+        return Run()
+
+
+class Broken(Packed):
+    """A packed frame that is no 128 x 160 array of unsigned 16-bit values."""
+
+    def __init__(self, bad):
+        self.name, self.bad = "Broken", bad
+
+    def start(self, shared):
+        bad = self.bad
+
+        class Run:
+            rate, length = 20.0, 1
+
+            def frame(self, i):
+                return anim.Frame(None, packed=bad)
+
+        return Run()
+
+
+def plain(rgb=(200, 90, 30)):
+    image = Image.new("RGB", (160, 128), rgb)
+    return anim.Static("Plain", lambda: image)
+
+
+def levels(packed):
+    """The picture a panel shows for these values."""
+    from timemachine.ui.papermoon import core
+
+    return Image.fromarray(core.from565(packed), "RGB")
+
+
+def dithered(image):
+    return display_mod.pack565(viz.to_panel(image))
+
+
+def under_bar(packed, frac=1.0):
+    """`packed` with a hold bar over it: what the bar changed is dithered, everything else is as given."""
+    base = levels(packed)
+    barred = screens.hold_bar(base, BAR_TEXT, frac)
+    changed = (np.asarray(barred) != np.asarray(base)).any(axis=2)
+    want = np.array(packed, ">u2")
+    want[changed] = dithered(barred)[changed]
+    assert changed.any() and not changed[BAR_ROWS:].any()
+    return want
+
+
+def shows(stepped, want):
+    got = stepped.panel.picture
+    assert np.array_equal(got, want), f"{int((got != want).sum())} pixels differ"
+
+
+def panel_takes_nothing(stepped, broken=True):
+    stepped.panel.block_error = stepped.panel.image_error = OSError("spi") if broken else None
+
+
+@KINDS
+@pytest.mark.parametrize("order", ("<u2", ">u2"))
+@pytest.mark.parametrize("push", (anim.WHOLE, anim.ROWS, BOXES), ids=("whole", "rows", "boxes"))
+def test_r14_the_panel_gets_the_array_whatever_push_says(stepped, make, order, push):
+    request = Packed(make(1), make(2), push=push, order=order)
+    stepped.renderer.post(request)
+    stepped.run(0.01)
+    shows(stepped, make(1))
+    stepped.run(0.2)
+    shows(stepped, make(2))
+    assert not stepped.problems
+
+
+def test_r14_a_picture_given_beside_the_array_is_not_used(stepped):
+    given = noise(1)
+
+    class Both(Packed):
+        def start(self, shared):
+            class Run:
+                rate, length = 20.0, 1
+
+                def frame(self, i):
+                    return anim.Frame(Image.new("RGB", (160, 128), "red"), packed=given)
+
+            return Run()
+
+    stepped.renderer.post(Both(given))
+    stepped.run(0.1)
+    stepped.renderer.hold(BAR_TEXT)
+    stepped.run(1.0)
+    shows(stepped, under_bar(given))
+
+
+@KINDS
+@pytest.mark.parametrize("order", ("<u2", ">u2"))
+def test_r14_a_hold_bar_dithers_only_what_it_changed_and_release_brings_the_rows_back(stepped, make, order):
+    picture = make(1)
+    request = Packed(picture, order=order)
+    stepped.renderer.post(request)
+    stepped.run(0.1)
+    request.buffer[...] = 0  # the run draws on: the renderer has its own copy
+    stepped.renderer.hold(BAR_TEXT)
+    stepped.run(1.0)
+    shows(stepped, under_bar(picture))
+    stepped.renderer.release()
+    stepped.run(0.1)
+    shows(stepped, picture)
+    assert not stepped.problems
+
+
+@KINDS
+def test_r14_frames_drawn_under_the_hold_bar_keep_their_pixels(stepped, make):
+    # posted with a hold in the same round: the first frame is drawn with the bar already filling
+    stepped.renderer.post(Packed(make(1), make(2), make(3), push=BOXES))
+    stepped.renderer.hold(BAR_TEXT)
+    stepped.clock.advance(0.001)
+    stepped.run(0.01)
+    assert np.array_equal(stepped.panel.picture[BAR_ROWS:], make(1)[BAR_ROWS:])
+    stepped.run(1.0)
+    shows(stepped, under_bar(make(3)))
+    assert not stepped.problems
+
+
+@KINDS
+@pytest.mark.parametrize("held", (False, True), ids=("plain", "held"))
+def test_r14_a_failed_push_is_sent_again_exactly(stepped, make, held):
+    picture = make(2)
+    request = Packed(picture)
+    stepped.renderer.post(plain())
+    stepped.run(0.5)
+    if held:
+        stepped.renderer.hold(BAR_TEXT)
+        stepped.run(1.0)
+    panel_takes_nothing(stepped)
+    stepped.renderer.post(request)
+    if held:
+        stepped.renderer.hold(BAR_TEXT)
+    stepped.run(0.5)
+    request.buffer[...] = 0
+    panel_takes_nothing(stepped, False)
+    stepped.run(1.5)
+    shows(stepped, under_bar(picture) if held else picture)
+
+
+@KINDS
+def test_r14_a_bar_the_panel_refused_is_sent_again_over_the_exact_picture(stepped, make):
+    stepped.renderer.post(Packed(make(1)))
+    stepped.run(0.5)
+    panel_takes_nothing(stepped)
+    stepped.renderer.hold(BAR_TEXT)
+    stepped.run(0.6)
+    panel_takes_nothing(stepped, False)
+    stepped.run(1.5)
+    shows(stepped, under_bar(make(1)))
+
+
+@KINDS
+def test_r14_release_while_the_panel_takes_nothing_owes_the_exact_picture(stepped, make):
+    stepped.renderer.post(Packed(make(1)))
+    stepped.run(0.5)
+    stepped.renderer.hold(BAR_TEXT)
+    stepped.run(1.0)
+    panel_takes_nothing(stepped)
+    stepped.renderer.release()
+    stepped.run(0.1)
+    panel_takes_nothing(stepped, False)
+    stepped.run(1.5)
+    shows(stepped, make(1))
+
+
+def blends(stepped, old, new):
+    """The three pictures of a crossfade, as they come to the panel from a post made now."""
+    for n, seconds in enumerate((0.01, 0.05, 0.05)):
+        stepped.run(seconds)
+        shows(stepped, dithered(Image.blend(old, new, (n + 1) / 4)))
+
+
+@KINDS
+def test_r14_a_crossfade_in_blends_the_levels_and_then_shows_the_exact_frame(stepped, make):
+    picture = make(1)
+    request = Packed(picture, make(2))
+    stepped.renderer.post(plain())
+    stepped.run(0.5)
+    stepped.renderer.post(request)
+    old = plain().draw()
+    stepped.renderer.step()
+    request.buffer[...] = 0  # frame 0 is made before the blends, and drawn after them
+    blends(stepped, old, levels(picture))
+    stepped.run(0.05)
+    shows(stepped, picture)
+    stepped.run(0.1)
+    shows(stepped, make(2))
+    assert not stepped.problems
+
+
+@KINDS
+def test_r14_a_crossfade_out_blends_from_the_levels(stepped, make):
+    picture = make(1)
+    stepped.renderer.post(Packed(picture))
+    stepped.run(0.5)
+    new = plain()
+    stepped.renderer.post(new)
+    blends(stepped, levels(picture), new.draw())
+    stepped.run(0.1)
+    shows(stepped, dithered(new.draw()))
+    assert not stepped.problems
+
+
+BAD_ARRAYS = {
+    "short": np.zeros((127, 160), np.uint16),
+    "portrait": np.zeros((160, 128), np.uint16),
+    "flat": np.zeros(128 * 160, np.uint16),
+    "signed": np.zeros((128, 160), np.int16),
+    "bytes": np.zeros((128, 160), np.uint8),
+    "wide": np.zeros((128, 160), np.uint32),
+}
+
+
+@pytest.mark.parametrize("bad", BAD_ARRAYS.values(), ids=BAD_ARRAYS)
+@pytest.mark.parametrize("fading", (False, True), ids=("plain", "fading"))
+def test_r14_a_wrong_array_is_a_drawing_error(stepped, bad, fading):
+    good = plain() if fading else Packed(noise(1))  # another kind of request crossfades
+    stepped.renderer.post(good)
+    stepped.run(0.5)
+    before = stepped.panel.picture.copy()
+    stepped.renderer.post(Broken(bad))
+    stepped.run(1.5)
+    assert [(name, type(error)) for name, error in stepped.problems] == [("Broken", ValueError)]
+    shows(stepped, before)
+    stepped.renderer.hold(BAR_TEXT)  # the last good picture is still the one under the bar
+    stepped.run(1.0)
+    assert np.array_equal(stepped.panel.picture[BAR_ROWS:], before[BAR_ROWS:])
+
+
+def test_r14_a_wrong_first_array_shows_the_trouble_notice(stepped):
+    stepped.renderer.post(Broken(BAD_ARRAYS["short"]))
+    stepped.run(0.5)
+    notice = screens.notice("Screen trouble", "Could not draw this screen", "Turn the box off and on.")
+    shows(stepped, dithered(notice))
