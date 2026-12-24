@@ -33,6 +33,7 @@ from timemachine.ui.app import FINAL_TEXTS
 from timemachine.ui.papermoon import adapter, core, lists, places
 from timemachine.ui.papermoon import favorites as moon_favorites
 from timemachine.wifi import qr as wifi_qr
+from timemachine.wifi.nm import hotspot_ssid
 
 from . import ui_samples
 from .test_favorites import EMPTY_ISO, ROW_GD, ROW_HERE, ROW_KG, fav_rig
@@ -379,8 +380,8 @@ def test_r13_a_show_of_today_says_its_year_and_keeps_the_raw_venue():
     venues = {"1969-03-05": "Fillmore West, San Francisco, CA", "1971-06-01": "", "1977-05-08": ""}
     shows = tuple((iso, 0, "GratefulDead") for iso in venues)
     data = menus.thisday_data(shows, list(venues.values()), (True, True, False), 0)
-    assert texts(data) == [("Grateful Dead", "1969"), ("Grateful Dead", "1971  The tape doesn't say where"),
-                           ("Grateful Dead", "1977  ..."), ("Back", "")]
+    assert texts(data) == [("Grateful Dead", "1969"), ("Grateful Dead", "1971  Venue not known"),
+                           ("Grateful Dead", "1977  ..."),("Back", "")]
     assert [r.venue for r in data.rows] == ["Fillmore West, San Francisco, CA", None, None, None]
     assert data.rows[0].key == ("show", "GratefulDead", "1969-03-05")
     assert data.rows[0].look == ("GratefulDead", "Grateful Dead", (3, 5, 1969), (1965, 1995))
@@ -389,7 +390,7 @@ def test_r13_a_show_of_today_says_its_year_and_keeps_the_raw_venue():
 
 def test_r13_the_list_of_today_tells_an_unread_venue_from_an_empty_one():
     rig = MenuRig({"paper": True}, today=datetime.date(2026, 3, 5)).dial()
-    for read, line in ((None, "..."), (lambda iso: False, "..."), (lambda iso: True, "The tape doesn't say where")):
+    for read, line in ((None, "..."), (lambda iso: False, "..."), (lambda iso: True, "Venue not known")):
         rig.ctl.lookup, rig.ctl.facts_known = lambda iso, shownum: ("GratefulDead", ""), read
         open_row(rig, "thisday")
         assert rig.last.data.rows[0].value == f"1969  {line}"
@@ -3602,22 +3603,32 @@ def test_r30_a_long_venue_stays_in_its_place(venue):
     assert lines[0] == "Phish" and lines[1].startswith("1977  "), lines
 
 
-def cut_texts():
-    """Texts the spec calls whole that the package's places are too narrow for."""
-    day = menus.thisday_data((("1977-09-28", 0, "Phish"),), ("",), (True,), 0, {})
-    return {
-        "a show of the day without a venue": (first_look(paper_lists.ListPart, day), "1977  The tape doesn't say where"),
-        "a room of 32 letters on the menu": (first_look(paper_lists.ListPart, dataclasses.replace(
-            menu_rows("menu", speaker=ROOM32), sel=5)), ROOM32),
-        "a network of 32 letters on Info": (first_look(paper_lists.InfoPart, Said("info", (SSID32, "a", "b", "c"))),
-                                            SSID32),
-        "a network of 32 letters to join by hand": (first_look(paper_lists.MessagePart, Said("setup-by-hand", (SSID32,))),
-                                                    SSID32),
-    }
+def test_r30_a_show_of_the_day_without_a_venue_says_so_whole():
+    for venue in ("", "   "):
+        day = menus.thisday_data((("1977-09-28", 0, "Phish"),), (venue,), (True,), 0, {})
+        assert "1977  Venue not known" in shown(first_look(paper_lists.ListPart, day))
 
 
-@pytest.mark.xfail(strict=True, reason="only a change in papermoon or in the words would set these whole")
-@pytest.mark.parametrize("case", tuple(cut_texts()))
-def test_r30_a_text_of_the_spec_is_not_cut(case):
-    draw, text = cut_texts()[case]
-    assert text in shown(draw)
+def cut_at_a_word(lines, name):
+    """One line ends with the mark of a cut, and what is before it is the first words of `name`, not all of them."""
+    [cut] = [line for line in lines if line.endswith("…")]
+    kept, words = cut[:-1].split(), name.split()
+    assert 0 < len(kept) < len(words) and kept == words[:len(kept)], (cut, name)
+
+
+def test_r30_the_longest_names_end_at_a_word_on_the_menu_and_info_and_are_whole_elsewhere():
+    menu = dataclasses.replace(menu_rows("menu", speaker=ROOM32), sel=5)
+    cut_at_a_word(shown(first_look(paper_lists.ListPart, menu)), ROOM32)
+    cut_at_a_word(shown(first_look(paper_lists.InfoPart, Said("info", (SSID32, "a", "b", "c")))), SSID32)
+
+    rooms = menus.speaker_data((ROOM32,), False, ROOM32, 1)
+    whole(written(first_look(paper_lists.ListPart, rooms), rows=True), ROOM32)
+    for kind, name in (("speaker-changed", ROOM32), ("no-speaker", ROOM32), ("setup-joined", SSID32)):
+        whole(written(first_look(paper_lists.MessagePart, Said(kind, (name,)))), name)
+
+
+def test_r30_the_name_of_the_boxs_own_network_is_whole_where_it_is_to_be_joined():
+    for digit in "0123456789ABCDEF":  # the last four of the Wi-Fi address, the widest of which is not obvious
+        name = hotspot_ssid("dc:a6:32:4f:" + digit * 2 + ":" + digit * 2)
+        assert name == "TimeMachine-" + digit * 4
+        whole(written(first_look(paper_lists.MessagePart, Said("setup-by-hand", (name,)))), name)

@@ -13,11 +13,10 @@ import math
 import numpy as np
 
 from .anim import COLLECT_STEP, Said, ShutDown
-from .menus import band_look
+from .menus import UNSAID, band_look
 from .papermoon import adapter, letters, lists, messages, motion, places
 
-NOWHERE = "On the road"  # a saved show whose venue says nothing
-UNSAID = "The tape doesn't say where"  # the same, for a show of the day
+NOWHERE = "On the road"  # a saved show whose venue says nothing; `UNSAID` is the same for a show of the day
 SPEAKER = "Speaker"  # a room whose name the fonts have no letter of
 ROOM, BULB = 118, 9  # the pixels for a row's name, and what the lit bulb of the row in use takes of them
 FOOT, STARS = 126, (8.0, 54.0)  # where a second line ends, and where it starts without and with stars

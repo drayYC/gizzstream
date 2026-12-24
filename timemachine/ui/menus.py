@@ -264,6 +264,9 @@ def info_pairs(values=None):
 # A row is told apart by its place or by what it stands for, never by its text: a room may be called "Back".
 
 PAPER_NOTES = {"wifi": "The music stops while you do."}  # where the design words a question's note differently
+# A show of the day whose venue says nothing. The design's words where there is less room: its longer ones are wider
+# than a row's second line and would be cut in every such row
+UNSAID = "Venue not known"
 # `text.tape_row`'s kind names as the design writes them
 TAPE_KINDS = {"SOUNDBOARD": "Soundboard", "MATRIX": "Matrix", "AUDIENCE": "Audience", "FM": "FM broadcast",
               "WEBCAST": "Webcast", "RECORDING": "Recording"}
@@ -291,7 +294,7 @@ def thisday_data(shows, venues, read, sel, overrides=None):
     rows = []
     for (iso, _, band), venue, known in zip(shows, venues, read):
         look = band_look(band, overrides, iso)
-        value = iso[:4] if venue else f"{iso[:4]}  " + ("The tape doesn't say where" if known else "...")
+        value = iso[:4] if venue else f"{iso[:4]}  " + (UNSAID if known else "...")
         rows.append(Row(("show", band, iso), look[1], value, look=look, venue=venue or None))
     return ListData("thisday", (*rows, BACK_ROW), sel)
 
