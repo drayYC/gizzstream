@@ -5,6 +5,7 @@ by hand. A thread is started only where the threads themselves are what is teste
 """
 import dataclasses
 import datetime
+import json
 import logging
 import pathlib
 import subprocess
@@ -16,7 +17,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from timemachine.ui import anim, paper, prebuild, push, screens, states
+from timemachine.ui import adapters, anim, paper, prebuild, push, screens, states, theme
 from timemachine.ui import render as render_mod
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Closing, Dial, Landing, Opening, RandomTrip, Spin, Static, Travel
@@ -1794,7 +1795,10 @@ def trip_of(show, part, days=(), counts=None, label=None):
 
 
 @pytest.mark.parametrize("load", [0.2, 1.3, 5, 60])
-def test_r11_the_flight_lasts_as_long_as_the_load(load, unslept):
+def test_r11_the_flight_lasts_as_long_as_the_load(load, unslept, monkeypatch):
+    trips, real = [], paper.trip.Trip
+    monkeypatch.setattr(paper.trip, "Trip", type("Counted", (real,), {
+        "__init__": lambda self, st, *args: (trips.append(st.v.date), real.__init__(self, st, *args))[1]}))
     desk = playing_desk()
     desk.post(Spin(BARTON))
     look(desk)
@@ -1807,12 +1811,23 @@ def test_r11_the_flight_lasts_as_long_as_the_load(load, unslept):
     desk.post(Landing(FAR))
     land = comes_down(desk, part)
     assert land == pytest.approx(max(24, (desk.now - start) * 20))  # frames are the clock's, however many were drawn
-    end = start + paper.trip.Trip.length(land) / 20
+    assert paper.trip.Trip.length(land) == land + 41 >= 24 + 41  # twentieths of a second
+    end = start + (land + 41) / 20
+    passes(desk, end - desk.now - 0.05)
     while desk.scene.part is part:
-        before = desk.now
-        passes(desk, 0.1)
+        before, last = desk.now, desk.scene.picture.copy()
+        passes(desk, 1 / 30)
     assert before < end <= desk.now + 1e-6
     scene = desk.scene
+    built = sum(1 for job in scene.builder.jobs if job.kind == "stage")
+    assert len(trips) == 1 + built  # the flight's one, and the one the job draws the pieces with
+
+    # no cut: no more between the two than between Playing's own two pictures of these moments
+    def step(a, b):
+        return float(np.abs(a - b).sum())
+
+    own = step(playing(part.trip.st, before - start), playing(part.trip.st, desk.now - start))
+    assert step(last, scene.picture) <= own + 1
     assert scene.part.kind == "playing" and scene.night is part.trip.st and scene.night.v == paper.view_of(FAR)
     assert (scene.t0, scene.up) == (start, desk.now) and scene.kept_night is scene.night
 
@@ -2643,6 +2658,456 @@ def test_r25_a_frame_that_raises_in_a_move_leaves_playing_of_its_show(move, part
     shows(stage.g, core.to565(stage.scene.picture))
     stage.run(1.0)
     assert (stage.g.panel.picture != first).any()
+
+
+# --- the whole box: what reaches the panel after the inputs and the answers of the app's threads --------------------
+
+LAST = "1977-05-08"
+
+
+def box_on_dial(snap=None, **settings):
+    """A box on the Dial. Its snapshot names the band as the tapes do, or a tour finds no next show."""
+    box = Box(**settings)
+    box.app._snap = snap or dataclasses.replace(box.app._snap, artists={d: (BAND,) for d in box.app._snap.dates})
+    open_dial(box.app)
+    box.run(0.1)
+    return box
+
+
+def pick(box, iso, seconds=0.5):
+    """SELECT on `iso`, and `seconds` of the flight to it."""
+    box.app.controller.model.set_date(datetime.date.fromisoformat(iso))
+    box.press("select")
+    box.run(seconds)
+
+
+def land(box, iso, seconds=4.5):
+    """The sound of `iso` comes, and the landing runs out."""
+    box.play(iso)
+    box.run(seconds)
+    assert (box.app.controller.state, box.scene.part.kind) == ("playing", "playing")
+
+
+def playing_box(iso=FIRST, **settings):
+    box = box_on_dial(**settings)
+    pick(box, iso)
+    land(box, iso)
+    return box
+
+
+def names_of(box):
+    return [screen.name for screen in box.shown if isinstance(screen, paper.Screen)]
+
+
+def requests_of(box, name):
+    return [screen.message.request for screen in box.shown
+            if isinstance(screen, paper.Screen) and screen.message is not None and screen.name == name]
+
+
+def drawn_lots(iso):
+    """A random source that picks `iso`, and the first of any years."""
+    return types.SimpleNamespace(choice=lambda dates: iso, randint=lambda first, last: first)
+
+
+def right_show(box, iso, collection=BAND):
+    """The panel holds Playing of `iso`: it looks as a fresh scene draws that show at the same two clocks."""
+    show = box.app.controller._view(box.g.clock())
+    month, day, year = show.date
+    assert (show.collection, f"{year:04}-{month:02}-{day:02}") == (collection, iso)
+    assert box.scene.part.kind == "playing"
+    shows(box.g, core.to565(box.scene.picture))
+    packed, _ = box.scene.draw()
+    desk = playing_desk()
+    desk.post(Spin(show))
+    stand_at(desk, box.g.clock() - box.scene.t0, box.g.clock() - box.scene.up)
+    difference = ui_samples.compare(levels(desk.scene.draw()[0]), levels(packed))
+    assert difference.ok, difference
+
+
+def differs(a, b, rows=slice(None)):
+    return not ui_samples.compare(levels(a).crop((0, rows.start or 0, 160, rows.stop or 128)),
+                                  levels(b).crop((0, rows.start or 0, 160, rows.stop or 128))).ok
+
+
+def as_posted(box, request, days=None, counts=None):
+    """What `papermoon` draws at this moment for the date of `request`, with its days and counts or those given."""
+    box.scene.draw()
+    packed, _ = box.scene.draw()  # no time between the two, so this one is drawn where the Dialer now stands
+    part = box.scene.part
+    view = paper._dial_view(request.show, request.show.venue, request.options.get("combined"))
+    posted_days, posted_counts = paper._days_and_counts(request)
+    want = paper.motion.Dialer(paper.adapter.Posted(view, posted_days if days is None else days,
+                                                    posted_counts if counts is None else counts), view.date)
+    want.t, want.hot, want.dir = part.dialer.t, part.dialer.hot, part.dialer.dir
+    return core.to565(want.frame(0.0, now=part._moon)), packed
+
+
+def test_r5_after_a_random_show_with_no_dial_before_it_a_knob_draws_the_posted_days_and_counts(unslept):
+    box = box_on_dial()
+    box.press("month")  # the menu goes over the Dial before the scene has ever drawn one
+    box.app._poster._renderer.scene.dial = None
+    box.scene.put(drop=True)
+    box.app.controller.rng = drawn_lots(LAST)
+    box.app.controller._row_random(None, box.g.clock())
+    box.run(0.5)
+    assert box.scene.dial is None and not box.scene.part.trip.counts
+    land(box, LAST)
+    assert box.scene.dial is None
+    box.turn("year", -1)
+    box.run(1.5)
+    request = requests_of(box, "Dial")[-1]
+    assert box.scene.part.kind == "dial" and request.show.date != (5, 8, 1977)
+    want, packed = as_posted(box, request)
+    assert np.array_equal(packed, want), f"{int((packed != want).sum())} pixels differ"
+    assert differs(as_posted(box, request, days={1, 2, 28}, counts={1969: 90, 1977: 1})[0], packed)
+
+
+def listed_name(collection):
+    entries = json.loads((ROOT / "timemachine" / "metadata" / "artists.json").read_text())
+    entry = next(entry for entry in entries if entry["id"] == collection)
+    return entry["name"], tuple(entry["years"])
+
+
+def panel_of(dial_post, about=None, hold=None, frac=0.0):
+    """The panel after a posted Dial and, with `about` or `hold`, the notice or the hold bar over it."""
+    stage = Paper()
+    stage.front.post(dial_post)
+    stage.run(0.01)
+    if about is not None:
+        if about != "failed":  # the hold on YEAR that asked for the save: its job cuts the postmark
+            stage.front.hold(SAVE_HOLD)
+            stage.scene.builder.step()
+            stage.front.release()
+        stage.front.post(Static("Notice", lambda: None, about=about))
+        stage.g.clock.advance(0.8)
+        stage.g.renderer.step()
+    if hold is not None:
+        stage.front.hold(hold)
+        stage.g.clock.advance(frac * render_mod.HOLD_FILL)
+        stage.g.renderer.step()
+    assert not stage.g.problems
+    return stage.g.panel.picture
+
+
+def test_r6_a_favorite_on_the_dial_is_its_reference_with_the_listed_band_name(monkeypatch):
+    monkeypatch.setattr(theme, "_listed", None)  # put back afterwards
+    theme.set_listed({"KarlDensonsTinyUniverse": listed_name("KarlDensonsTinyUniverse")})  # as `main` does
+    karl = on((5, 8, 2009), "Belly Up, Solana Beach, CA", collection="KarlDensonsTinyUniverse", tapes=1, fav=True)
+    days = frozenset({1, 3, 4, 5, 7, 8, 9, 12, 14, 16, 17, 18, 20, 21, 24, 25, 27})
+    years = {2000: 3, 2003: 6, 2006: 10, 2009: 8, 2012: 8, 2016: 5, 2019: 7, 2023: 4}
+    kept = panel_of(posted(karl, days, years, hot=1))
+    on_panel(kept, "S25b-dial-heart")
+    assert differs(panel_of(posted(dataclasses.replace(karl, fav=False), days, years, hot=1)), kept, slice(0, 20))
+
+
+@pytest.mark.parametrize("name, hot, more", [
+    ("S25g2-favorite-added-dial", 1, {"about": COPY}),
+    ("M16-favorite-streams", 1, {"about": STREAMS}),
+    ("M17-favorite-failed-dial", 1, {"about": "failed"}),
+    ("S25i-hold-save", 2, {"hold": SAVE_HOLD, "frac": 0.6}),
+    ("M19-hold-tape", 1, {"hold": "HOLD: PICK A TAPE", "frac": 0.3}),
+])
+def test_r6_a_notice_or_a_hold_over_a_posted_dial_is_its_reference_on_the_panel(name, hot, more):
+    on_panel(panel_of(posted(hot=hot), **more), name)
+
+
+def test_r7_the_venue_is_looked_up_without_asking_and_two_seconds_late_it_comes_in_place(monkeypatch):
+    turns, real = [], paper.motion.Dialer.turn
+    monkeypatch.setattr(paper.motion.Dialer, "turn",
+                        lambda dialer, date, hot: (turns.append(date), real(dialer, date, hot))[1])
+    facts_of = ("The Hall, Boston, MA", ("tape1",))
+    boxes = []
+    for known in (True, False):
+        box = box_on_dial()
+        app = box.app
+        before = list(app.work.queue), set(app._asked), list(box.builder.jobs)
+        assert app._venue_of(NEXT) == ""
+        assert (list(app.work.queue), set(app._asked), list(box.builder.jobs)) == before
+        if known:
+            app._facts[NEXT] = facts_of
+        app.controller.model.set_date(datetime.date.fromisoformat(FIRST))
+        box.turn("day")
+        box.run(2.0)
+        if not known:
+            assert box.scene.part.dialer.s.v.venue == ""
+            del turns[:]
+            app._facts[NEXT] = facts_of
+        app.inbox.put(("facts", NEXT))
+        box.run(1.0)
+        boxes.append(box)
+    knew, learned = boxes
+    assert not turns and learned.scene.part.dialer.s.v.venue == facts_of[0]
+    shows(learned.g, knew.panel)
+
+
+def words_of(box, say=None, label=None, now=None):
+    """The Dial the box holds, drawn again by its own Dialer where it stands, with these words and no others."""
+    return core.to565(box.scene.part.dialer.frame(0.0, now=now, say_over=say, label=label))
+
+
+BOTTOM, TOP = slice(107, 128), slice(0, 18)
+
+
+@pytest.mark.parametrize("iso, years, say", [
+    ("1969-03-06", (1969, 1977), ("No show this date", "Press DAY for the next")),
+    ("2001-06-06", (1969, 2002), ("No shows in 2001", "Turn YEAR for more")),
+], ids=("date", "year"))
+def test_r8_select_on_an_empty_date_blinks_the_panel_and_says_why(iso, years, say, monkeypatch):
+    dates = (FIRST, f"{years[1]}-05-08")
+    box = box_on_dial(adapters.Snapshot(dates, {d: (BAND,) for d in dates}, {d: 1 for d in dates}, years),
+                      seen_dial_hint=True)  # on a first run the hint stands where the reason goes, until a knob turns
+    blinks, real = [], paper.motion.Dialer.blink
+    monkeypatch.setattr(paper.motion.Dialer, "blink", lambda dialer: (blinks.append(box.g.clock()), real(dialer))[1])
+    box.app.controller.model.set_date(datetime.date.fromisoformat(iso))
+
+    def light():
+        return float(core.from565(box.panel).mean())
+
+    def select_and_watch():
+        box.press("select")
+        seen = []
+        for _ in range(16):
+            box.run(0.05)
+            seen.append(light())
+        return seen
+
+    first = select_and_watch()
+    box.run(1.0)
+    other = ("No shows in 2001", "Turn YEAR for more") if say[0].endswith("date") else ("No show this date",
+                                                                                      "Press DAY for the next")
+    assert not differs(box.panel, words_of(box), BOTTOM) and len(blinks) == 1  # its own words, with none put over
+    assert not differs(box.panel, words_of(box, say), BOTTOM) and differs(box.panel, words_of(box, other), BOTTOM)
+    rest = light()
+    second = select_and_watch()
+    assert len(blinks) == 2 and max(first) > rest + 4 and max(second) > rest + 4
+    assert abs(second[-1] - rest) < 2 and box.app.controller.state == "dial"
+
+
+def test_r9_the_hint_and_today_in_history_show_and_go_on_the_panel():
+    box = box_on_dial()
+    box.app.controller.today = lambda: datetime.date(2026, 3, 5)
+    box.run(1.0)
+    hint = words_of(box, paper.HINT)
+    assert not differs(box.panel, hint, BOTTOM)
+    box.turn("day")
+    box.run(2.0)
+    assert differs(box.panel, words_of(box, paper.HINT), BOTTOM) and not differs(box.panel, words_of(box), BOTTOM)
+    box.press("year")
+    box.run(1.0)
+    assert not differs(box.panel, words_of(box, label="Today in history"), TOP)
+    assert differs(box.panel, words_of(box), TOP)
+    box.run(states.TODAY_SHOWN)
+    assert not differs(box.panel, words_of(box), TOP)
+
+
+def test_r9_with_two_bands_the_dial_says_all_bands_over_the_hills_of_all_their_shows():
+    artists = {FIRST: (BAND, "Phish"), NEXT: (BAND,), LAST: ("Phish",)}
+    snap = adapters.Snapshot(tuple(artists), artists, {d: len(a) for d, a in artists.items()}, (1969, 1977))
+    box = box_on_dial(snap)
+    box.app.controller.model.set_date(datetime.date.fromisoformat(FIRST))
+    box.turn("day")
+    box.run(2.0)
+    request = requests_of(box, "Dial")[-1]
+    assert box.scene.part.dialer.s.v.band == "All bands" and snap.show_counts() != snap.year_counts()
+    want, packed = as_posted(box, request, counts=snap.show_counts())
+    assert np.array_equal(packed, want), f"{int((packed != want).sum())} pixels differ"
+    assert differs(as_posted(box, request, counts=snap.year_counts())[0], packed)
+
+
+def test_r9_the_small_moon_stays_while_the_show_is_paused_and_goes_when_it_is_stopped():
+    box = playing_box()
+    box.turn("day")
+    box.run(2.0)
+
+    def moon():
+        return box.scene.part._moon
+
+    assert moon().v.date == (3, 5, 1969) and not differs(box.panel, words_of(box, now=moon()), BOTTOM)
+    box.press("play_pause")
+    box.run(1.0)
+    assert box.app.controller.play_state == "pause"
+    assert moon() is not None and not differs(box.panel, words_of(box, now=moon()), BOTTOM)
+    box.press("stop")
+    box.run(1.0)
+    assert box.app.controller.state == "dial" and moon() is None
+    assert not differs(box.panel, words_of(box), BOTTOM)
+
+
+def test_r10_thirty_seconds_after_the_last_touch_playing_is_back_with_no_flight_and_no_new_night(monkeypatch):
+    box = playing_box()
+    night = box.scene.night
+    box.turn("day")
+    box.run(1.0)
+    nights = made(monkeypatch)
+    del box.shown[:]
+    box.g.clock.advance(28.5)
+    box.run(0.2)
+    assert box.app.controller.state == "dial" and box.scene.part.kind == "dial"
+    box.run(1.0)
+    assert box.scene.night is night and not nights and "Travel" not in names_of(box)
+    right_show(box, FIRST)
+
+
+def test_r12_a_landing_after_sixty_seconds_lands_the_same_trip(unslept):
+    stage = Paper()
+    stage.front.post(Travel(asked(), 1977))
+    stage.run(1.0)
+    part = stage.scene.part
+    flight = part.trip
+    stage.g.clock.advance(60.0)
+    stage.run(0.2)
+    assert stage.scene.part is part and part.land is None and part.moving
+    stage.front.post(Landing(FAR))
+    stage.run(0.1)
+    stage.scene.builder.step()
+    stage.run(4.0)
+    assert stage.scene.part.kind == "playing" and part.trip is flight and stage.scene.night is flight.st
+    assert flight.st.v == paper.view_of(FAR) and not stage.g.problems
+
+
+def test_r12_with_no_sound_the_controller_gives_up_after_twenty_seconds_and_select_tries_again(unslept):
+    box = box_on_dial()
+    pick(box, NEXT)
+    job = next(job for job in box.builder.jobs if job.kind == "stage")
+    box.g.clock.advance(19.0)
+    box.run(0.2)
+    assert box.app.controller.state == "travel" and box.scene.part.kind == "flight"
+    box.run(1.0)
+    assert box.app.controller.state == "cantplay"
+    box.run(1.0)
+    notice = box.shown[-1]
+    assert isinstance(notice, Static) and notice.name == "CantPlay"
+    shows(box.g, dithered(notice.draw()))  # today's notice
+    box.press("select")
+    box.run(0.5)
+    assert box.scene.part.kind == "flight" and job.cancelled  # the next paper screen is what ends the old flight
+    land(box, NEXT)
+    right_show(box, NEXT)
+
+
+@pytest.mark.parametrize("control", ("stop", "day"))
+def test_r13_stop_or_a_knob_in_flight_is_the_dial_in_the_next_picture(control, unslept):
+    box = box_on_dial()
+    box.app.controller.model.set_date(datetime.date.fromisoformat(FIRST))
+    box.press("select")
+    box.run(1.0, made=False)
+    job = box.builder.jobs[-1]
+    flying_picture = box.panel.copy()
+    if control == "stop":
+        box.press("stop")
+    else:
+        box.turn("day")
+    box.run(0.05, made=False)
+    assert box.scene.part.kind == "dial" and job.kind == "stage" and job.cancelled
+    assert differs(box.panel, flying_picture)
+    shows(box.g, core.to565(box.scene.picture))
+    assert box.scene.night.v.date == ((3, 5, 1969) if control == "stop" else (3, 12, 1969))
+
+
+def test_r13_no_wifi_over_a_flight_and_back_lands_on_the_show(unslept):
+    box = box_on_dial()
+    pick(box, NEXT)
+    box.app.inbox.put(("no_wifi",))
+    box.run(2.0)
+    shows(box.g, dithered(box.shown[-1].draw()))  # today's notice, and no flight over it
+    land(box, NEXT)
+    right_show(box, NEXT)
+
+
+def test_r13_a_random_show_from_playing_lands_on_that_show(unslept):
+    box = playing_box()
+    box.app.controller.rng = drawn_lots(LAST)
+    box.hold("play_pause")
+    box.run(0.5)
+    assert box.scene.part.kind == "flight" and not box.scene.part.trip.counts
+    land(box, LAST)
+    right_show(box, LAST)
+
+
+def test_r13_a_favorite_of_another_band_lands_on_that_show(unslept):
+    box = playing_box()
+    box.app.controller._start_travel("1995-12-31", 0, box.g.clock(), band="Phish")
+    box.run(0.5)
+    assert box.scene.part.kind == "flight"
+    tape = states.Tape("Phish", datetime.date(1995, 12, 31), titles=FLOW_TITLES, foreign=True)
+    box.app.inbox.put(("playing", tape))
+    box.run(4.5)
+    right_show(box, "1995-12-31", "Phish")
+
+
+@pytest.mark.parametrize("where", ("playing", "art"))
+def test_r13_on_a_tour_the_end_of_a_show_is_a_flight_without_a_street_to_the_next(where, unslept):
+    box = playing_box(ambient_delay_s=6)
+    box.app.controller.tour = True
+    if where == "art":
+        box.run(5.0)
+        assert box.scene.part.kind == "art" and box.scene.part.rose is not None
+    del box.shown[:]
+    box.app.inbox.put(("track", None))  # the player has reached the end
+    box.run(0.3)
+    part = box.scene.part
+    assert part.kind == "flight" and not part.trip.counts and names_of(box) == ["Travel"]  # no closing before it
+    box.scene.draw()
+    travelled = requests_of(box, "Travel")[-1].show
+    same(box.scene.picture, trip_of(travelled, part).frame((box.g.clock() - part.start) * 20))
+    land(box, NEXT)
+    right_show(box, NEXT)
+
+
+@pytest.mark.parametrize("over", ("dial", "menu"))
+def test_r13_a_quiet_tour_load_has_no_flight_and_the_new_show_comes_after(over, unslept):
+    box = playing_box()
+    box.app.controller.tour = True
+    if over == "dial":
+        box.turn("year")  # to a date that is not the next show's, so its small moon is told apart
+    else:
+        box.press("month")
+    box.run(1.0)
+    del box.shown[:]
+    box.app.inbox.put(("track", None))
+    box.run(0.5)
+    assert box.app.controller.loading.quiet
+    box.play(NEXT)
+    box.run(0.5)
+    assert box.app.controller.state == over and "Travel" not in names_of(box) and "Landing" not in names_of(box)
+    if over == "dial":
+        moon = box.scene.part._moon
+        assert moon.v.date == (3, 12, 1969) and not differs(box.panel, words_of(box, now=moon), BOTTOM)
+        box.g.clock.advance(31.0)  # untouched: back to the show
+    else:
+        box.press("stop")
+    box.run(2.0)
+    assert "Travel" not in names_of(box)
+    right_show(box, NEXT)
+
+
+def test_r14_a_stage_that_is_slow_fails_or_never_comes_ends_on_the_same_picture(unslept, monkeypatch):
+    pictures = {}
+    for how in ("made", "slow", "raises", "never"):
+        with monkeypatch.context() as patch:
+            if how == "raises":
+                patch.setattr(paper.trip.Trip, "prepare", lambda self: 1 / 0)
+            desk, part = flying()
+            passes(desk, 1.0, made=False)
+            desk.post(Landing(FAR))
+            sound = desk.now
+            if how == "slow":
+                seen = []
+                for _ in range(20):
+                    passes(desk, 0.1, made=False)
+                    seen.append(desk.scene.picture.copy())
+                assert part.land is None and all((a != b).any() for a, b in zip(seen, seen[1:]))
+                desk.scene.builder.step()
+            comes_down(desk, part, made=how in ("made", "raises"))
+            waited = desk.now - sound
+            assert waited == pytest.approx({"made": 0.2, "slow": 2.1, "raises": 0.2, "never": 5.1}[how], abs=0.11)
+            desk.now = part.start + paper.trip.Trip.length(part.land) / 20
+            look(desk, 0.1)
+        assert desk.scene.part.kind == "playing"
+        stand_at(desk, 10.0, 1.0)
+        pictures[how] = drawn(desk)[0]
+    for how in ("slow", "raises", "never"):
+        assert np.array_equal(pictures[how], pictures["made"]), how
 
 
 def test_r27_the_docs_say_what_draws_the_paper_look():
