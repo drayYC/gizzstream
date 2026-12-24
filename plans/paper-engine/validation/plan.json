@@ -1,0 +1,89 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "paper-engine",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_paper_engine.py has a passing test for each of R1 to R25 and R27 and takes at most 30 s (R28); none fail, none is skipped, none tries the network, at least 8016 tests report from the older files (R26)",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/paper-engine/validation/v1-paper-engine-tests-pass.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V1: no test passed from test/test_paper_engine.py"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/paper-engine/validation/v1-paper-engine-tests-pass.py",
+          "--cases",
+          "plans/paper-engine/validation/v1-base-cases.json",
+          "--add",
+          "plans/paper-engine/validation/v1-planted-additions.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 720
+    },
+    {
+      "id": "V2",
+      "title": "Only what the spec allows changed: the 123 new reference pictures equal the design's and are the only new ones (R22), older pictures, pins and tests but test_artists_fixes.py are as at the merge base (R26), the design folder is as delivered, the frozen render.py is that of 23cd9d8 (R2), and the files of section 7 are untouched, app.py outside main and _load included",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/paper-engine/validation/v2-only-allowed-files-change.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V2: 123 of 123 new pictures are missing"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/paper-engine/validation/v2-only-allowed-files-change.py",
+          "--planted",
+          "plans/paper-engine/validation/v2-planted-pass.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 30
+    },
+    {
+      "id": "H1",
+      "title": "H1 (today's look, as before)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1 (Wi-Fi \"This One\"), once the pull request for build/paper-engine is open and before you merge it. Do H1, H2, H3 in this order. First, once, put the build on the box: on the Mac run `ssh drayensor@timemachine1.local`, then on the box run `cd ~/gizzstream && git fetch origin && git checkout --detach origin/build/paper-engine && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"build/paper-engine\";json.dump(d,open(p,\"w\"),indent=1)' && sync && sudo systemctl restart timemachine`. If a command reports an error, stop and say what it says. You need: to be at the box, and headphones or a speaker on the jack. To restart, use Menu > Restart; never pull the power. Then: turn the dial, play a show on the jack, open the menu and close it, wait until the art opens, hold Day to put the box to sleep, and wake it. Record in the build session: `record paper-engine all pass` after all three checks, or first `record paper-engine Hn fail` for each one that failed (H1, H2 or H3).",
+        "pass_when": "Nothing looks or sounds different from before."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "H2 (today's screens through the new thread)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1. You need: to be at the box, headphones or a speaker on the jack, and the Sonos room Office. On the Mac run `ssh drayensor@timemachine1.local`, then on the box run `cd ~/gizzstream && ~/tm-env/bin/python tools/ui_look.py paper`. It restarts the program. The screens look the same as before: only the way they are sent is new. Do the round of H1 again, once on the jack and once in the Office, and leave the art open for 10 minutes. When you have looked, run `cd ~/gizzstream && ~/tm-env/bin/python tools/ui_look.py now`.",
+        "pass_when": "No flicker, no torn picture, no skipped sound, and no late answer when you turn or press a knob. After the last command the box works as in H1."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "H3 (speed and heat of the new design)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2. About 25 minutes; nobody has to be there. On the Mac run `ssh drayensor@timemachine1.local`, then on the box run `bash ~/gizzstream/plans/paper-engine/design/play.sh bench --soak 20`. It stops the program, draws the new screens, and starts the program again at the end. Leave the window open until it is done. Then run `vcgencmd get_throttled`. In the lines that begin with `after`, read the pictures a second and the temperature. This measures the design's own copy of the drawing code, not the new thread in the app; H2 looks at that. A miss does not block the merge, because no screen uses the new drawing yet; it goes to build 2. After a miss, type `record paper-engine H3 fail`, then `waive paper-engine H3` followed by what you read, for example `waive paper-engine H3 27 a second at 74 C, goes to build 2`.",
+        "pass_when": "29 a second or more, under 80 C, and `throttled=0x0`. A miss does not block the merge."
+      }
+    }
+  ]
+}

@@ -1,0 +1,175 @@
+{
+  "feature": "paper-engine",
+  "reviews": [
+    {
+      "review": "spec",
+      "round": 1,
+      "verdict": "CHANGES-REQUESTED"
+    },
+    {
+      "review": "spec",
+      "round": 2,
+      "verdict": "PASS"
+    },
+    {
+      "review": "code",
+      "round": 1,
+      "verdict": "PASS"
+    },
+    {
+      "review": "tests",
+      "round": 1,
+      "verdict": "PASS"
+    },
+    {
+      "review": "tests",
+      "round": 2,
+      "verdict": "PASS"
+    }
+  ],
+  "findings": [
+    {
+      "id": "spec-1.1",
+      "review": "spec",
+      "severity": "BLOCKER",
+      "confidence": "high",
+      "where": "plans/paper-engine/spec.md:300",
+      "text": "Lines 300-302 are `owner-step: H1`, `H2`, `H3`. Mason's hooks require a lowercase id, `^owner-step: ([a-z0-9][a-z0-9-]{0,39}) (\\S.*)$` (~/.mason/bundles/0.30.0/hooks/dist/consent-confirm.cjs:311-328, consent-phrase.cjs:321-328), so all three lines are faults. Scenario: the owner types approve, and consent-phrase.cjs:3784-3791 refuses to record it with 'the owner steps could not be read'. Fix: delete the three lines and keep H1-H3 only as the human checks in validation/plan.json, which record and waive already cover. Keeping both would also make the owner confirm each step twice.",
+      "status": "fixed",
+      "rereview": "done"
+    },
+    {
+      "id": "spec-1.2",
+      "review": "spec",
+      "severity": "MAJOR",
+      "confidence": "medium",
+      "where": "plans/paper-engine/spec.md:242",
+      "text": "R16 skips when a sleep probe overshoots by more than 15 %. The orchestrator reports that a 25 ms sleep takes about 146 ms in agent runs on this Mac (I did not measure it). Then every agent run skips it, V1 passes saying R16 is not proven, nobody is assigned to prove it, and the route-back at line 331 can never trigger. A build whose two threads do not reach 27 a second could be merged. Fix: add a human check (H4) to validation/plan.json, run from the owner's own Terminal: `~/.venvs/gizzstream/bin/python -m pytest test/test_paper_engine.py -k test_r16_ -rs`, pass_when '1 passed' with no skip. Name it in spec section 6, re-pin, and show it on the approval card. A possible timer-free alternative, untried: fake draw and push that wait to a wall-clock deadline in a `time.sleep(0)` loop, and a spinning stand-in for the renderer's `_wake`. Adopt it only if it is shown to give 27 a second in an agent run and well under that with serial sending.",
+      "status": "fixed",
+      "rereview": "done"
+    },
+    {
+      "id": "spec-1.3",
+      "review": "spec",
+      "severity": "MAJOR",
+      "confidence": "high",
+      "where": "plans/paper-engine/spec.md:62",
+      "text": "The spec says `tools/papermoon/data/` has 3 files. The design has five: bands.json, songs.json, venues.json, qr.json and shows.json, all read by the moved tools (design/tools/check.py:248-283, samples.py:72, 143, 561, soak.py:31-33). Scenario: an engineer copies three and leaves out songs.json. `check.py bands` and `shows` then crash, and R28 keeps both out of pytest, so the checks can pass with a broken tool. Fix: say 5 files and name them, and have the R23 test compare the data folder's names and bytes with the design's.",
+      "status": "fixed",
+      "rereview": "done"
+    },
+    {
+      "id": "spec-1.4",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "plans/paper-engine/AMENDMENTS.md:14",
+      "text": "Brief ruling 4 says `Screen trouble` behaves as today. Today a panel that refuses the notice is sent the grey picture (render.py:954-980). Amendment 5 drops that in the paper look and resends the notice. This departs from a settled ruling, and section 8, which feeds the approval card, does not list it. Fix: either keep today's fallback in ui-push, or add it to section 8 so the owner sees it on the card.",
+      "status": "fixed"
+    },
+    {
+      "id": "spec-1.5",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "plans/paper-engine/spec.md:274",
+      "text": "R23 allows 'only these edits' and also says no tool leaves a file behind. design/tools/render.py:22 sets HOME to `tempfile.mkdtemp(prefix=\"no-owner-\")` and never removes it, so each `--compare` leaves a folder in TMPDIR. A test with its own TMPDIR would fail on a tool the spec forbids to fix. Fix: add removal of that folder to the allowed edits, or limit the R23 test to the repo tree and say so.",
+      "status": "fixed"
+    },
+    {
+      "id": "spec-2.1",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "plans/paper-engine/spec.md:128",
+      "text": "Section 4.4 has no seam that gives PaperRenderer the grey picture for `instead`. Today `_show_trouble` (timemachine/ui/render.py:954-970) draws the notice and builds the grey inside one method and tries them with `_first_that_works`. Against the canvas the notice push always succeeds, so the grey is never composed and `_pushed(ok)` sends the notice alone. An engineer has to override the whole method, copying the notice text and grey, or invent a seam. R10's refused-notice tests would catch a missing grey, but not two copies of the text drifting apart. Fix: add a row to 4.4 and T6 for `_show_trouble`, for example a method that returns the notice and the grey, which both classes use.",
+      "status": "fixed",
+      "note": "AMENDMENTS 16 and PLAN T6: one method gives the notice and the grey to both classes"
+    },
+    {
+      "id": "spec-2.2",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "plans/paper-engine/spec.md:256",
+      "text": "The brief's Validation section says the 30-a-second test is 'skipped with a reason when the machine is too loaded to tell'. R16 now never skips and V1 fails on any skip. Only AMENDMENTS 11 records this departure, and neither section 8 nor the spec's TLDR shows it to the owner. Scenario: on a loaded Mac, V1 fails where the brief told the owner to expect a skip. The new rule is stricter and I see no reason to change it. Fix: one line on the approval card naming the departure and why (timers run late in agent sessions, so a skip would have left R16 unproven).",
+      "status": "fixed",
+      "note": "named on the approval card"
+    },
+    {
+      "id": "code-1.1",
+      "review": "code",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "timemachine/ui/push.py:467",
+      "text": "PaperRenderer._show_trouble calls self._canvas.push_image(notice) unguarded, and that call dithers. In today's look the notice push goes through _first_that_works (render.py:1056), which catches an exception and sends the grey. Failure: a request fails before any picture reached the panel, screens.notice succeeds, and the dither raises. Then neither notice nor grey is handed over and the light never comes up; today's look shows grey, and R10 asks for the same final panel and light. Fix: wrap it, log, and on failure hand over the grey.",
+      "status": "fixed"
+    },
+    {
+      "id": "code-1.2",
+      "review": "code",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "timemachine/ui/render.py:1",
+      "text": "Docstrings and docs still say the renderer is one thread that draws and pushes, and the only code that does; untrue with look paper, where ui-push sends. Also timemachine/ui/__init__.py:11, docs/CODEMAP.md:53, docs/UI.md:43. Fix: say who draws and who sends in each look.",
+      "status": "fixed"
+    },
+    {
+      "id": "code-1.3",
+      "review": "code",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "timemachine/ui/app.py:477",
+      "text": "App.on_shown's docstring says it is called on the renderer's thread; with look paper it is called on ui-push. The code is safe because it only queues.",
+      "status": "open",
+      "note": "left open: spec section 7 limits edits in app.py to main and _load; docs/ARCHITECTURE.md says on which thread it comes. For build 2."
+    },
+    {
+      "id": "tests-1.1",
+      "review": "tests",
+      "severity": "MAJOR",
+      "confidence": "high",
+      "where": "test/test_paper_engine.py:2389",
+      "text": "No test calls stop() while ui-renderer is still drawing, so R12's order (finish the frame, hand it over, then Pusher.finish) is not proven. A PaperRenderer.stop that calls Pusher.finish() before joining the renderer passes, and the frame being drawn never reaches the panel. Fix: hold a run's frame() on an event, call stop() from another thread, release it, assert True and that frame on the panel.",
+      "status": "fixed",
+      "rereview": "done"
+    },
+    {
+      "id": "tests-1.2",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_engine.py:2429",
+      "text": "R12's 'one timeout covers both joins' is not tested: join(timeout) instead of the time remaining passes, so stop(2.0) can take about 4 s.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.3",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_engine.py:2107",
+      "text": "R11's 'the fade out comes after the last frame's push has been tried' is not proven in the 'taken' and 'refused' cases: the crossfade blends alone satisfy the assertions, and neither case checks that picture(3) was pushed.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.4",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_engine.py:1971",
+      "text": "For the paper look no test reads any number in stats() except frames and tier: draw and push swapped, or no frame number or built flag, passes.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.5",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "test/test_paper_engine.py:667",
+      "text": "test_r24_a_linked_file_stays_a_link calls look_tool.main without a run= stand-in, relying only on --no-restart. If --no-restart regresses, this test runs the real RESTART command. Fix: pass run=FakeRestart() and assert no calls.",
+      "status": "open",
+      "note": "left open: a pinned check runs this file, and the test phase may not change such a file; other tests cover --no-restart with a stand-in"
+    }
+  ]
+}
