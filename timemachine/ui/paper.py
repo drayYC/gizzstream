@@ -199,6 +199,7 @@ class Job:
     """One slow call for `ui-prebuild`, in the form `prebuild.Builder.queue` takes.
 
     The scene looks at `finished` and never waits for it; then `result` is what `make` returned, unless `failed`.
+    A job `put_off` before it began makes nothing and ends like any other; on one that has begun it has no effect.
     """
 
     view = None  # no text frames are wanted from it
@@ -206,7 +207,7 @@ class Job:
     def __init__(self, kind, make):
         self.kind, self._make = kind, make
         self.finished = threading.Event()
-        self.cancelled = self.failed = self.begun = False
+        self.cancelled = self.failed = self.begun = self.put_off = False
         self.result = None
         self.frames = {}
         self._made = False
@@ -216,6 +217,8 @@ class Job:
 
     def build(self, i, ctx):
         self._made = True
+        if self.put_off:  # read here only: from here on the job runs to its end and keeps its result
+            return
         # In this order: the scene cancels and then looks at `begun`, so neither can miss the other
         self.begun = True
         if self.cancelled:
@@ -443,6 +446,7 @@ class FlightPart(Part):
         self.land = None  # the frame the landing starts at
         self._down = False  # the stage of the landing is on
         self._job = self._asked = None  # the stage being made aside, and the view it is for
+        scene.put_off_scene()  # none begins in the flight, also before its stage is asked for
 
     def landing(self, view, at):
         """The sound is ready and the whole view of the show is known."""
@@ -490,6 +494,7 @@ class FlightPart(Part):
         night = self.trip.st if adapter.same_stage(self.trip.st.v, self.view) else None
         self._job, self._asked = Job("stage", functools.partial(_prepared, self.view, night)), self.view
         self.scene.builder.queue(self._job)
+        self.scene.put_off_scene()
 
     def _come_down(self):
         """The landing's stage takes over from the flight's. When the job for it is late or has failed, it is made
@@ -587,6 +592,7 @@ class PlayingPart(Part):
         if self._wanted is None:
             job = Job("stage", functools.partial(_made_stage, view))
             self.scene.builder.queue(job)
+            self.scene.put_off_scene()
         self._wanted = job, view, state, seek, asked
 
     def cancel(self):
@@ -1085,10 +1091,19 @@ class Scene:
         self._job = None
         if job.of is not self._kept:  # made for a show that was left
             return
+        if not job.begun and job.key == self._wish:  # put off: asked for again, with no new wait
+            self._wished_at = -math.inf
         if job.failed:
             self.fail(job.key[0])
         elif job.result is not None and not job.cancelled:
             self._kept[job.key] = job.result
+
+    def put_off_scene(self):
+        """What a control needs has been queued, or is about to be: the scene job that is out does not begin ahead
+        of it. Also called on `ui-app`, so it is one read and one write, with no lock."""
+        job = self._job
+        if job is not None:
+            job.put_off = True
 
     def _drop_job(self):
         """Cancel the scene job that has not ended. One that has begun is held until it has."""
@@ -1382,6 +1397,7 @@ class Front:
     def __init__(self, renderer, builder, clock, venue_of, today, visuals):
         self._renderer, self._clock, self._venue_of = renderer, clock, venue_of
         self.scene = Scene(builder, clock, today, visuals)
+        self._put_off_scene = self.scene.put_off_scene  # all `hold` needs of the scene beyond its night and builder
         self._before = None  # what the request before this one was: a "screen", a "cover", or None for a foreign one
         self._asleep = False
         self._mark = None  # the job that cuts a postmark, and when the hold bar it is for came up
@@ -1396,6 +1412,7 @@ class Front:
             if night is not None:
                 job = Job("postmark", functools.partial(favorites.prepare, night))
                 self.scene.builder.queue(job)
+                self._put_off_scene()  # after the postmark is queued, so that a new scene job is behind it
                 self._mark = job, self._clock()
         self._renderer.hold(text)
 

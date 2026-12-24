@@ -3,6 +3,7 @@
 A test is named `test_r<n>_...`. No network and no real clock; what is written goes into the test's own folder.
 """
 import dataclasses
+import datetime
 import gc
 import json
 import pathlib
@@ -16,8 +17,8 @@ from PIL import Image
 import timemachine.ui
 from timemachine.ui import anim, artpack, paper, paper_art, prebuild, scenes, screens, theme, viz
 from timemachine.ui import settings as ui_settings
-from timemachine.ui.anim import Ambient, Closing, Landing, Opening, Spin
-from timemachine.ui.papermoon import core, gallery, program
+from timemachine.ui.anim import Ambient, Closing, Landing, Opening, RandomTrip, Spin, Travel
+from timemachine.ui.papermoon import core, favorites, gallery, program
 from timemachine.ui.papermoon.night import Night
 from timemachine.ui.text import clean_track
 
@@ -28,7 +29,7 @@ from .test_paper_engine import levels, no_ui_thread_left  # noqa: F401  the guar
 from .test_paper_stage import (BAND, DESIGN, Desk, FIRST, GD, PHISH, closing_frame, kinds_of, landed_box, look,
                                looks_app, one_evening, playing_desk, same, shows,
                                unslept)  # noqa: F401  `unslept` is a fixture
-from .ui_fakes import MENU_TITLES, MenuRig
+from .ui_fakes import MENU_TITLES, MenuRig, RecordingRenderer
 
 # ---------------------------------------------------------------- shared helpers
 CODE = "Phish"
@@ -1438,3 +1439,284 @@ def test_r19_after_a_song_changed_under_a_menu_the_scene_is_back_and_the_new_one
     same(picture, through_the_middle(part.night, old, first, 0.0))
     picture = look(desk, 0.3)
     same(picture, through_the_middle(part.night, old, first, desk.now - start))
+
+
+# ---------------------------------------------------------------- controls first
+
+
+class ByHand(prebuild.Builder):
+    """The real builder with no thread of its own: the test steps it, one job a step, in the order queued."""
+
+    def __init__(self):
+        super().__init__(90)
+        self.stop()  # stopped before it was used, so that `queue` starts nothing
+        self.jobs = []
+        self.queued = lambda job: None
+
+    def queue(self, job):
+        self.jobs.append(job)
+        super().queue(job)
+        self.queued(job)
+
+    def run(self):
+        while self.step():
+            pass
+
+
+class Held(Desk):
+    """A `Desk` whose posts go through a `Front`, so that YEAR can be held over the screen it posted."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.renderer = RecordingRenderer()
+        self.front = paper.Front(self.renderer, ByHand(), lambda: self.now, str, datetime.date.today, lambda: True)
+        self.scene = self.front.scene
+
+    def post(self, request):
+        self.front.post(request)
+        self.scene.take(self.renderer.requests()[-1].message)
+
+    def hold(self):
+        self.front.hold(paper.SAVE_HOLD)
+
+    def build(self):
+        self.scene.builder.run()
+
+
+class Hooked(paper.Job):
+    """A scene job that calls out between the read of its mark and the note that it has begun, and when it has
+    just been marked."""
+
+    before_begun = after_mark = staticmethod(lambda: None)
+
+    def __setattr__(self, name, value):
+        if name == "begun" and value:
+            self.before_begun()
+        super().__setattr__(name, value)
+        if name == "put_off" and value:
+            self.after_mark()
+
+
+@pytest.fixture
+def order(monkeypatch):
+    """What is made from now on, in the order made: the name of a scene, else what a control needed."""
+    made = []
+
+    def noted(owner, maker, what):
+        real = getattr(owner, maker)
+
+        def run(*args):
+            made.append(what(args))
+            return real(*args)
+
+        monkeypatch.setattr(owner, maker, run)
+
+    noted(paper, "_bloom", lambda args: args[0])
+    noted(paper, "_prepared", lambda args: "landing")
+    noted(paper, "_made_stage", lambda args: "stage")
+    noted(favorites, "prepare", lambda args: "postmark")
+    return made
+
+
+def with_a_scene_waiting(order, show=GD):
+    """Playing, the Dial made ahead, and the job of the sea in the builder, not begun."""
+    desk = Held()
+    desk.post(Spin(show, data=chosen(1, "sea")))
+    look(desk)
+    look(desk, 2.0)
+    desk.scene.builder.step()  # the Dial
+    assert asked_for(desk) == ["sea"] and not scene_jobs(desk)[0].finished.is_set() and order == []
+    return desk
+
+
+def to_playing(desk):
+    """The flight that is on is drawn to its end."""
+    for _ in range(200):
+        if desk.scene.part.kind != "flight":
+            break
+        look(desk, 0.1)
+        desk.build()
+        assert asked_for(desk) == ["sea"] or desk.scene.part.kind == "playing"
+    assert desk.scene.part.kind == "playing"
+
+
+def test_r12_a_postmark_is_cut_before_a_waiting_scene_which_is_then_asked_for_at_once(order):
+    desk = with_a_scene_waiting(order)
+    first = scene_jobs(desk)[0]
+    desk.hold()
+    assert first.put_off and not first.cancelled
+    look(desk, 0.1)
+    assert asked_for(desk) == ["sea"]  # the job has not ended: it is not asked for again yet
+    desk.build()
+    assert order == ["postmark"] and first.finished.is_set() and not first.begun
+    look(desk, 0.1)  # well within the wait that a new wish has
+    assert asked_for(desk) == ["sea", "sea"]
+    for _ in range(3):
+        desk.build()
+        look(desk, 1.5)
+    assert order == ["postmark", "sea"] and asked_for(desk) == ["sea", "sea"]
+
+
+@pytest.mark.parametrize("moment", ("just before", "in the middle", "just after"))
+def test_r12_a_hold_around_the_beginning_of_a_scene_job_loses_neither_the_scene_nor_the_wish(order, monkeypatch,
+                                                                                            moment):
+    desk = with_a_scene_waiting(order)
+    job = scene_jobs(desk)[0]
+    if moment == "just before":
+        desk.hold()
+    elif moment == "in the middle":
+        job.__class__ = Hooked
+        job.before_begun = desk.hold
+    else:  # the job has begun, and is making
+        real = paper._bloom
+        monkeypatch.setattr(paper, "_bloom", lambda *args: (desk.hold(), real(*args))[1])
+    for _ in range(3):
+        desk.build()
+        look(desk, 0.1)
+    assert sorted(order) == ["postmark", "sea"]
+    assert job.put_off and not job.cancelled and job.begun == (moment != "just before")
+    assert len(asked_for(desk)) == (2 if moment == "just before" else 1)
+    assert is_a(open_art(desk, chosen(2, "sea")).rose, "sea") and order.count("sea") == 1
+
+
+def test_r12_the_postmark_is_queued_before_the_scene_job_is_marked(order):
+    desk = with_a_scene_waiting(order)
+    job = scene_jobs(desk)[0]
+
+    def others_take_their_turn():  # the builder ends the job, and the renderer asks again
+        desk.scene.builder.step()
+        look(desk, 0.1)
+
+    job.__class__ = Hooked
+    job.after_mark = others_take_their_turn
+    desk.hold()
+    desk.build()
+    assert order == ["postmark", "sea"]
+
+
+def test_r12_a_hold_sees_a_scene_job_as_soon_as_it_is_queued(order):
+    desk = Held()
+    desk.post(Spin(GD, data=chosen(1, "sea")))
+    look(desk)
+    desk.scene.builder.queued = lambda job: job.kind == "sea" and desk.hold()
+    look(desk, 2.0)
+    assert scene_jobs(desk)[0].put_off
+
+
+@pytest.mark.parametrize("trip", (Travel(GD, 1968), RandomTrip(GD, (1968, 1969))), ids=("travel", "random"))
+@pytest.mark.parametrize("covered", (False, True), ids=("open", "under a menu"))
+def test_r12_a_flight_to_the_show_that_plays_asks_for_and_begins_no_scene(order, trip, covered):
+    desk = with_a_scene_waiting(order)
+    job = scene_jobs(desk)[0]
+    desk.post(trip)
+    desk.build()  # before the first 0.45 s are over: the flight has not asked for its stage
+    assert order == [] and desk.scene.part._job is None
+    assert job.finished.is_set() and not job.begun and not job.cancelled
+    if covered:
+        say(desk, a_list("One", "Back"))
+    for _ in range(30):
+        look(desk, 0.1)
+        desk.build()
+    assert asked_for(desk) == ["sea"]
+    desk.post(Landing(GD))
+    to_playing(desk)
+    look(desk, paper.AHEAD + 0.1)
+    desk.build()
+    assert order == ["landing", "sea"] and asked_for(desk) == ["sea", "sea"]
+
+
+def test_r12_a_landings_stage_is_built_before_a_waiting_scene_which_comes_once_after_it(order):
+    desk = with_a_scene_waiting(order)
+    job = scene_jobs(desk)[0]
+    desk.post(Landing(GD))  # no Travel before it
+    desk.build()
+    assert order == ["landing"] and job.finished.is_set() and not job.begun
+    to_playing(desk)
+    for _ in range(3):
+        look(desk, paper.AHEAD + 0.1)
+        desk.build()
+    assert order == ["landing", "sea"] and asked_for(desk) == ["sea", "sea"]
+
+
+def test_r12_a_landings_stage_asked_for_late_goes_before_a_scene_that_was_queued_under_the_flight(order):
+    desk = with_a_scene_waiting(order)
+    desk.post(Travel(GD, 1968))
+    scene_jobs(desk)[0].put_off = False  # undo the flight's mark, so that the stage's own request is seen to set it
+    look(desk, paper.FLIGHT_ALONE + 0.1)
+    desk.build()
+    assert order == ["landing"]
+
+
+def test_r12_a_new_stage_of_the_show_that_plays_is_made_before_a_waiting_scene(order):
+    desk = with_a_scene_waiting(order, dataclasses.replace(GD, venue=""))
+    desk.post(Spin(GD, data=chosen(1, "sea")))  # the venue has come: another stage
+    desk.build()
+    assert order == ["stage"] and asked_for(desk) == ["sea"]
+    look(desk, 0.1)
+    desk.build()
+    assert order == ["stage", "sea"] and asked_for(desk) == ["sea", "sea"]
+
+
+def test_r12_nothing_is_asked_for_while_another_shows_stage_is_awaited(order):
+    desk = with_a_scene_waiting(order)
+    desk.post(Spin(PHISH, data=chosen(2, "rays")))
+    look(desk, 0.5)
+    assert asked_for(desk) == ["sea"] and scene_jobs(desk)[0].cancelled
+    desk.build()
+    look(desk, 0.1)
+    look(desk, paper.AHEAD + 1.0)
+    desk.build()
+    assert order == ["stage", "rays"]
+
+
+def test_r12_a_put_off_job_ends_also_where_the_builder_ends_only_a_job_it_has_built():
+    desk = playing_desk()
+    desk.post(Spin(GD, data=chosen(1, "sea")))
+    look(desk)
+    look(desk, 2.0)
+    desk.scene.put_off_scene()
+    make_all(desk)
+    look(desk, 0.1)
+    assert asked_for(desk) == ["sea", "sea"]
+    make_all(desk)
+    assert is_a(open_art(desk, chosen(2, "sea")).rose, "sea")
+
+
+@pytest.mark.parametrize("show", (GD, PHISH), ids=("another scene", "another show"))
+@pytest.mark.parametrize("ended", (False, True), ids=("waiting", "ended"))
+def test_r10_a_put_off_job_that_is_not_wanted_any_more_is_not_made(order, show, ended):
+    desk = with_a_scene_waiting(order)
+    first = scene_jobs(desk)[0]
+    desk.hold()
+    if ended:
+        desk.build()
+    desk.post(Spin(show, data=chosen(2, "tunnel", song=2)))
+    look(desk, 0.1)
+    assert asked_for(desk) == ["sea"]  # the new wish has its own wait
+    assert first.cancelled != ended
+    for _ in range(3):
+        desk.build()
+        look(desk, paper.AHEAD + 0.1)
+    assert "sea" not in order and order.count("tunnel") == 1 and asked_for(desk) == ["sea", "tunnel"]
+
+
+def test_r11_a_postmark_and_a_flight_keep_the_scene_that_is_made(order):
+    desk = with_a_scene_waiting(order)
+    desk.build()
+    look(desk, 0.1)
+    desk.hold()
+    desk.post(Travel(GD, 1968))
+    look(desk, 0.1)
+    desk.post(Spin(GD, data=chosen(1, "sea")))
+    look(desk, paper.AHEAD + 0.1)
+    desk.build()
+    assert is_a(open_art(desk, chosen(2, "sea")).rose, "sea")
+    assert order.count("sea") == 1 and asked_for(desk) == ["sea"]
+
+
+def test_r13_a_hold_over_a_waiting_scene_queues_and_marks_and_does_nothing_more(order):
+    desk = with_a_scene_waiting(order)
+    desk.scene._lock = None  # a hold that waited for it would fail
+    desk.hold()
+    assert order == [] and [job.kind for job in desk.scene.builder.jobs[-2:]] == ["sea", "postmark"]
+    assert desk.scene.builder.jobs[-2].put_off
