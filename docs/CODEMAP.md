@@ -3,7 +3,7 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (864) root
+## . (1226) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
@@ -15,7 +15,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (113) the device program
+## timemachine/ (153) the device program
 
 - `main.py`: command entry; loads options, picks the app module and, for `livemusic`, the screen (`config.pick_ui`)
 - `livemusic.py`: the main app; buttons, menus, event loop
@@ -38,7 +38,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `.latest_tag`: version number
 - `__init__.py`: empty
 
-### timemachine/ui/ (20) the new UI: engine, input model, screens, renderer, the app and the menus; classic uses only the press guard in `input.py` and `screen_flags` in `display.py`
+### timemachine/ui/ (21) the new UI: engine, input model, screens, renderer, the app and the menus; classic uses only the press guard in `input.py` and `screen_flags` in `display.py`
 
 - `viz.py`: engine core; random stream, palettes and color styles, geometry, panel conversion
 - `input.py`: input model, GPIO adapter and press guard; standard library only
@@ -51,6 +51,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `screens.py`: every screen as a pure function; `ShowView` and `RowView`
 - `display.py`: the panel (block pushes, the backlight, the screen flags); standard library only on import
 - `render.py`: the renderer; one thread that draws, pushes, fades the light and picks the frame rate
+- `push.py`: the paper look's way of sending; `PaperRenderer` draws while the thread `ui-push` sends whole pictures
 - `anim.py`: the requests the renderer takes (`Boot`, `Spin`, `Travel`, `Ambient` and the rest) and their animations
 - `app.py`: the program for `UI: gizz`; the threads and the wiring to the board, archive, players and updater
 - `states.py`: the screen state machine (`Controller`); pure
@@ -64,6 +65,14 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 #### timemachine/ui/art/ (27) built-in band drawings
 
 - `<Collection>/`: one folder each for `BillyStrings`, `GratefulDead`, `KingGizzardAndTheLizardWizard`, `Phish` and `WidespreadPanic`, with a `pack.json` and PNG files; no Python
+
+#### timemachine/ui/papermoon/ (29) the drawing code of the paper look; no request calls it yet
+
+- `core.py`, `letters.py`, `paper.py`, `looks.py`, `motion.py`, `cuts.py`: the base: panel size, type, cut paper, band colors, movement
+- `playing.py`, `dial.py`, `trip.py`, `night.py`, `lists.py`, `messages.py`, `standing.py`, `words.py`: screens and their words
+- `program.py`, `rose.py`, `gallery.py`, `favorites.py`, `shirt.py`, `record.py`, `liquid.py`, `sea.py`, `sky.py`, `road.py`, `sheets.py`, `places.py`, `works.py`: the full-screen pictures, the record and the favorite's postmark
+- `adapter.py`: from the app's views to what the drawing code takes
+- `__init__.py`: docstring only
 
 ### timemachine/wifi/ (5) Wi-Fi setup for the new screen; the UI imports it only in `ui/app.py`
 
@@ -96,12 +105,14 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timemachine.service`: unit template (with `AmbientCapabilities=CAP_NET_BIND_SERVICE` for the setup page on port 80)
 - `gizzstream-update.service`: unit template for the update; never enabled
 
-### timemachine/fonts/ (11)
+### timemachine/fonts/ (21)
 
 - `LeagueGothic-Regular.ttf`, `Inter-Bold.otf`, `Inter-SemiBold.otf`, `Inter-Medium.otf`: new UI fonts
+- `PaperMoonCut-Black.ttf`, `PaperMoonCut-Regular.ttf`, `SofiaSansCondensed-Bold.ttf`, `SofiaSansCondensed-850.ttf`, `SpecialGothicExpandedOne.ttf`, `SpecialGothicCondensedOne.ttf`: paper look fonts
+- `__init__.py`: empty
 - `ariallgt.ttf`, `DejaVuSansMono-Bold.ttf`, `FreeMono.ttf`: classic screen fonts
 - `README.md`: font sources and licences
-- `licenses/`: two OFL texts
+- `licenses/`: six OFL texts
 
 ### timemachine/metadata/ (9)
 
@@ -111,7 +122,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (144)
+## test/ (269)
 
 - `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -128,6 +139,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_best_tape.py`: the pick on real records, the venue, the id refresh and its rollback
 - `test_best_tape_app.py`: the app's refresh thread, the Sonos wait, chips, Tapes rows and queue titles
 - `test_art_packs.py`: the overlay against the design's reference, its clock, where it draws, the `art` key, `tools/art_pack.py` (`add`, `check`, `sheet`, `push` on an injected runner) and the overlay's speed
+- `test_paper_engine.py`: the paper engine: today's look unchanged, the two threads, packed frames, the settings, `tools/ui_look.py`, the new drawing code and its pictures
 - `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix, long titles and empty bars
 - `test_favorites.py`: favorites: store, copier, tapes, server, players, screens, menu, app and docs; every address is on `127.0.0.1`
 - `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share
@@ -140,10 +152,11 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_wifi_packaging.py`: `setup.py` packages, the `segno` pin, and the Wi-Fi doc strings
 - `wifi_fakes.py`: `FakeNmcli` and `FakeMachine`; not a test file
 - `test_archivary.py`: live archive tests; opt-in, uses network and `sudo`
-- `fixtures/`: stored UI frames and the script that makes them; `favorites/` holds item pages of the favorites tests; `best_tape/` holds real archive.org records and track titles (`gizz-table.json`, `gd1977-05-08.json`, `titles.json`); `artists_fixes/` holds archive.org records, the title table, the golden track lists and the reference hashes of the artists-fixes tests; `artists_footer/` holds the top of two Dial pictures as they were before the new year bars
+- `fixtures/`: stored UI frames and the script that makes them; `favorites/` holds item pages of the favorites tests; `best_tape/` holds real archive.org records and track titles (`gizz-table.json`, `gd1977-05-08.json`, `titles.json`); `artists_fixes/` holds archive.org records, the title table, the golden track lists and the reference hashes of the artists-fixes tests; `artists_footer/` holds the top of two Dial pictures as they were before the new year bars; `paper_engine/` holds a copy of the earlier renderer
+- `reference/papermoon/` (123): reference pictures of the paper look, `screens/` (111) and `anim/` (12 strips); `tools/papermoon/render.py` draws them
 - `reference/ui/` (84): reference pictures of the new screens, `screens/` (78 screens) and `anim/` (6 strips); change them only with `tools/render_screens.py --update-references`
 
-## tools/ (6)
+## tools/ (19)
 
 - `artists.py`: shows the artist list and what an entry finds on archive.org (`list`, `check <id>`), run on the Mac; writes nothing
 - `art_pack.py`: the owner's band-art tool, run on the Mac: `add` makes pack files from a picture, `check` lists problems, `sheet` draws a preview, `push` copies the folder to a box and restarts it
@@ -151,6 +164,16 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `render_screens.py`: renders every new screen, compares it with its reference, writes a contact sheet and difference pictures
 - `ui_demo.py`: plays a tour of the new screen on the panel through the renderer and prints the timings of each animation, the frames skipped and how many were built ahead
 - `ui_switch.py`: sets `UI` to `gizz` or `classic` in the options file, keeping every other key through `optionsfile.py`, and restarts the service
+- `ui_look.py`: sets `look` and `paper_fps` in `ui.json`, keeping every other key, and restarts the service
+
+### tools/papermoon/ (12) tools for the paper look's drawing code
+
+- `render.py`, `samples.py`, `strips.py`: every screen and strip, drawn, compared or put on a contact sheet
+- `check.py`: the words and the finished pictures of a show
+- `soak.py`: looks for crashes and for pictures that differ between two draws
+- `bench.py`: draw and send times on the machine it runs on
+- `panel.py`: opens the panel and sends on a thread of its own, for `bench.py`
+- `data/`: five JSON files of sample shows, bands, songs, venues and a QR code
 
 ## docs/ (12) documentation
 
@@ -167,11 +190,12 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `MEMORY.md`: lessons from agent sessions
 - `init-workspace-flow-state.md`: working notes of the workspace setup
 
-## plans/ (556) Mason build records, one folder per feature
+## plans/ (740) Mason build records, one folder per feature
 
 - `test-harness/` (10), `sonos/` (19), `sonos-length/` (12), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20), `ui-render/` (19), `ui-app/` (22), `ui-menus/` (24), `ui-polish/` (13), `wifi-setup/` (20), `best-tape/` (23), `this-day/` (19), `show-end/` (11), `viz-scenes/` (82), `art-packs/` (20), `fix-pack/` (21), `artists/` (27), `artists-fixes/` (46), `favorites/` (30): brief, spec, amendments, reviews, report, `validation/`
 - `init-workspace/` (1): the spec for these context docs
 - `ui-engine/design/` (63): the design package for all six UI builds; `SPEC.md`, reference code and pictures. Do not edit.
+- `paper-engine/design/` (184): the design package of the paper look; `SPEC-OVERHAUL.md` holds `OV-1` to `OV-54`
 
 ## cloud_server/ (3)
 

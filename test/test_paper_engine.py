@@ -2690,6 +2690,19 @@ def test_r19_the_paper_look_starts_with_two_threads_and_freezes_once(starts):
     assert seen["own"] == {"GratefulDead": {"gel": GEL}}  # as checked: the wrong name is gone
 
 
+# --- the docs -------------------------------------------------------------------------------------------
+
+
+def test_r27_the_docs_record_the_decisions_and_the_new_keys():
+    ui = (ROOT / "docs" / "UI.md").read_text(encoding="utf-8")
+    for number in range(47, 52):
+        assert f"- **GZ-D-0{number}.**" in ui, number
+    table = ui.partition("\n### Settings\n")[2].partition("\n### ")[0]
+    for key in ("look", "paper_fps"):
+        assert f"\n| `{key}` |" in table, key
+    assert "`gel`" in table
+
+
 # --- tools/ui_demo.py with either look ------------------------------------------------------------------
 
 

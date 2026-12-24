@@ -15,6 +15,12 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
 
+### 2026-12-23 paper-engine
+
+The engine for a new look, "Paper Moon". `"look": "paper"` in `ui.json` (default `now`; `tools/ui_look.py`) runs `ui/push.py`: `ui-renderer` draws into memory and a second thread, `ui-push`, sends whole pictures, at up to `paper_fps` (30). A frame can carry a finished RGB565 picture, `ui.json` bands take `gel`, `tools/ui_demo.py --look paper` plays the tour that way, and `timemachine/ui/papermoon/`, its fonts, `tools/papermoon/` and `test/reference/papermoon/` hold the drawing code, its tools and pictures (GZ-D-047 to GZ-D-051). No screen of the new look is shown yet, and today's look sends what it sent before (`test/test_paper_engine.py`).
+
+The owner's checks on a real box are still to do. Details: `plans/paper-engine/` (decisions GZ-D-047 to GZ-D-051).
+
 ### 2026-12-23 favorites
 
 Favorites on the new screen (`timemachine/favorites.py`, `ui/app.py`, `states.py`, `menus.py`, `screens.py`, `Archivary.py`, `GD.py`, `sonos.py`). Holding YEAR saves or removes a show, Menu > FAVORITES lists and plays them, and a heart marks them. Each is copied to `~/.gizzstream/favorites/` with 2 GB kept free: MP3, or Ogg for a track with no MP3 (GZ-D-045); a stream-only tape is never copied, another tape of the date is. The box plays the card's files itself, and serves them to a Sonos room only when archive.org does not answer. One module (D-647), identity carried by the band (D-648), a tape object of its own per favorite (D-649), a 5 s check of archive.org (D-650), a file server on a system port with random paths (D-651). A title that is `None` now counts as missing and the page cache is written safely (GZ-D-046); this closes open finding 43 of artists-fixes. The owner's checks on a real box are still to do. Details: `plans/favorites/` (decisions GZ-D-045, GZ-D-046, D-647 to D-651).

@@ -14,7 +14,8 @@ the board, the archive and the players, and the menus. Two classic files changed
 In `timemachine/controls.py`, `_getfontsize` can now measure text that has a line break, where a newer `raqm` text
 layout refused to, and the panel flags come from `screen_flags` in `display.py`. Fonts, sizes and drawing are the same.
 The new UI landed as six builds (GZ-D-021); the sixth added the menus and made `gizz` the default. A later build added
-19 scenes, colors by era and a smarter choice of the next ambient scene.
+19 scenes, colors by era and a smarter choice of the next ambient scene. A new look, "Paper Moon", is being built
+beside this one; see "The paper look".
 
 Everything is a pixel-exact port of the design package in `plans/ui-engine/design/` (`gizz_viz.py` and part of
 `gizz_ui.py`). Where code and the design differ on a pixel, the design wins (GZ-D-025). The 19 later scenes are a port
@@ -40,6 +41,8 @@ The package is `timemachine/ui/` (GZ-D-022).
 | `screens.py` | The screens, as functions. | exists |
 | `display.py` | The panel: pushing pictures in blocks, the backlight, the screen flags. | exists |
 | `render.py` | The renderer: one thread that draws, pushes and fades the light. | exists |
+| `push.py` | The paper look's way of sending: `PaperRenderer` draws while the thread `ui-push` sends. | exists |
+| `papermoon/` | The drawing code of the paper look. See "The paper look". | exists |
 | `anim.py` | The requests the renderer takes, and the animation each one runs. | exists |
 | `app.py` | The program for `UI: gizz`: the threads and the wiring. | exists |
 | `states.py` | The screen state machine, pure: events and a clock in, requests out. | exists |
@@ -62,6 +65,7 @@ libraries load when `main` runs. Nothing in the package imports `livemusic`, whi
 The one link back from `viz` to `scenes` is made inside `show_scenes` and `make_scene`, so there is no import circle.
 `scenes` imports `artpack` inside the methods that need it, so importing `scenes` opens no image. `overlay` imports
 `artpack` and `viz`; `anim` and `settings` import `overlay`. Importing `overlay` converts nothing.
+`push.py` and `papermoon/` are loaded only in the paper look (and by `tools/ui_demo.py --look paper`).
 
 ## Bands
 
@@ -204,6 +208,7 @@ An override replaces a band's values, field by field. It is a mapping keyed by c
 
 - Every field is optional. A field that is left out, `None` or empty keeps its normal value. `eras` and `cues` are
   two more fields; see "Colors by era" above.
+- `gel` is one more: seven colors, light to dark. Only the paper look reads it (see "The paper look").
 - It works for known bands and for unknown ones.
 - Colors may be lists; they come back as tuples. The mapping and the built-in table are never changed.
 - Functions that take it: `theme.band(collection, overrides)` for name, accent and palette;
@@ -524,7 +529,22 @@ The fonts are in `timemachine/fonts/` and load through `theme.DISPLAY(size)`, `t
 | `Inter-Medium.otf` | Inter | `TEXT(size, "Medium")` |
 
 Both families are under the SIL Open Font License 1.1, a Latin subset. The texts are in
-`timemachine/fonts/licenses/` (`LeagueGothic-OFL.txt` and `Inter-OFL.txt`). The three older fonts in the same folder
+`timemachine/fonts/licenses/` (`LeagueGothic-OFL.txt` and `Inter-OFL.txt`).
+
+The paper look has six more files in the same folder. Its drawing code loads them by name (`papermoon/letters.py`,
+`papermoon/favorites.py`), not through `theme`.
+
+| File | Family | Use |
+| --- | --- | --- |
+| `PaperMoonCut-Black.ttf` | Paper Moon Cut, a modified Londrina Solid | The date, titles, big numbers |
+| `PaperMoonCut-Regular.ttf` | Paper Moon Cut | Song names, the rows of lists |
+| `SofiaSansCondensed-Bold.ttf` | Sofia Sans Condensed | Venue, second lines, foot lines |
+| `SofiaSansCondensed-850.ttf` | Sofia Sans Condensed | Capitals: band line, sign, button names, hold strip |
+| `SpecialGothicExpandedOne.ttf` | Special Gothic Expanded One | The postmark of a favorite |
+| `SpecialGothicCondensedOne.ttf` | Special Gothic Condensed One | The postmark of a favorite |
+
+All are under the SIL Open Font License 1.1. In `licenses/`: `PaperMoonCut-OFL.txt`, `SofiaSansCondensed-OFL.txt`,
+`SpecialGothicExpandedOne-OFL.txt` and `SpecialGothicCondensedOne-OFL.txt`. The three older fonts in the same folder
 (`ariallgt.ttf`, `DejaVuSansMono-Bold.ttf`, `FreeMono.ttf`) are not covered by those texts. See
 `timemachine/fonts/README.md`.
 
@@ -535,8 +555,8 @@ does not use them. The app (`app.py`, see "The app") posts to the renderer and i
 
 ### One thread draws
 
-One `Renderer` thread, named `ui-renderer`, is the only code that draws and the only code that pushes to the panel.
-Nothing else may touch the panel while it runs. The loop is only "wait, then do the next step".
+In today's look one `Renderer` thread, named `ui-renderer`, is the only code that draws and the only code that pushes
+to the panel. Nothing else may touch the panel while it runs. The loop is only "wait, then do the next step".
 
 These methods may be called from any thread. Each takes one short lock that guards only assignments. Nothing is drawn,
 pushed, logged or called back while the lock is held.
@@ -560,6 +580,32 @@ several posts before the next round, the last is drawn.
 quickly. They may call `post`. `on_shown` is called once per request that began, after the first push of its own frame
 got through (not a crossfade frame, and not while the light is out). The app uses it to learn that the Restart screen
 is on the panel before it reboots.
+
+### Two ways of sending
+
+The setting `look` chooses one at start.
+
+- `now` (the default): `render.Renderer`, one thread, as above.
+- `paper`: `push.PaperRenderer`, a `Renderer` with the same methods (GZ-D-049). `ui-renderer` draws each picture into
+  a canvas in memory. A second thread, `ui-push`, sends it to the panel as one whole picture.
+
+In the paper look:
+
+- After `start()` only `ui-push` calls the `Display`: the pushes, the light and the resend.
+- There is one place for a picture. The drawing thread waits, 1 s at most, for the picture before to be gone, so
+  nothing queues up.
+- `on_shown` runs on `ui-push`. `on_slow_scene` and `on_error` still run on `ui-renderer`.
+- A push that fails is tried again after 1 s, until it goes through or a newer picture is sent. Once the panel is
+  dark it is not sent again.
+- A fade up waits until its picture is on the panel. A fade out waits until the pictures before it have been tried.
+- `stop()` waits for both threads. Called on either of them it returns `False`, and both still end.
+
+### A finished picture
+
+`anim.Frame` can carry `packed`: a (128, 160) array of 16-bit RGB565 pixels, in either byte order. It is sent bit for
+bit, with no dither, in both ways of sending. It goes as one whole push, and `image` is ignored and may be `None`. The
+renderer keeps a copy of the array. Under the hold bar only the pixels the bar changes are dithered. An array of
+another shape or type is a drawing error (`ValueError`). No request makes a packed frame yet.
 
 ### The requests
 
@@ -621,7 +667,7 @@ earlier picture. The blends are not counted in the numbers or the slow-scene gua
 
 Frame number is `floor(elapsed x 20)`. A late frame is skipped and never queued. For a request that was posted, the
 clock starts after its `start()`, so a scene that takes 100 ms to warm costs the request none of its first frames.
-There are three tiers: 20, 15 and 10 frames a second.
+There are three tiers: 20, 15 and 10 frames a second. The paper look has its own (below).
 
 - Down to 15 when the average cost of a frame (draw plus push) is over 35 ms across 2 s. Down to 10 when it is over
   55 ms, also straight from 20.
@@ -639,7 +685,15 @@ It is off when `fps_cap` is under 12.
 `stats()` returns the tier and, per animation name, `frames`, `fps`, `draw_avg_ms`, `draw_worst_ms`, `push_avg_ms`,
 `push_worst_ms` and `tier`. The same values are logged at DEBUG when an animation ends.
 
+**In the paper look** (GZ-D-050) the tiers are 30, 20, 15 and 10. The cost of a frame is the longer of draw and push,
+because the two run side by side. Down when the average is over 31, 45 or 60 ms; up when it is at or under 26, 38 or
+52 ms. The windows are the same 2 s and 5 s. The top is `paper_fps`; `fps_cap` does not count. A request never runs
+faster than its own rate, and today's requests run at 20, so they stay at 20 frames a second here too.
+
 ### What is pushed
+
+The paper look always sends the whole picture. The rules below are about today's look, and in the paper look about
+what is drawn into the canvas.
 
 The first push always covers the whole picture. On a psychedelic panel one black block goes first. After that only
 what changed is pushed.
@@ -662,7 +716,8 @@ picture and the light stays off, so a first picture that failed is never followe
 
 ### The panel
 
-A `Display` has no lock. After `start()` only the renderer thread may call it.
+A `Display` has no lock. After `start()` only one thread may call it: `ui-renderer` in today's look, `ui-push` in the
+paper look.
 
 - Rotation 90 is the default; `upside_down=True` gives 270 (the demo's flag is `--flip`). The psychedelic offset is added by the driver, not by the renderer.
 - The picture is dithered once, anchored to the screen. A region outside 160x128, or data of the wrong length, raises
@@ -715,6 +770,8 @@ It needs the repo checkout, because it imports `test.ui_samples`. Flags:
 - `--brightness B`: 0.1 to 1.0, default 0.65.
 - `--no-panel`: run without a panel or any hardware library, for the timings of the machine you are on. The program
   need not be stopped for this.
+- `--look now|paper`: which way of sending (default `now`). `paper` plays the same tour with two threads and adds the
+  line `sending: two threads (ui-push)` to the block.
 - `--live`: draw `Landing`, `Opening` and `Closing` frame by frame, as without pre-built bytes. By default the tour
   builds them all before the tour starts. The pasted block says which of the two ran.
 - `--in-order`: build the frames during the tour, at the moments the app queues them (Landing at the settled Dial,
@@ -914,7 +971,8 @@ handler returns in a few milliseconds even when the player is stuck.
 | `ui-menu` | The menus' slow work, in its own queue: speaker discovery, the Info reads, the update check, the Visuals save |
 | `ui-loader` | Waits for an address, loads the archive with a progress callback, builds the Dial snapshot and the date model, wires the knobs and input, starts the updater and the refresh, then ends |
 | `ui-refresh` | Once after the archive loads: refreshes the downloaded show lists in the background and swaps them in while no show plays, then ends. A failure is logged and the old lists stay |
-| `ui-renderer` | The renderer. `on_slow_scene` only puts a message in the inbox |
+| `ui-renderer` | The renderer. `on_slow_scene` only puts a message in the inbox. In the paper look it draws and does not touch the panel |
+| `ui-push` | Paper look only: sends the pictures to the panel and works the light |
 | `ui-prebuild` | Builds the pre-built frames, one at a time, and makes and warms the next ambient scene and the band's art pack (`ArtWarm`) |
 | `wifi-setup`, `wifi-web` | The Wi-Fi setup machine (menu start; at boot it runs on `ui-loader`) and the phone page's server. They post `("wifi", ...)` messages and never draw; see "The phone page: adding a page" |
 | `ui-input-tick` | The input model's timer |
@@ -966,7 +1024,9 @@ wrong type gets its default.
 | `visuals` | `true` | Ambient on or off |
 | `tour` | `false` | Tour mode: when a show ends, the next show of the band plays |
 | `ambient_delay_s` | `45` | Idle seconds on Playing before Ambient |
-| `fps_cap` | `20` | Highest frame rate, 1 to 20 |
+| `fps_cap` | `20` | Highest frame rate of today's look, 1 to 20. The paper look does not read it |
+| `look` | `"now"` | `"paper"` chooses the paper look (see "The paper look") |
+| `paper_fps` | `30` | Highest frame rate of the paper look, 1 to 30 |
 | `seen_dial_hint` | `false` | Set to `true` after the first Select that starts a show |
 | `brightness` | `0.65` | The backlight, 0.1 to 1.0 |
 | `art` | `true` | The band's stencil and parade over ambient scenes; `false` turns them off (see "Art packs") |
@@ -974,7 +1034,7 @@ wrong type gets its default.
 
 Each `bands` entry is checked before it reaches drawing code: a known collection, `accent` and palette colors as three
 whole numbers from 0 to 255, four palette colors, scene names that exist, `years` as two whole numbers, `eras` as 1 to
-32 rows of a year and four colors, and `cues` as 1 to 64 rows of words and a scene name. A bad field (one bad row of
+32 rows of a year and four colors, `cues` as 1 to 64 rows of words and a scene name, and `gel` as seven colors. A bad field (one bad row of
 `eras` or `cues` drops that whole field) is dropped with one log line and the rest of the entry stays. The app saves with a temp file and `os.replace`, and the
 file keeps what was written in it: unknown keys, a bad band entry and a wrong-typed value stay as they were, and only
 a key the app changed (`seen_dial_hint`, `visuals`) is rewritten. The app never writes `art` into a file that has no
@@ -982,6 +1042,10 @@ a key the app changed (`seen_dial_hint`, `visuals`) is rewritten. The app never 
 `ui.json.broken` by the first save, which replaces an older `.broken`, and then the defaults are written. A file that
 exists but cannot be read (for example, no permission) is left as it is: the save is skipped and logged, and the
 defaults run until it can be read.
+
+`look` and `paper_fps` belong to you and to `tools/ui_look.py`. The app never changes them: a save takes their lines
+from the file as it is then, so a change made while the app runs stays. A `look` that is not `now` or `paper`, or a
+`paper_fps` outside 1 to 30, gets the default and one log line.
 
 The app reads the file once at start, so restart after an edit.
 
@@ -991,6 +1055,61 @@ Menu > Update on the box does the same thing; the Stop hold does nothing. Over S
 classic (`docs/Trixie Setup.md`, "Updates"): `~/tm-env/bin/gizzstream-update --check`, then
 `sudo systemctl start gizzstream-update`. After a good update the program restarts and the screen stays `gizz`. If the
 new version fails to start, the box rolls back and shows `Rolled back` once.
+
+## The paper look
+
+"Paper Moon" is the new look of the screen: a cut-paper stage with one lamp behind it. Its design is
+`plans/paper-engine/design/SPEC-OVERHAUL.md`, whose rulings are `OV-1` to `OV-54`.
+
+**What exists so far.** The engine, the drawing code and the switch. No screen of the paper look is shown: with `look`
+set to `paper` the box shows today's screens, sent the paper way ("Two ways of sending").
+
+- `timemachine/ui/papermoon/` is the drawing code, 29 modules. No request calls it yet. `gel`, `palette` and `eras`
+  from `ui.json` choose its colors; `accent` is read and not used there (OV-16).
+- At start, in the paper look, the app sets the interpreter's switch interval to 0.5 ms. After the archive has loaded
+  it collects garbage once and freezes what lives (`push.freeze_memory`).
+
+### Switching it on
+
+Run on the box. It writes `look` (and `paper_fps` with `--fps`) into `~/.gizzstream/ui.json`, keeps every other key,
+and restarts the program:
+
+```text
+~/tm-env/bin/python tools/ui_look.py paper
+~/tm-env/bin/python tools/ui_look.py paper --fps 20
+~/tm-env/bin/python tools/ui_look.py now
+```
+
+`now` removes both keys. `--no-restart` only writes the file. It prints `look: old -> new`. It exits 0 when done, 1
+when the file is written but the restart was refused (run `install_service.sh`), and 2 when nothing was written.
+
+### Tools for the drawing code
+
+In `tools/papermoon/`:
+
+- `render.py` draws every screen and every strip. `--out DIR` chooses a folder, `--compare` compares with
+  `test/reference/papermoon` (only the pictures that are there, and it says how many it skipped), `--sheet DIR` makes
+  contact sheets.
+  **Without `--out` or `--compare` it writes into `test/reference/papermoon`, all 56 strips included, though only 12
+  of them are committed.**
+- `check.py` checks the words and the finished pictures of a show: `states`, `bands` or `shows`.
+- `soak.py` looks for crashes and for pictures that are not the same twice.
+- `bench.py` times drawing and sending on the machine it runs on. On the box, stop the program first.
+
+### What was decided
+
+- **GZ-D-047.** Paper Moon is the new look, and `OV-1` to `OV-54` are adopted. Code and docs cite them as `OV-n`.
+  Where they differ from an earlier decision, the earlier one holds for today's look and the ruling holds for the paper
+  look (`plans/paper-engine/design/KEEP-CHANGE-DROP.md`, "Your rulings").
+- **GZ-D-048.** The switch is `look` in `ui.json`, `now` (the default) or `paper`, read at start. `tools/ui_look.py`
+  writes it.
+- **GZ-D-049.** The second thread, `ui-push`, runs only with `look` `paper`. The design's build order had it for both;
+  today's look keeps its one thread.
+- **GZ-D-050.** The paper look has its own highest rate, `paper_fps`, and `fps_cap` does not touch it. This replaces
+  the `fps_cap` part of OV-47, because the app has written `"fps_cap": 20` into most files.
+- **GZ-D-051.** OV-49 is corrected: the switch interval is set in `app.main`, before the loader starts, and the memory
+  is collected and frozen once, after the first load, on `ui-loader` and not on the threads that draw, send or take
+  input.
 
 ## The menus
 
