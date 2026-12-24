@@ -631,7 +631,7 @@ def test_r2_any_other_request_goes_on_as_it_is_and_forgets_what_is_on():
     assert list(front.scene._queue) == [paper._DROP]
 
 
-def test_r2_a_dial_has_its_venue_at_once():
+def test_r7_a_dial_has_its_venue_at_once():
     front, renderer = recorded()
     front.post(dial(5))
     front.post(dial(5, venue="The Barn"))
@@ -639,7 +639,7 @@ def test_r2_a_dial_has_its_venue_at_once():
     assert [screen.message.venue for screen in renderer.requests()] == ["Venue of 1969-03-05", "The Barn", ""]
 
 
-def test_r2_a_kind_of_source_and_a_saved_show_reach_the_drawing():
+def test_r18_a_kind_of_source_and_a_saved_show_reach_the_drawing():
     view = paper.view_of(show_of(kind="matrix", saved=True, fav=True))
     assert (view.kind, view.saved, view.kept, view.band) == ("matrix", True, True, "Grateful Dead")
     assert paper.view_of(show_of(sbd=True)).kind == "sbd"
@@ -819,7 +819,7 @@ def test_r25_a_move_that_fails_goes_on_to_playing_of_its_show(stage, applied, mo
     stage.shows(7)
 
 
-def test_r25_the_move_ends_its_run_and_what_follows_takes_nothing(stage, applied, monkeypatch):
+def test_r3_the_move_ends_its_run_and_what_follows_takes_nothing(stage, applied, monkeypatch):
     monkeypatch.setattr(Stand, "moving", True)
     stage.front.post(Landing(show_of(4)))
     stage.run()
@@ -1414,7 +1414,7 @@ def test_r15_a_seek_with_no_length_known_says_the_place_alone():
     assert paper._row(paper.view_of(ui_samples.GD), "play", (-15.0, 65.4, None)) == (1.0, "-15 sec", "1:05", None, None)
 
 
-def test_r16_progress_and_skips_make_no_night(monkeypatch):
+def test_r17_progress_and_skips_make_no_night(monkeypatch):
     desk = playing_desk()
     desk.post(Spin(ui_samples.GD))
     look(desk)
@@ -1428,7 +1428,7 @@ def test_r16_progress_and_skips_make_no_night(monkeypatch):
     assert (night.v.n, night.v.track, night.v.kept) == (22, "Song 22", True)
 
 
-def test_r16_a_new_song_starts_at_its_first_page():
+def test_r15_a_new_song_starts_at_its_first_page():
     desk = playing_desk()
     desk.post(Spin(ONE_FILE))
     look(desk, 7.0)
@@ -1487,7 +1487,7 @@ def test_r17_another_speaker_keeps_the_show_where_it_is():
     assert (desk.scene.t0, desk.scene.up) == clocks
 
 
-def test_r17_a_stage_no_longer_wanted_is_not_made():
+def test_r22_a_stage_no_longer_wanted_is_not_made():
     desk = playing_desk()
     desk.post(Spin(ui_samples.GD))
     desk.post(Spin(PHISH))
@@ -1587,7 +1587,7 @@ def test_r11_the_flight_lasts_as_long_as_the_load(load, unslept):
 
 @pytest.mark.parametrize("trip_asked, label", [(Travel(asked(), 1968), None),
                                                (RandomTrip(asked(), (1968, 1969)), "Random show")])
-def test_r12_the_street_of_the_dial_that_was_on_falls_away(trip_asked, label, unslept):
+def test_r11_the_street_of_the_dial_that_was_on_falls_away(trip_asked, label, unslept):
     desk = playing_desk()
     desk.post(posted())
     look(desk)
@@ -1601,7 +1601,7 @@ def test_r12_the_street_of_the_dial_that_was_on_falls_away(trip_asked, label, un
     assert (look(desk) != trip_of(asked(), part, label=label).frame((desk.now - start) * 20)).any()
 
 
-def test_r12_a_second_post_of_the_flight_changes_nothing_and_another_show_starts_again(unslept):
+def test_r13_a_second_post_of_the_flight_changes_nothing_and_another_show_starts_again(unslept):
     desk = playing_desk()
     desk.post(posted())
     look(desk)
@@ -1616,7 +1616,7 @@ def test_r12_a_second_post_of_the_flight_changes_nothing_and_another_show_starts
     assert desk.scene.part.trip.st.v.date == other.date
 
 
-def test_r13_the_stage_is_asked_for_a_moment_into_the_flight(unslept):
+def test_r22_the_stage_is_asked_for_a_moment_into_the_flight(unslept):
     desk, part = flying()
     passes(desk, 0.4, made=False)
     assert not desk.scene.builder.jobs
@@ -1630,7 +1630,7 @@ def test_r13_the_stage_is_asked_for_a_moment_into_the_flight(unslept):
     assert len(desk.scene.builder.jobs) == 1  # the sound was sooner
 
 
-def test_r13_a_landing_on_another_stage_gets_it_when_it_comes_down(unslept):
+def test_r14_a_landing_on_another_stage_gets_it_when_it_comes_down(unslept):
     desk, part = flying()
     passes(desk, 2.0, made=False)
     old = part.trip.st
@@ -1644,7 +1644,7 @@ def test_r13_a_landing_on_another_stage_gets_it_when_it_comes_down(unslept):
 
 @pytest.mark.parametrize("show", [FAR, OFFICE], ids=["same stage", "another stage"])
 @pytest.mark.parametrize("how", ["made", "late", "failed"])
-def test_r13_a_stage_that_is_late_or_failed_is_drawn_live(show, how, unslept, monkeypatch):
+def test_r14_a_stage_that_is_late_or_failed_is_drawn_live(show, how, unslept, monkeypatch):
     if how == "failed":
         monkeypatch.setattr(paper.trip.Trip, "prepare", lambda self: 1 / 0)
     desk, part = flying()
@@ -1685,7 +1685,7 @@ def test_r25_a_landing_with_no_flight_on_flies_without_a_street(unslept):
     assert comes_down(desk, landing) == 24
 
 
-def test_r14_the_same_landing_again_goes_on_and_another_show_s_starts_again(unslept):
+def test_r13_the_same_landing_again_goes_on_and_another_show_s_starts_again(unslept):
     desk, part = flying()
     desk.post(Landing(FAR))
     landed = part.landed
@@ -1699,7 +1699,7 @@ def test_r14_the_same_landing_again_goes_on_and_another_show_s_starts_again(unsl
 
 
 @pytest.mark.parametrize("before", [0.6, 2.0], ids=["before the stage", "on the stage"])
-def test_r14_a_song_that_plays_on_leaves_the_landing_be(before, unslept):
+def test_r13_a_song_that_plays_on_leaves_the_landing_be(before, unslept):
     desk, part = flying()
     start = desk.now
     desk.post(Landing(FAR))
@@ -1713,7 +1713,7 @@ def test_r14_a_song_that_plays_on_leaves_the_landing_be(before, unslept):
 
 
 @pytest.mark.parametrize("state, seek", [("pause", None), ("stop", None), ("ended", None), ("play", (30, 40, 200))])
-def test_r14_anything_but_playing_on_cuts_to_playing(state, seek, unslept):
+def test_r13_anything_but_playing_on_cuts_to_playing(state, seek, unslept):
     desk, part = flying()
     desk.post(Landing(FAR))
     passes(desk, 0.6, made=False)
@@ -1724,7 +1724,7 @@ def test_r14_anything_but_playing_on_cuts_to_playing(state, seek, unslept):
     assert desk.scene.builder.jobs[0].cancelled
 
 
-def test_r25_what_ends_a_flight_cancels_its_stage(unslept):
+def test_r13_what_ends_a_flight_cancels_its_stage(unslept):
     for ends, kind in ((Spin(FAR), "playing"), (Spin(PHISH), "playing"), (posted(), "dial")):
         desk, part = flying()  # the sound is not ready yet, so playing of this show cuts too
         passes(desk, 0.6, made=False)
@@ -1767,7 +1767,7 @@ def test_r11_playing_takes_over_from_the_landing_without_a_cut(show, how, unslep
     assert step(before, after) <= own + 1
 
 
-def test_r14_a_landing_and_playing_taken_in_one_round_still_lands(unslept):
+def test_r3_a_landing_and_playing_taken_in_one_round_still_lands(unslept):
     stage = Paper()
     stage.scene.builder = HandBuilder()
     stage.front.post(Travel(asked(), 1977))
@@ -1888,7 +1888,7 @@ def test_r22_holding_year_cuts_the_postmark_on_ui_prebuild(cuts):
 
 
 @pytest.mark.parametrize("held, cancelled", [(0.0, True), (0.2, True), (0.45, False)])
-def test_r22_a_hold_let_go_early_lets_the_job_go(held, cancelled):
+def test_r19_a_hold_let_go_early_lets_the_job_go(held, cancelled):
     front, renderer = recorded()
     front.scene.builder, front.scene.night = HandBuilder(), object()
     clock = front._clock
@@ -1983,7 +1983,7 @@ def test_r19_a_saving_notice_cuts_a_flight_to_playing_of_its_show(request_, unsl
 
 @pytest.mark.parametrize("before, kind", [(Spin(ui_samples.GD), "playing"), (posted(hot=1), "dial"),
                                           (Travel(asked(), 1977), "playing")], ids=("playing", "dial", "flight"))
-def test_r19_with_nothing_on_the_last_screen_comes_first(before, kind, unslept):
+def test_r25_with_nothing_on_the_last_screen_comes_first(before, kind, unslept):
     desk = playing_desk()
     desk.post(before)
     look(desk)
@@ -2103,7 +2103,7 @@ def test_r22_what_is_not_made_yet_is_cancelled_when_its_show_is_left(leaves):
     assert [job.cancelled for job in desk.scene.builder.jobs[:2]] == [True, True]
 
 
-def test_r22_a_made_rose_stays_over_a_drop_and_a_pause_and_is_not_made_again():
+def test_r20_a_made_rose_stays_over_a_drop_and_a_pause_and_is_not_made_again():
     desk = resting()
     desk.post(Spin(GD, state="pause"))
     look(desk, 0.1)
@@ -2125,7 +2125,7 @@ def test_r22_a_dial_over_playing_is_the_one_made_ahead_and_is_used_once():
     assert kinds_of(desk) == ["dial", "rose", "dial"]
 
 
-def test_r22_a_rose_that_fails_leaves_playing_and_is_not_asked_for_again(monkeypatch):
+def test_r20_a_rose_that_fails_leaves_playing_and_is_not_asked_for_again(monkeypatch):
     monkeypatch.setattr(paper, "_bloom", lambda look_: 1 / 0)
     desk = resting()
     desk.post(Opening(GD))
@@ -2138,7 +2138,7 @@ def test_r22_a_rose_that_fails_leaves_playing_and_is_not_asked_for_again(monkeyp
     assert kinds_of(desk) == ["dial", "rose"]
 
 
-def test_r23_the_record_opens_onto_the_rose(monkeypatch):
+def test_r20_the_record_opens_onto_the_rose(monkeypatch):
     desk = resting()
     desk.post(Opening(GD))
     first = look(desk).copy()
@@ -2154,7 +2154,7 @@ def test_r23_the_record_opens_onto_the_rose(monkeypatch):
     assert not part.moving and part.watch is part.rose
 
 
-def test_r23_playing_goes_on_until_the_rose_is_made_and_the_record_opens_then():
+def test_r20_playing_goes_on_until_the_rose_is_made_and_the_record_opens_then():
     desk = resting(made=False)
     desk.post(Opening(GD))
     look(desk, 0.1)
@@ -2168,7 +2168,7 @@ def test_r23_playing_goes_on_until_the_rose_is_made_and_the_record_opens_then():
     assert part.moving and part.since == since
 
 
-def test_r23_without_an_opening_the_rose_comes_as_a_cut_when_it_is_made():
+def test_r20_without_an_opening_the_rose_comes_as_a_cut_when_it_is_made():
     desk = resting(made=False)
     desk.post(Ambient(GD))
     look(desk, 0.1)
@@ -2178,7 +2178,7 @@ def test_r23_without_an_opening_the_rose_comes_as_a_cut_when_it_is_made():
     same(look(desk, 0.1), open_rose(part, 0.0))
 
 
-def test_r23_the_songs_name_rises_over_the_rose_and_sinks_again():
+def test_r20_the_songs_name_rises_over_the_rose_and_sinks_again():
     desk = turned_on()
     part, since = desk.scene.part, desk.scene.part.since
     desk.post(Ambient(dataclasses.replace(GD, n=13, track="Deal")))
@@ -2198,7 +2198,7 @@ def closing_frame(part, shown, p, turn):
                                 paper.record.MR, turn)
 
 
-def test_r23_the_record_runs_back_to_playing_and_the_paused_show_follows():
+def test_r20_the_record_runs_back_to_playing_and_the_paused_show_follows():
     desk = turned_on()
     part, shown = desk.scene.part, desk.scene.picture.copy()
     desk.post(Closing(GD))
@@ -2214,7 +2214,7 @@ def test_r23_the_record_runs_back_to_playing_and_the_paused_show_follows():
     assert desk.scene.part.state == "pause"
 
 
-def test_r23_the_record_runs_back_to_the_song_that_the_closing_names():
+def test_r20_the_record_runs_back_to_the_song_that_the_closing_names():
     desk = turned_on()
     part, shown = desk.scene.part, desk.scene.picture.copy()
     desk.post(Closing(dataclasses.replace(GD, n=13, track="Deal")))
@@ -2224,7 +2224,7 @@ def test_r23_the_record_runs_back_to_the_song_that_the_closing_names():
     same(picture, closing_frame(part, shown, *paper.motion.closing(desk.now - posted_at)))
 
 
-def test_r23_closing_while_opening_runs_back_from_where_it_had_got_to():
+def test_r20_closing_while_opening_runs_back_from_where_it_had_got_to():
     desk = resting()
     desk.post(Opening(GD))
     look(desk)
@@ -2239,14 +2239,14 @@ def test_r23_closing_while_opening_runs_back_from_where_it_had_got_to():
     same(picture, closing_frame(part, shown, reached, turn))
 
 
-def test_r23_closing_before_the_rose_is_there_is_playing_at_once():
+def test_r20_closing_before_the_rose_is_there_is_playing_at_once():
     desk = resting(made=False)
     desk.post(Opening(GD))
     desk.post(Closing(GD))
     assert desk.scene.part.kind == "playing"
 
 
-def test_r23_closing_for_another_show_keeps_the_rose_until_that_stage_is_made():
+def test_r20_closing_for_another_show_keeps_the_rose_until_that_stage_is_made():
     desk = turned_on()
     part, since = desk.scene.part, desk.scene.part.since
     desk.post(Closing(PHISH))
@@ -2259,7 +2259,7 @@ def test_r23_closing_for_another_show_keeps_the_rose_until_that_stage_is_made():
     assert desk.scene.part.kind == "playing" and desk.scene.part.night.v.code == "Phish"
 
 
-def test_r23_a_saving_notice_while_another_show_is_awaited_leaves_it_awaited():
+def test_r19_a_saving_notice_while_another_show_is_awaited_leaves_it_awaited():
     desk = turned_on()
     desk.post(Closing(PHISH))
     save(desk, "failed")
@@ -2271,14 +2271,14 @@ def test_r23_a_saving_notice_while_another_show_is_awaited_leaves_it_awaited():
 
 @pytest.mark.parametrize("request_, kind", [(Spin(GD, state="pause"), "playing"), (Spin(GD), "playing"),
                                             (posted(hot=1), "dial")], ids=("pause", "playing", "dial"))
-def test_r23_any_other_message_cuts_the_rose(request_, kind):
+def test_r20_any_other_message_cuts_the_rose(request_, kind):
     desk = turned_on()
     desk.post(request_)
     look(desk, 0.1)
     assert desk.scene.part.kind == kind
 
 
-def test_r23_a_closing_and_a_flight_in_one_round_are_the_flight(unslept):
+def test_r13_a_closing_and_a_flight_in_one_round_are_the_flight(unslept):
     desk = turned_on()
     desk.post(Closing(GD))
     desk.post(Travel(asked(), 1977))
@@ -2286,7 +2286,7 @@ def test_r23_a_closing_and_a_flight_in_one_round_are_the_flight(unslept):
     assert desk.scene.part.kind == "flight"
 
 
-def test_r22_the_guard_is_given_the_rose_under_the_name_ambient():
+def test_r20_the_guard_is_given_the_rose_under_the_name_ambient():
     desk = turned_on()
     message = paper.Message("art", Ambient(GD), "Ambient", desk.now)
     desk.scene.put(message)
@@ -2299,7 +2299,7 @@ def test_r22_the_guard_is_given_the_rose_under_the_name_ambient():
 
 
 @pytest.mark.parametrize("visuals", (True, False))
-def test_r22_with_the_art_off_nothing_asks_for_a_rose(visuals):
+def test_r20_with_the_art_off_nothing_asks_for_a_rose(visuals):
     renderer = RecordingRenderer()
     app = make_app(renderer, AppClock(), settings=ui_settings.Settings(look="paper", visuals=visuals))
     scene = app._poster._renderer.scene
@@ -2309,7 +2309,7 @@ def test_r22_with_the_art_off_nothing_asks_for_a_rose(visuals):
     assert [job.kind for job in scene.builder.jobs] == (["rose"] if visuals else [])
 
 
-def test_r22_the_art_switched_on_while_the_box_runs_gets_its_rose(tmp_path):
+def test_r20_the_art_switched_on_while_the_box_runs_gets_its_rose(tmp_path):
     renderer = RecordingRenderer()
     app = make_app(renderer, AppClock(), settings=ui_settings.Settings(look="paper", visuals=False),
                    settings_path=tmp_path / "ui.json")
