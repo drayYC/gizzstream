@@ -1,0 +1,34 @@
+{
+"about": "Planted pass of V1: laid over v1-base-cases.json, the real results of the older files before the build. One passing test per requirement of the spec that has its test in test/test_paper_stage.py, with seconds; the build's real names will differ after test_r<n>_.",
+"passed": {
+"test_paper_stage": {
+"test_r1_todays_look": 2.0,
+"test_r2_names": 2.0,
+"test_r3_no_message_is_lost": 2.0,
+"test_r4_queue": 2.0,
+"test_r5_turns": 2.0,
+"test_r6_dial_references": 2.0,
+"test_r7_venue": 2.0,
+"test_r8_blink": 2.0,
+"test_r9_all_bands": 2.0,
+"test_r10_dial_and_back": 2.0,
+"test_r11_flight": 2.0,
+"test_r12_long_load": 2.0,
+"test_r13_in_the_way": 2.0,
+"test_r14_late_stage": 2.0,
+"test_r15_playing_references": 2.0,
+"test_r16_still": 2.0,
+"test_r17_one_stage": 2.0,
+"test_r18_kind_and_saved": 2.0,
+"test_r19_saving": 2.0,
+"test_r20_rose": 2.0,
+"test_r21_hold_bar": 2.0,
+"test_r22_made_ahead": 2.0,
+"test_r23_crossfades": 2.0,
+"test_r25_sleep_and_errors": 2.0,
+"test_r26_memory": 2.0,
+"test_r27_docs": 2.0,
+"test_r30_minute_line": 2.0
+}
+}
+}

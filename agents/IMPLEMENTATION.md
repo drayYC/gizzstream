@@ -15,6 +15,12 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
 
+### 2026-12-24 paper-stage
+
+With `"look": "paper"` the Dial, the flight, the landing, Playing and one full-screen picture (the rose) are now drawn in the paper look. `ui/paper.py` puts `Front` between the app and the renderer: it turns those posts into one request class, `Screen`, and queues a message for each, so no knob turn or landing is lost. `Scene` draws on `ui-renderer`, and `ui-prebuild` makes the slow things ahead. A screen keeps today's name. The renderer takes a request's own hold bar, `Static` takes `about` for the saving notice, a show carries its recording kind and whether it is saved, and the log gets one line a minute while the picture moves. Menus and messages keep today's look, and the default stays `now`.
+
+The owner's checks on a real box are still to do. Details: `plans/paper-stage/` (decisions GZ-D-052, GZ-D-057).
+
 ### 2026-12-23 paper-engine
 
 The engine for a new look, "Paper Moon". `"look": "paper"` in `ui.json` (default `now`; `tools/ui_look.py`) runs `ui/push.py`: `ui-renderer` draws into memory and a second thread, `ui-push`, sends whole pictures, at up to `paper_fps` (30). A frame can carry a finished RGB565 picture, `ui.json` bands take `gel`, `tools/ui_demo.py --look paper` plays the tour that way, and `timemachine/ui/papermoon/`, its fonts, `tools/papermoon/` and `test/reference/papermoon/` hold the drawing code, its tools and pictures (GZ-D-047 to GZ-D-051). No screen of the new look is shown yet, and today's look sends what it sent before (`test/test_paper_engine.py`).

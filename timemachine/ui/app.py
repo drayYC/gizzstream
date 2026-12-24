@@ -257,10 +257,17 @@ class App:
         self._rooms = {}  # name -> speaker of the latest search, for a switch to a room
         self._swapping = False  # true while a switch moves the show: no report of a player is taken
         self._players_post = _PlayerPost(self)
+        # The one choice of the look. The paper look draws live: it takes no frames or scenes made ahead
+        self._paper = getattr(settings, "look", "now") == "paper"
+        if self._paper:
+            from timemachine.ui import paper  # inside: today's look never loads it or the drawing code behind it
+            renderer = paper.Front(renderer, builder, clock, self._venue_of, datetime.date.today,
+                                   lambda: self.settings.visuals)  # asked each time: the menu changes it as we run
         self._poster = _Poster(renderer)
         self.controller = Controller(self._poster, clock, self.lookup, settings, tapes_of=self.tapes_of,
-                                     pre_for=self.pre_for, artists_of=self.artists_of, pre_ahead=self.pre_ahead,
-                                     tape_rows=self.tape_rows, warm_for=self.warm_scene,
+                                     pre_for=None if self._paper else self.pre_for, artists_of=self.artists_of,
+                                     pre_ahead=None if self._paper else self.pre_ahead, tape_rows=self.tape_rows,
+                                     warm_for=None if self._paper else self.warm_scene,
                                      facts_known=lambda iso: iso in self._facts)
         self.favorites = favorites
         if favorites is not None:
@@ -282,6 +289,11 @@ class App:
         if facts is None:
             self._ask(iso)
         return artists[shownum % len(artists)], facts[0] if facts else ""
+
+    def _venue_of(self, iso):
+        """The venue of a date when it has been read, else ""; unlike `lookup` it never asks for it."""
+        facts = self._facts.get(iso)
+        return facts[0] if facts else ""
 
     def tapes_of(self, iso):
         """The tape names of a date; numbered by the snapshot's count until ui-player has read them."""
@@ -439,7 +451,8 @@ class App:
         elif kind == "rooms":
             c.on_rooms(*a)
         elif kind == "switched":
-            c.on_switched(*a)
+            # Read here, not sent: the message has a fixed shape. ui-player sets `_source` before it posts.
+            c.on_switched(*a, saved=self._source == "the card")
         elif kind == "output":
             c.on_output(*a)
         elif kind == "rolled_back":
@@ -462,7 +475,8 @@ class App:
                 self._cancelled += 1  # plays still waiting in the queue are skipped
                 continue
             if name == "play":
-                self._warm(*args[:4])
+                if not self._paper:
+                    self._warm(*args[:4])
                 args = [args[0], args[1], self._cancelled, *args[2:]]
             elif name == "volume":
                 self._volume_want = args[0]
@@ -474,7 +488,8 @@ class App:
         self._post(("slow", name, fps))
 
     def on_shown(self, request):
-        """Called on the renderer's thread: only queues. Only a Boot is waited on; a Dial turn posts many a second."""
+        """Called on the thread that pushes (`ui-renderer`, or `ui-push` in the paper look): only queues.
+        Only a Boot is waited on; a Dial turn posts many a second."""
         if isinstance(request, Boot):
             self._post(("shown", request))
 
@@ -773,7 +788,7 @@ class App:
         shown = Tape(tape.artist, datetime.date.fromisoformat(iso),
                      shownum if foreign else artists.index(tape.artist), venue, titles, kind == showdata.SBD, flac, room,
                      1 if foreign else max(1, len(tapes)), -1 if foreign else index, kind == showdata.MATRIX, foreign,
-                     getattr(tape, "raw", 0) is not None)
+                     getattr(tape, "raw", 0) is not None, kind, self._source == "the card")
         if started is False:  # only False: a player that returns nothing has started
             self._late = (made, shown)
             return

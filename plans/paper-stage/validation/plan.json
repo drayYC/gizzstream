@@ -1,0 +1,98 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "paper-stage",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_paper_stage.py has a passing test for each of R1 to R23, R25 to R27 and R30 and takes at most 60 s (R28); none fail, none is skipped, none tries the network, at least 8325 tests report from the older files (R1)",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/paper-stage/validation/v1-paper-stage-tests-pass.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V1: no test passed from test/test_paper_stage.py"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/paper-stage/validation/v1-paper-stage-tests-pass.py",
+          "--cases",
+          "plans/paper-stage/validation/v1-base-cases.json",
+          "--add",
+          "plans/paper-stage/validation/v1-planted-additions.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 720
+    },
+    {
+      "id": "V2",
+      "title": "Only what the spec allows changed since the merge base: papermoon/ is the delivered code with the lines of ALLOWED_LINES (R29), the older tests, the reference pictures, the other plans and the files of section 7 are untouched, screens.py, anim.py and states.py differ only in the parts the spec names, and nothing outside plans/ changed outside the release lines",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/paper-stage/validation/v2-only-allowed-files-change.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V2: 2 of 2 new files are missing"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/paper-stage/validation/v2-only-allowed-files-change.py",
+          "--planted",
+          "plans/paper-stage/validation/v2-planted-pass.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 30
+    },
+    {
+      "id": "H1",
+      "title": "H1 (the look)",
+      "kind": "human",
+      "human": {
+        "look_at": "After the merge, on unit 1 only (Wi-Fi \"This One\"). Do H1, H2, H3, H4 in this order. You need: to be at the box, and headphones or a speaker on the jack. First, once for all four, put the merged program on the box. On the Mac run `caffeinate -i ssh drayensor@tm1.local`. Then on the box run `[ \"$(hostname)\" = tm1 ] && cd ~/gizzstream && git fetch origin && git checkout --detach origin/main && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"main\";json.dump(d,open(p,\"w\"),indent=1)' && sync && ~/tm-env/bin/python tools/ui_look.py paper`. It turns the paper look on and restarts the program. If a command reports an error, or nothing seems to happen, stop and say what you see. If you ever need to restart the box, use Menu > Restart; never pull the power. Then: turn the dial, press SELECT to travel to a show and let it land, pause, stop, seek, skip a song, save the show as a favorite and remove it again, let the rose open by itself and close it with a knob. How to record, in the build session: first `record paper-stage Hn fail` for each check that failed (H1, H2, H3 or H4), then the ones that passed in one line; if all four passed that is `record paper-stage H1 H2 H3 H4 pass`.",
+        "pass_when": "It looks like what you passed in Vesper's test."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "H2 (speed and heat beside the sound, on the jack)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1. About an hour and a quarter. You need: to be at the box, headphones or a speaker on the jack, and the login, where the reading may use sudo. On the Mac run `caffeinate -i ssh drayensor@tm1.local`. On the box run `while sleep 60; do journalctl -u timemachine --since=-70s -o cat --no-pager | grep ' paper: ' | tail -n 1; vcgencmd measure_temp; grep VmRSS /proc/$(systemctl show -p MainPID --value timemachine)/status; done`. Once a minute it shows a `paper:` line (pictures a second, late pictures, the slowest gap), the temperature, and the memory in kB as VmRSS. Ctrl+C ends it. The `paper:` line comes only while the picture moves; if none has come after two minutes of motion, put `sudo` before `journalctl`. Play a show from archive.org, not one kept on the card. Turn the dial for 10 minutes while it plays and listen. Then leave the knobs alone, let the rose open, and let it run for an hour. Read the numbers during the dialing, when the rose has just opened, and at the end of the hour. If the speed or the heat misses, run `cd ~/gizzstream && ~/tm-env/bin/python tools/ui_look.py paper --fps 20`, do it again, and tell the build session both sets of numbers (at 20 pictures a second read the rate, not the late count). Record with `record paper-stage H2 pass` or `record paper-stage H2 fail`, or together with the others as H1 says.",
+        "pass_when": "No skipped sound, 29 pictures a second or more, under 80 C, and memory that stops growing."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "H3 (the same with a Sonos room)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2. About 10 minutes. You need: to be at the box, the Sonos room Office, and the login, where the reading may use sudo. On the Mac run `caffeinate -i ssh drayensor@tm1.local`, and on the box the same command as in H2. Choose the Office as the speaker in the menu and play a show from archive.org. For 10 minutes turn the dial now and then, let the show come back, let the rose open, and watch the song's name when a new song begins. If the speed or the heat misses, do as H2 says with `--fps 20`. Record with `record paper-stage H3 pass` or `record paper-stage H3 fail`, or together with the others as H1 says.",
+        "pass_when": "No skipped sound, 29 pictures a second or more, under 80 C, memory that stops growing, and the song's name keeps up with what you hear."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "H4 (the way back to today's look)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H3. You need: to be at the box, headphones or a speaker on the jack, and the login; the command restarts the program with sudo by itself. On the Mac run `caffeinate -i ssh drayensor@tm1.local`, then on the box run `cd ~/gizzstream && ~/tm-env/bin/python tools/ui_look.py now`. Wait until the program is back, turn the dial and play a show on the jack. Then run `cd ~/gizzstream && ~/tm-env/bin/python tools/ui_look.py paper` and look again. Record with `record paper-stage H4 pass` or `record paper-stage H4 fail`, or together with the others as H1 says. When all four are recorded as passed, the build session gives you the next step: `origin/main` goes to `stable`, and unit 1 goes back to `stable` with the paper look kept; plans/paper-stage/REPORT.md has the commands. If one failed, `stable` stays where it is and a fix build follows.",
+        "pass_when": "After the first command today's look is back and a show plays. After the second the paper look is back."
+      }
+    }
+  ]
+}

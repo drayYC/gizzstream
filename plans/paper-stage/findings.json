@@ -1,0 +1,158 @@
+{
+  "feature": "paper-stage",
+  "reviews": [
+    { "review": "spec", "round": 1, "verdict": "PASS" },
+    { "review": "spec", "round": 2, "verdict": "PASS" },
+    { "review": "code", "round": 1, "verdict": "PASS" },
+    { "review": "tests", "round": 1, "verdict": "PASS" }
+  ],
+  "findings": [
+    {
+      "id": "spec-1.1",
+      "review": "spec",
+      "severity": "MAJOR",
+      "confidence": "medium",
+      "where": "plans/paper-stage/spec.md:115-116",
+      "text": "The drop mark can be lost in sleep. sleep() puts one drop mark in the queue, then 'while asleep the queue holds only the newest message'. Nothing consumes the mark while the box sleeps (no Screen starts), so a later post, or the message of wake(request) (states.py:1256-1264 calls renderer.wake), replaces it if Front still counts itself asleep. The scene is then never dropped: the old Dialer turns to the new date and Playing keeps its old t0 and up. That contradicts 4.10 (spec.md:277-278) and R25. Fix: say that while asleep the queue holds the drop mark, always first, plus the newest message, and that only take() removes the mark.",
+      "status": "fixed",
+      "rereview": "done"
+    },
+    {
+      "id": "spec-1.2",
+      "review": "spec",
+      "severity": "MAJOR",
+      "confidence": "high",
+      "where": "plans/paper-stage/spec.md:217-219",
+      "text": "Coming back into the art after a menu or sleep is not specified. states.py:1067-1070 posts Ambient, not Opening, as a cut. The spec treats the first art message as the Opening: through(old, rose), where old is the last Playing picture, and 'Playing goes on until the rose is ready'. After a drop there is no last Playing picture and no playing message, only the last Playing Night, and no rose. Concrete case: the menu is opened over the rose and closed again. An engineer has to guess whether to open again from the record, cut, or draw nothing. Fix: an Ambient message with no rose on and no Opening before it is a cut to the rose (drawn live, or a given Playing picture of the show until the job is ready). Only an Opening message opens through the moon. Add the case to R20 or R25.",
+      "status": "fixed",
+      "rereview": "done"
+    },
+    {
+      "id": "spec-1.3",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "plans/paper-stage/spec.md:126-129",
+      "text": "An after Screen whose scene has nothing to draw is undefined. When a Landing or Closing run raises, the scene sets its part to nothing (spec.md:129), and Renderer._fail then begins request.after (timemachine/ui/render.py:754-758). That Screen carries no queued message and 'changes nothing', while line 128 says a dropped scene applies the message again. Its frame() has no part; raising again ends on the trouble screen if the panel has no picture. Fix: say what it draws, for example Playing from the last Playing Night if there is one, else the last picture kept and the run ends.",
+      "status": "fixed"
+    },
+    {
+      "id": "spec-1.4",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "plans/paper-stage/spec.md:234-235",
+      "text": "Screen.hold_bar is told to lay the bar over a copy of scene.picture, and also that in a crossfade the bar goes over the blend passed as picture. Both cannot be true. picture is a PIL image (render.py:954-955) while trip.hold works on a float array. Also, render.py:938-939 runs _over(self._packed, image, barred) after drawing the bar, which cannot take a packed (128,160) result. Fix: lay the bar over np.asarray(picture, float32) in a crossfade and over scene.picture otherwise (or say how the two are told apart), and say that the hold_bar path skips _over.",
+      "status": "fixed"
+    },
+    {
+      "id": "spec-1.5",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "plans/paper-stage/spec.md:205",
+      "text": "Front.hold, on ui-app, has to ask for the postmark job 'for the Night on show', which only the scene knows. R4 (spec.md:297-298) says Front never touches the scene's drawing state and the queue is the only shared thing. Also, a saving message that arrives during a flight or landing (Year held just after the show started) is not covered by 4.5: it is neither a playing message nor one of the 'other' messages that drop the flight. Fix: name the one exception (Front.hold reads the single reference scene.night, on a Dial the Dialer's current Night), and say that a saving message during a flight cuts to Playing.",
+      "status": "fixed"
+    },
+    {
+      "id": "spec-1.6",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "plans/paper-stage/spec.md:215-216",
+      "text": "The prebuilt Dial needs days and counts, and a scene on Playing has them only from an earlier Dial message. After a random show, a favorite or a resume there is none, or it is for another month or band. 4.4 (spec.md:143-145) also does not say how the knob message's facts and the playing date are combined: adapter.Posted.view() returns the posted view for any date. Fix: say the job builds the Dialer from the playing show's view with the last Dial's days and counts (empty if none), and that the knob message calls take() with its own facts before turn().",
+      "status": "fixed"
+    },
+    {
+      "id": "spec-1.7",
+      "review": "spec",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "plans/paper-stage/spec.md:290-291",
+      "text": "R1 'equal requests in both looks' and R19 'the posted Static equals today's' (spec.md:331) cannot be tested as written. anim.Static compares its draw callable, which is a new lambda on every post, and Dial has no value equality, so requests from two Controllers are never equal. A tester has to invent the comparison. Fix: compare class, name and fields, and for Static the bytes of draw().",
+      "status": "fixed"
+    },
+    {
+      "id": "code-1.1",
+      "review": "code",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "timemachine/ui/paper.py:808",
+      "text": "If applying one message of a batch raises, the later messages, already popped from the queue, are never applied, so scene.last, show and state stay stale and the old picture stays until the app posts again. Fix: drop on the exception, re-raise only for the last message of the batch, otherwise log it and apply the rest.",
+      "status": "fixed"
+    },
+    {
+      "id": "code-1.2",
+      "review": "code",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "timemachine/ui/app.py:265",
+      "text": "After the slow-scene guard sets Controller._ambient_off, Front still sees settings.visuals as on, so every later show builds and holds a rose that can never open. Fix: pass a function that is also false when the controller has turned the art off, through a public property on Controller.",
+      "status": "rejected",
+      "note": "Harmless and rare: one background job of about 8 ms per show, and one rose held at a time, let go at the next show. The fix needs a new member on Controller, which the approved list of allowed changes (V2) does not have, or a read of its private field."
+    },
+    {
+      "id": "code-1.3",
+      "review": "code",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_stage.py:35",
+      "text": "The section comments at lines 35 (R18) and 259 (R19, R1) carry plan references. Fix: remove the requirement numbers and keep the descriptions.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.1",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "medium",
+      "where": "test/test_paper_stage.py:2327",
+      "text": "With the postmark mask late, the dial case asserts only that nothing was cut, so a Dial notice with no heart or no notice would pass. Fix: compare the dial picture with the part's dialer.frame with the notice, date, kept and heart_r.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.2",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_stage.py:3324",
+      "text": "The assertion that the postmark is on the shelf cannot fail, because favorites.saving at line 3321 cuts it while building the expected picture. Fix: move the assertion above line 3321, or delete it.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.3",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_stage.py:1537",
+      "text": "test_r15_a_posted_playing_is_its_reference_on_the_panel repeats the test at line 1652 over the same references, and draws through Desk, not the panel. Fix: delete it.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.4",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_stage.py:2239",
+      "text": "All six cases of test_r19_the_saving_notice_is_its_reference_on_the_panel are proven on the panel at lines 1652 and 2959. Fix: delete it.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.5",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_stage.py:3544",
+      "text": "The made= expression is always False because controller.visuals is on in this rig. Fix: write made=False.",
+      "status": "fixed"
+    },
+    {
+      "id": "tests-1.6",
+      "review": "tests",
+      "severity": "MINOR",
+      "confidence": "high",
+      "where": "test/test_paper_stage.py:2903",
+      "text": "The comment says the menu covers the Dial before the scene has drawn one, but box_on_dial has already run it and the test clears scene.dial by hand. Fix: say that the test clears the remembered Dial by hand.",
+      "status": "fixed"
+    }
+  ]
+}
