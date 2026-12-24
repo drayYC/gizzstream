@@ -3,25 +3,32 @@
 A test is named `test_r<n>_...`. The clock is made up and the app tests drive `App._do_play`, `execute` and `tick`
 by hand. A thread is started only where the threads themselves are what is tested.
 """
+import collections
 import dataclasses
 import datetime
+import gc
+import importlib
 import json
 import logging
 import pathlib
+import pkgutil
+import re
 import subprocess
 import sys
 import threading
 import types
+import weakref
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from timemachine.ui import adapters, anim, paper, prebuild, push, screens, states, theme
+from timemachine.ui import adapters, anim, papermoon, paper, prebuild, push, screens, states, theme, viz
 from timemachine.ui import render as render_mod
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Closing, Dial, Landing, Opening, RandomTrip, Spin, Static, Travel
 from timemachine.ui.papermoon import core, favorites
+from timemachine.ui.papermoon import night as night_mod
 from timemachine.ui.papermoon.dial import dial as paper_dial
 from timemachine.ui.papermoon.night import KIND
 from timemachine.ui.papermoon.playing import playing
@@ -3362,3 +3369,582 @@ def test_r27_the_docs_say_what_draws_the_paper_look():
     text = (ROOT / "docs" / "UI.md").read_text()
     assert "ui/paper.py" in text
     assert "No request calls it yet" not in text
+
+
+def test_r27_the_docs_table_of_requests_is_the_code_s():
+    section = (ROOT / "docs" / "UI.md").read_text().split("\n## The paper look\n")[1].split("\n## ")[0]
+    kinds, after = {}, {}
+    for line in section.split("| Request | Message |")[1].split("\n\n")[0].splitlines()[2:]:
+        requests, message, follows = (cell.strip() for cell in line.strip("|").split("|"))
+        names = re.findall(r"`(\w+)`", requests)
+        if names and names[0] != "Static":  # a Static is a message only in some places, so the code lists it apart
+            kinds.update(dict.fromkeys(names, message.split()[0]))
+            followers = re.findall(r"`(\w+)`", follows)
+            if followers:  # "`Ambient` after `Opening`" names the one request of the row that it follows
+                after[followers[1] if len(followers) > 1 else names[0]] = followers[0]
+    assert kinds == {request.__name__: kind for request, kind in paper.KINDS.items()}
+    assert after == {request.__name__: name for request, name in paper.AFTER.items()}
+
+
+# --- a control never waits ----------------------------------------------------------------------------------------
+
+
+def one_round(box, kind, control, rows=slice(None), direction=1):
+    """One input while the clock stands still, then one round of the renderer: whether the panel changed. No time
+    passes, so no record, moon or lamp can have moved by itself."""
+    box.g.renderer.step()
+    before = box.panel.copy()
+    more = {"turn": {"direction": direction, "steps": 1}, "press": {}}.get(kind, {"label": "HOLD"})
+    give(box.app, kind, control, **more)
+    box.app.tick()
+    box.g.renderer.step()
+    return differs(box.panel, before, rows)
+
+
+BAR_ROWS = slice(0, 17)  # where the hold bar is laid
+
+
+def bar_comes(box, control):
+    changed = one_round(box, "hold_progress", control, BAR_ROWS)
+    box.g.clock.advance(0.5)
+    box.g.renderer.step()
+    full = box.panel.copy()
+    give(box.app, "hold_cancel", control)
+    box.run(0.3, made=False)
+    return changed and differs(box.panel, full, BAR_ROWS)
+
+
+def played_with_nothing_made(box):
+    """The first show picked, flown to and heard, with a builder that makes nothing."""
+    box.app.controller.model.set_date(datetime.date.fromisoformat(FIRST))
+    box.press("select")
+    box.run(0.6, made=False)
+    box.play(FIRST)
+    box.run(0.2, made=False)
+    box.g.clock.advance(6.0)  # the landing gives up waiting and comes down drawn live
+    box.run(0.3, made=False)
+
+
+def test_r22_with_nothing_ever_made_every_control_of_the_dial_and_the_flight_changes_the_next_picture(unslept):
+    box = box_on_dial()
+    box.app.controller.today = lambda: datetime.date(2026, 3, 5)  # a day with shows, so YEAR has somewhere to go
+    played_with_nothing_made(box)
+    box.turn("day")
+    box.run(1.0, made=False)
+    model = box.app.controller.model
+
+    def dial_date():
+        return box.scene.part.dialer.now["st"].v.date
+
+    for kind, control, way in [("turn", "day", -1), ("turn", "month", 1), ("turn", "year", 1), ("press", "day", 1),
+                               ("press", "year", 1)]:  # DAY goes down first: the later of this month's two shows is on
+        was = dial_date()
+        assert one_round(box, kind, control, direction=way), (kind, control)
+        date = model.date
+        assert dial_date() == (date.month, date.day, date.year) != was, (kind, control)
+        box.run(0.5, made=False)
+    for control in ("year", "play_pause"):
+        assert bar_comes(box, control), control
+    if box.scene.part._moon is None:  # the Dial stands on the show that plays: turn off it, and its moon comes
+        box.turn("day", -1 if model.date.day > 5 else 1)
+        box.run(0.5, made=False)
+    assert box.scene.part._moon is not None and one_round(box, "press", "stop") and box.scene.part._moon is None
+    assert one_round(box, "press", "month") and box.app.controller.state == "menu"
+    box.press("month")
+    box.run(0.5, made=False)
+
+    def fly():
+        box.app.controller.model.set_date(datetime.date.fromisoformat(NEXT))
+        assert one_round(box, "press", "select") and box.scene.part.kind == "flight"
+        box.run(1.0, made=False)
+
+    for kind, control in [("turn", "month"), ("turn", "day"), ("turn", "year"), ("press", "stop")]:
+        fly()
+        assert one_round(box, kind, control) and box.scene.part.kind == "dial", (kind, control)
+        box.run(0.5, made=False)
+    fly()
+    assert bar_comes(box, "year")
+    assert box.builder.jobs and not any(job.finished.is_set() for job in box.builder.jobs)
+    assert not box.g.problems
+
+
+def test_r22_with_nothing_ever_made_every_control_of_playing_changes_the_next_picture(unslept):
+    box = box_on_dial()
+    played_with_nothing_made(box)
+    box.app.inbox.put(("favorites", ()))  # without it YEAR has nothing to save
+    box.run(2.0, made=False)
+
+    def part():
+        return box.scene.part
+
+    assert part().kind == "playing"
+    for control, n in (("ffwd", 2), ("rewind", 1)):
+        assert one_round(box, "press", control) and part().night.v.n == n, control
+        box.run(2.0, made=False)
+    for control in ("year", "ffwd"):
+        assert bar_comes(box, control), control
+    assert one_round(box, "hold", "ffwd") and part().seek is not None
+    box.run(3.0, made=False)
+    for control, state in (("play_pause", "pause"), ("play_pause", "play"), ("stop", "stop")):
+        assert one_round(box, "press", control) and part().state == state, (control, state)
+        box.run(2.0, made=False)
+    assert one_round(box, "press", "month") and box.app.controller.state == "menu"
+    box.press("month")
+    box.run(0.5, made=False)
+    box.press("play_pause")
+    box.run(2.0, made=False)
+    for control in ("month", "day", "year"):
+        assert one_round(box, "turn", control) and part().kind == "dial", control
+        box.g.clock.advance(31.0)  # untouched: back to the show
+        box.run(1.0, made=False)
+        assert part().kind == "playing"
+    assert one_round(box, "hold", "play_pause") and part().kind == "flight"
+    assert box.builder.jobs and not any(job.finished.is_set() for job in box.builder.jobs)
+    assert not box.g.problems
+
+
+# control -> (the input, the controller's state after it, the player's command, the part a second later)
+ON_THE_ART = [
+    ("press", "select", "playing", None, "playing"),
+    ("press", "day", "playing", None, "playing"),
+    ("press", "year", "playing", None, "playing"),
+    ("press", "play_pause", "paused", "pause", "playing"),
+    ("press", "stop", "paused", "stop", "playing"),
+    ("press", "ffwd", "playing", "jump_to", "playing"),
+    ("press", "rewind", "playing", "jump_to", "playing"),
+    ("press", "month", "menu", None, None),
+    ("turn", "month", "dial", None, "dial"),
+    ("turn", "day", "dial", None, "dial"),
+    ("turn", "year", "dial", None, "dial"),
+]
+
+
+def test_r20_each_control_closes_the_rose_in_the_next_round_and_does_its_work(unslept):
+    """With the builder stopped for good once the rose is made. For each control:
+
+    1. Playing is left alone until the rose is on.
+    2. The control is used while the clock stands still: the panel changes in that round.
+    3. The controller is where Playing's own control would have left it, and the player has been told.
+    4. A second later the rose is gone.
+
+    control -> Controller -> Front -> Scene -> panel
+                          -> ui-player (the command)
+    """
+    box = landed_box(ambient_delay_s=6)
+    controller = box.app.controller
+    for kind, control, state, command, part in ON_THE_ART:
+        if controller.state == "menu":
+            box.press("month")  # the rose comes back
+        else:
+            box.g.clock.advance(31.0)  # a Dial goes back to the show by itself
+            box.run(0.3, made=False)
+            if controller.state == "paused":
+                box.press("play_pause")
+            box.g.clock.advance(6.5)
+        box.run(1.5, made=box.scene.part.kind != "art" and not controller.visuals)
+        if box.scene._rose_job is None or not box.scene._rose_job.finished.is_set():
+            box.builder.step()  # the first time only: the one rose of this show
+            box.run(1.5, made=False)
+        assert box.scene.part.kind == "art" and box.scene.part.rose is not None, control
+        controller._pending.clear()  # the rig's player never answers, and a skip waits for the command before it
+        box.app.work.queue.clear()
+        del box.shown[:]
+        assert one_round(box, kind, control), control
+        assert controller.state == state, control
+        box.run(1.0, made=False)
+        sent = [entry[0] for entry in box.app.work.queue]
+        assert command is None or command in sent, (control, sent)
+        if part is None:
+            assert box.shown[-1].name != "Ambient" and "Closing" not in names_of(box), control  # a cut to the menu
+        else:
+            assert box.scene.part.kind == part, control
+    assert not box.g.problems
+
+
+def test_r22_every_job_of_the_scene_runs_on_ui_prebuild(monkeypatch):
+    threads, jobs = [], []
+
+    def noted(name, real):
+        def run(*args):
+            threads.append((name, threading.current_thread().name))
+            return real(*args)
+
+        return run
+
+    for module, name in ((paper, "_prepared"), (paper, "_made_stage"), (paper, "_first_dial"), (paper, "_bloom"),
+                         (paper.favorites, "prepare")):
+        monkeypatch.setattr(module, name, noted(name, getattr(module, name)))
+    builder, stage = prebuild.Builder(90), Paper()
+    stage.scene.builder = types.SimpleNamespace(queue=lambda job: (jobs.append(job), builder.queue(job)))
+
+    def then(request, seconds):
+        stage.front.post(request)
+        stage.run(seconds)
+        for job in jobs:
+            assert job.finished.wait(20) and not job.failed, job.kind
+
+    try:
+        then(Travel(asked(), 1977), 0.6)  # the stage, a moment into the flight
+        then(Landing(FAR), 4.0)
+        then(Spin(FAR), 1.5)  # the Dial and the rose
+        then(Spin(PHISH), 0.1)  # another show: a new stage
+        stage.run(0.3)
+        stage.front.hold(SAVE_HOLD)
+        assert stage.front._mark[0].finished.wait(20)
+    finally:
+        builder.stop()
+    assert sorted(threads) == [(name, "ui-prebuild") for name in
+                               ("_bloom", "_first_dial", "_made_stage", "_prepared", "prepare")]
+    assert not stage.g.problems
+
+
+# --- the art through the controller -------------------------------------------------------------------------------
+
+
+def rose_on_panel(box):
+    """The panel holds the rose alone, as it is at this moment."""
+    box.g.clock.advance(0.05)
+    box.g.renderer.step()
+    part = box.scene.part
+    since = box.g.clock() - part.since - (paper.motion.OPEN if part.opens else 0.0)
+    same(box.scene.picture, open_rose(part, since))
+    shows(box.g, core.to565(box.scene.picture))
+
+
+def landed_box(**settings):
+    """A box that has just landed on the first show, as `playing_box`, with the landing passed at a jump."""
+    box = box_on_dial(**settings)
+    pick(box, FIRST, 0.1)
+    box.play(FIRST)
+    box.run(0.2)
+    box.g.clock.advance(4.5)
+    box.run(0.2)
+    assert (box.app.controller.state, box.scene.part.kind) == ("playing", "playing")
+    return box
+
+
+def rose_on(box):
+    """A box that has just landed, left alone until the rose stands where it will. The delay passes at a jump."""
+    box.g.clock.advance(1.5)
+    box.run(1.3)
+    assert box.scene.part.kind == "art" and box.scene.part.rose is not None
+
+
+@pytest.mark.parametrize("visuals", (True, False), ids=("visuals on", "visuals off"))
+def test_r20_the_rose_opens_after_the_delay_and_not_before_and_never_with_visuals_off(visuals, unslept):
+    box = box_on_dial(ambient_delay_s=6, visuals=visuals)
+    pick(box, FIRST)
+    box.play(FIRST)  # Playing is entered now: the delay counts from here
+    box.run(5.8)
+    assert box.scene.part.kind == "playing" and "Opening" not in names_of(box)
+    box.run(0.3)
+    assert ("Opening" in names_of(box)) == visuals
+    box.g.clock.advance(60.0)
+    box.run(1.5)
+    if visuals:
+        rose_on_panel(box)
+    else:
+        assert box.scene.part.kind == "playing" and not {"Opening", "Ambient"} & set(names_of(box))
+        assert "rose" not in [job.kind for job in box.builder.jobs]
+
+
+def test_r20_closed_while_it_opens_the_record_runs_back_from_there(unslept, monkeypatch):
+    openings, through = [], paper.record.through
+
+    def noted(night, old, new, p, *args):
+        openings.append(p)
+        return through(night, old, new, p, *args)
+
+    monkeypatch.setattr(paper.record, "through", noted)
+    box = landed_box(ambient_delay_s=6)
+    box.g.clock.advance(1.0)
+    while box.app.controller.state != "ambient":
+        box.run(0.05)
+    assert box.app.controller.state == "ambient"
+    box.run(0.1)
+    part = box.scene.part
+    reached = part._reached
+    assert part.moving and part.opens and 0 < reached < 1
+    del openings[:]
+    box.press("select")
+    box.run(0.8)
+    assert openings and max(openings) <= reached and part._reached == reached  # no further open than it had got
+    right_show(box, FIRST)
+
+
+@pytest.mark.parametrize("how", ("not ready", "failed"))
+def test_r20_with_no_rose_to_show_playing_goes_on_on_the_panel(how, unslept, monkeypatch):
+    if how == "failed":
+        monkeypatch.setattr(paper, "_bloom", lambda look_: 1 / 0)
+    made = how == "failed"
+    box = box_on_dial(ambient_delay_s=6)
+    pick(box, FIRST)
+    box.play(FIRST)
+    box.run(7.5, made=made)  # the landing, then the delay
+    assert box.app.controller.state == "ambient" and box.scene.part.rose is None
+    assert [job.finished.is_set() for job in box.builder.jobs if job.kind == "rose"] == [made]
+    pictures = []
+    for _ in range(3):
+        box.run(1.0, made=made)
+        shows(box.g, core.to565(box.scene.picture))
+        pictures.append(box.panel.copy())
+    assert differs(pictures[0], pictures[-1])  # the record turns on
+    assert not box.g.problems
+
+
+def test_r20_a_menu_opened_over_the_rose_and_closed_brings_it_back_at_once_with_no_record(unslept):
+    box = landed_box(ambient_delay_s=6)
+    rose_on(box)
+    box.press("month")
+    box.run(1.0, made=False)
+    assert box.app.controller.state == "menu"
+    del box.shown[:]
+    box.press("month")
+    box.g.renderer.step()
+    part = box.scene.part
+    assert part.kind == "art" and part.rose is not None and not part.opens and not part.moving
+    same(box.scene.picture, open_rose(part, 0.0))
+    box.run(0.5, made=False)
+    assert "Opening" not in names_of(box)
+    rose_on_panel(box)
+
+
+def test_r20_the_end_of_the_show_closes_the_rose(unslept):
+    box = landed_box(ambient_delay_s=6)
+    rose_on(box)
+    del box.shown[:]
+    box.app.inbox.put(("track", None))  # the player has reached the end
+    box.run(2.0)
+    assert names_of(box)[0] == "Closing" and box.app.controller.state == "paused"
+    assert box.scene.part.kind == "playing" and box.scene.part.state == "ended"
+    shows(box.g, core.to565(box.scene.picture))
+
+
+def test_r20_a_rose_too_slow_is_turned_off_by_the_guard_and_playing_stays(unslept, monkeypatch):
+    box = landed_box(ambient_delay_s=6)
+    box.g.renderer._on_slow_scene = box.app.on_slow_scene  # as `app.main` wires it; the rig only notes it
+    real = paper.Rose.draw
+
+    def slow(rose, t):
+        box.g.clock.advance(0.2)  # five pictures a second
+        return real(rose, t)
+
+    rose_on(box)
+    assert not box.app.controller._ambient_off
+    monkeypatch.setattr(paper.Rose, "draw", slow)
+    started = box.g.clock()
+    while not box.app.controller._ambient_off and box.g.clock() - started < 12.0:
+        box.g.renderer.step()  # not `run`: it would set the clock back over the time a picture took
+        box.g.clock.advance(0.01)
+        box.app.tick()
+    assert box.app.controller._ambient_off
+    box.press("select")  # as today, the art on show goes with the next control
+    box.run(2.0)
+    del box.shown[:]
+    box.g.clock.advance(60.0)
+    box.run(2.0)
+    assert box.app.controller.state == "playing" and box.scene.part.kind == "playing"
+    assert not {"Opening", "Ambient"} & set(names_of(box))
+    right_show(box, FIRST)
+
+
+def test_r20_none_of_todays_scenes_is_made(unslept, monkeypatch):
+    scenes_made, real = [], viz.Scene.__init__
+
+    def noted(scene, *args, **kwargs):
+        scenes_made.append(type(scene).__name__)
+        real(scene, *args, **kwargs)
+
+    monkeypatch.setattr(viz.Scene, "__init__", noted)
+    box = landed_box(ambient_delay_s=6)
+    rose_on(box)
+    for track in (1, 2):
+        box.app.controller.on_position(1.0, 200.0, box.g.clock(), track=track)
+        box.run(0.5)
+    box.g.clock.advance(states.AMBIENT_STEP + 1)
+    box.run(0.5)
+    assert box.scene.part.kind == "art" and box.scene.part.rose is not None
+    box.press("select")
+    box.run(2.0)
+    assert not scenes_made
+
+
+# --- memory -------------------------------------------------------------------------------------------------------
+
+
+class PoppingBuilder:
+    """A builder that holds a job no longer than until it is made, as `ui-prebuild` does: what it made is then
+    held by whoever wanted it, or by nobody."""
+
+    def __init__(self):
+        self.jobs = []
+
+    def queue(self, job):
+        self.jobs.append(job)
+
+    def step(self):
+        jobs, self.jobs = self.jobs, []
+        for job in jobs:
+            if job.missing():
+                job.build(0, {})
+                job.finished.set()
+
+
+def papermoon_caches():
+    """Every `lru_cache` and every shelf that a module of `papermoon` has, on itself or on one of its classes."""
+    caches, shelves = {}, {}
+    for info in pkgutil.iter_modules(papermoon.__path__):
+        module = importlib.import_module(f"{papermoon.__name__}.{info.name}")
+        for name, value in vars(module).items():
+            inside = vars(value).items() if isinstance(value, type) else ()
+            for where, thing in [(name, value), *((f"{name}.{key}", item) for key, item in inside)]:
+                if hasattr(thing, "cache_info"):
+                    caches[id(thing)] = f"{info.name}.{where}", thing
+                elif isinstance(thing, core.Shelf):
+                    shelves[id(thing)] = f"{info.name}.{where}", thing
+    return list(caches.values()), list(shelves.values())
+
+
+def test_r26_five_hundred_shows_keep_no_stage_and_fill_no_cache_over_its_size(unslept, monkeypatch):
+    """500 shows, each dialed, flown to and played; every 50th also with a fast spin, a whole landing, what is made
+    ahead and a new stage while it plays. After every request and picture the living Nights are counted.
+
+    test -> Scene: Dial, Travel, (Landing), Spin
+    Scene -> PoppingBuilder: stage, dial, rose
+    """
+    alive, real = weakref.WeakSet(), night_mod.Night.__init__
+
+    def counted(night, *args, **kwargs):
+        real(night, *args, **kwargs)
+        alive.add(night)
+
+    monkeypatch.setattr(night_mod.Night, "__init__", counted)
+    desk = playing_desk()
+    desk.scene.builder = builder = PoppingBuilder()
+    most = collections.Counter()
+    month = frozenset(range(1, 32))
+
+    def show(i):
+        date = datetime.date(1966, 1, 1) + datetime.timedelta(days=7 * i)
+        return on((date.month, date.day, date.year), venue=f"Hall {i}", track=f"Song {i}")
+
+    def count():
+        where = desk.scene.part.kind
+        if len(alive) > most[where]:
+            gc.collect()  # only then: a Night that nothing holds is not one of the scene's
+            most[where] = max(most[where], len(alive))
+
+    def picture(after):
+        look(desk, after)
+        count()
+
+    def post(request, drawn):
+        desk.post(request)
+        count()
+        if drawn:
+            picture(0.05)
+
+    before = None
+    for i in range(500):
+        full = i % 50 == 0
+        # every show goes through all three; to keep this short, only one of them is drawn, in turn
+        post(posted(show(i), month, now_playing=before, hot=1), full or i % 3 == 0)
+        if full:
+            for turned in (i + 1, i + 2, i + 3, i):  # faster than the moon turns over
+                post(posted(show(turned), month, now_playing=before, hot=1), True)
+        post(Travel(asked(show(i)), 1977), full or i % 3 == 1)
+        if full:
+            picture(0.5)
+            desk.post(Landing(show(i)))
+            builder.step()
+            picture(0.1)
+            picture(3.0)
+            picture(3.0)
+            desk.post(Spin(show(i)))
+            picture(1.3)  # the Dial and the rose are asked for
+            builder.step()
+            desk.post(Spin(show(i + 1)))  # another show: its stage is made beside the one on show
+            builder.step()
+            picture(0.1)
+            desk.post(Spin(show(i)))
+            picture(0.1)
+            builder.step()
+            picture(0.1)
+        else:
+            post(Spin(show(i), state="pause"), i % 3 == 2)  # cuts the flight: Playing at once
+            builder.jobs.clear()
+        assert desk.scene.part.kind == "playing"
+        before = show(i)
+    assert most["dial"] <= 5 and most["flight"] <= 4 and most["playing"] <= 4, most
+    gc.collect()
+    assert len(alive) <= 4, len(alive)
+    caches, named = papermoon_caches()
+    shelves = [thing for thing in gc.get_objects() if type(thing) is core.Shelf]
+    assert caches and named and len(shelves) > len(named)  # the Nights' and faces' shelves are among them
+    for name, cache in caches:
+        size = cache.cache_info()
+        assert size.maxsize is not None and size.currsize <= size.maxsize, (name, size)
+    assert not [(len(shelf.have), shelf.most) for shelf in shelves if len(shelf.have) > shelf.most]
+
+
+# --- the line in the log, on the whole box ------------------------------------------------------------------------
+
+
+def every_second(box, seconds):
+    """One round of the renderer and of the app a second: every picture it draws is one second after the last."""
+    for _ in range(seconds):
+        box.g.clock.advance(1.0)
+        box.app.tick()
+        box.g.renderer.step()
+
+
+def test_r30_three_minutes_of_the_rose_log_three_lines_and_a_picture_that_stands_logs_none(unslept, caplog):
+    box = landed_box(ambient_delay_s=6)
+    rose_on(box)
+    caplog.set_level(logging.INFO)
+    every_second(box, 3 * 60 + 2)
+    lines = minute_lines(caplog)
+    assert len(lines) == 3, lines
+    assert all(re.fullmatch(r"paper: Ambient \d+\.\d a second, \d+ late, slowest \d+ ms", line) for line in lines)
+    every_second(box, 30)  # half a minute of a fourth
+    box.press("play_pause")
+    box.run(3.0)
+    caplog.clear()
+    every_second(box, 3 * 60)
+    assert box.scene.part.still and minute_lines(caplog) == []
+    box.press("play_pause")
+    box.run(2.0)
+    assert minute_lines(caplog) == []  # the minute begins again, it does not run on over the pause
+
+
+def test_r30_asleep_logs_nothing_and_the_minute_begins_again_after(unslept, caplog):
+    box = landed_box(ambient_delay_s=6)
+    rose_on(box)
+    caplog.set_level(logging.INFO)
+    every_second(box, 40)
+    box.press("select")  # the art has no hold of its own
+    box.run(1.0)
+    box.hold("day")
+    box.run(1.0)
+    assert box.app.controller.state == "sleep"
+    caplog.clear()
+    every_second(box, 3 * 60)
+    box.press("day")
+    every_second(box, 5)
+    assert box.app.controller.state != "sleep" and minute_lines(caplog) == []
+
+
+def test_r30_todays_look_logs_no_such_line(caplog):
+    g = Stepped(render_mod.Renderer, 90)
+    app = make_app(g.renderer, g.clock, settings=ui_settings.Settings(seen_dial_hint=True))
+    caplog.set_level(logging.DEBUG)
+    open_dial(app)
+    app.controller.model.set_date(datetime.date.fromisoformat(FIRST))
+    select(app)
+    app.inbox.put(("playing", flow_tape(FIRST)))
+    for _ in range(3 * 60):
+        app.tick()
+        g.renderer.step()
+        g.clock.advance(1.0)
+    assert g.renderer.stats()["animations"]["Ambient"]["frames"] > 100
+    assert not [record for record in caplog.records if record.getMessage().startswith("paper:")]
