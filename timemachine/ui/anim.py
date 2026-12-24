@@ -503,7 +503,7 @@ class RandomTrip:
     show: object
     years: tuple
     # A favorite was drawn: the paper look says so in flight. The same trip either way, so out of comparisons
-    favorite: bool = field(default=False, compare=False)
+    favorite: bool = field(default=False, compare=False, repr=False)
     name = "RandomTrip"
     keeps = (TUNNEL,)
 

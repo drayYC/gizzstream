@@ -232,7 +232,12 @@ def walk(paper, every=None):
 
     if every is not None:
         every += rigs + rest_of_walk(paper)
-    return [request for rig in rigs for name, request in rig.renderer.calls
+    return data_carriers(rigs)
+
+
+def data_carriers(rigs):
+    """The requests of these rigs that can say what they show, in order."""
+    return [request for rig in rigs for _, request in rig.renderer.calls
             if isinstance(request, (Static, ListMenu, Boot))]
 
 
@@ -276,9 +281,16 @@ def rest_of_walk(paper):
 
 
 def test_r1_todays_requests_carry_no_data():
-    seen = walk(paper=False)
+    every = []
+    walk(paper=False, every=every)
+    seen = data_carriers(every)
     assert {type(r) for r in seen} >= {Static, ListMenu, Boot}
     assert [r for r in seen if r.data is not None] == []
+
+
+def test_r1_todays_random_trip_prints_without_the_favorite_mark():
+    show = screens.ShowView("GratefulDead", (3, 5, 1969), "The Hall")
+    assert "favorite" not in repr(RandomTrip(show, (1970,), favorite=True))
 
 
 def plain(value):
