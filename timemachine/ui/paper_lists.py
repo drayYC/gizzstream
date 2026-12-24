@@ -111,6 +111,8 @@ class Part:
 def fitted(text, whole):
     """`text` when `whole(text)`, else without as many of its last words as it takes, and a mark of the cut. One word
     that is too wide by itself is left to `papermoon`, which cuts it by the letter."""
+    # cut what will be drawn: words the fonts leave out would take the room of the ones they write
+    text = letters.plain(text)
     if whole(text):
         return text
     words = text.split()
@@ -162,14 +164,20 @@ def _item(level, row):
     name, value = row.name, row.value
     if not readable(name):
         name = SPEAKER if row.key[0] == "room" else row.look[0] if row.look else name
-    if row.venue is not None:
+    place = "" if row.venue is None else _place(row.venue)
+    if place:
         # not cut here: `papermoon` gives up the last parts at the commas and keeps the town
-        value = f"{value}  {_place(row.venue) or (UNSAID if level == 'thisday' else NOWHERE)}"
+        value = f"{value}  {place}"
     else:
+        if row.venue is not None:  # a venue line that says nothing: our own words, which are cut as ours are
+            value = f"{value}  {UNSAID if level == 'thisday' else NOWHERE}"
         stars, text = value if isinstance(value, tuple) else (None, value)
-        if row.look and text and not readable(row.look[1]):
-            text = text.replace(row.look[1], row.look[0])
-        elif row.key == ("speaker",) and text and not readable(text):
+        if row.look and not readable(row.look[1]) and row.look[1] and text.endswith("  " + row.look[1]):
+            # only the name at the end: a blank one is also the space between the parts of a line
+            text = text[:len(text) - len(row.look[1])] + row.look[0]
+        elif row.code and not readable(text):
+            text = row.code
+        elif row.key == ("speaker",) and not readable(text):
             text = SPEAKER
         room = FOOT - STARS[stars is not None]
         cut = _fitted_tape if level == "tapes" and text.startswith(UNRATED) else fitted
@@ -195,7 +203,8 @@ def _dressed(look):
 def _name(data):
     """The name the words of a message need, or what stands for one that the fonts can not write."""
     name = data.names[0] if data.names else ""
-    if not name or readable(name):
+    # an empty name of a room or a network needs a stand-in too; only a favorite may have nothing to say
+    if not data.names or readable(name) or data.kind == "fav-added":
         return name
     if data.look:
         return data.look[0]

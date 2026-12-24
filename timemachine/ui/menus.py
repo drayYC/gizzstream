@@ -276,9 +276,11 @@ def band_look(collection, overrides=None, iso=None):
     return (collection, theme.band(collection, overrides)[0], date, theme.year_range(collection, overrides))
 
 
-def menu_data(level, views, sel, favorites):
+def menu_data(level, views, sel, favorites, chosen=()):
     """"menu" or "settings", from the views `row_view` made of the `paper_rows`."""
-    rows = tuple(Row((action,), view.text, view.value, "dim" if view.kind == "muted" else "")
+    band = chosen[0] if len(chosen) == 1 else ""
+    rows = tuple(Row((action,), view.text, view.value, "dim" if view.kind == "muted" else "",
+                     code=band if action == "artist" else "")
                  for (_, action), view in zip(level_actions(level, True, favorites), views))
     return ListData(level, rows, sel)
 

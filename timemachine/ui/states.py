@@ -1718,7 +1718,7 @@ class Controller:
     def _level_data(self, level, rows, sel):
         """What `_post_level` says of a list or a question in the paper look; `rows` are the ones it draws."""
         if level in ("menu", "settings"):
-            return menus.menu_data(level, rows, sel, self.favorites is not None)
+            return menus.menu_data(level, rows, sel, self.favorites is not None, self.chosen)
         if level == "thisday":
             venues = [self.lookup(iso, shownum)[1] for iso, shownum, _ in self._this_day]
             read = [self.facts_known is not None and self._facts_read(iso) for iso, _, _ in self._this_day]

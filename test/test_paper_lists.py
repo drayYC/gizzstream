@@ -36,7 +36,7 @@ from timemachine.wifi import qr as wifi_qr
 
 from . import ui_samples
 from .test_favorites import EMPTY_ISO, ROW_GD, ROW_HERE, ROW_KG, fav_rig
-from .test_paper_engine import (BAR_ROWS, BAR_TEXT, Stepped, dithered, levels,
+from .test_paper_engine import (BAR_ROWS, BAR_TEXT, ROOT, Stepped, dithered, levels, load_file,
                                 no_ui_thread_left)  # noqa: F401  the guard runs for every test here
 from .test_paper_stage import (BAND, DESIGN, FIRST, Box, Desk, Paper, ScenesReady, box_on_dial, boxes_of, give,
                                landed_box, look, made, on_panel, open_rose, pick, playing_desk, posted, recorded,
@@ -3384,3 +3384,240 @@ def test_r32_500_openings_of_menus_over_a_screen_leave_nothing_more_behind():
     after = held()
     assert before["Night"] > 0
     assert after == before, (after - before, before - after)
+
+
+# --- long and unreadable names, on the finished picture ------------------------------------------------------------
+
+CHECK = load_file(ROOT / "tools" / "papermoon" / "check.py", "paper_check")  # the design's own check of a picture
+ROOM32, SSID32 = "Upstairs Front Bedroom and Study", "Blue House Guest Network 5G Barn"
+WILD = "Karl Densons Tiny Universe"  # what the box makes of the collection's name
+UNWRITABLE = ("Гостиная", "リビングルーム", "🎸🔥", "שלום", "\x00\x07\r\n\x1b", "     ", "")
+
+
+def first_look(part_class, data):
+    """What draws the first picture of a cover of `data`, on a part and a night of its own."""
+    request = Static("Menu", lambda: None, data=data)
+
+    def draw():
+        kind = "message" if part_class is paper_lists.MessagePart else "list"
+        part = part_class(paper_lists.home(), SimpleNamespace(kind=kind, request=request))
+        if kind == "message":
+            part.picture(0.0)
+            return part.picture(10.0)  # a moon that falls or sets lies still by now
+        return part.picture(0.0)
+
+    return draw
+
+
+def written(draw, rows=False):
+    """The lines of text in the finished picture, none of which may be off the panel, faint or on another. With
+    `rows` a list's lines are not judged where they fade out, as it goes on there."""
+    _, drawn = CHECK.look_at(draw)
+    lines = [line for line in drawn if line[2][1] > 8 and line[2][3] < 116] if rows else drawn
+    for i, (text, _, box, contrast, ink) in enumerate(lines):
+        assert contrast >= 4.5 and box[0] >= 0 and box[1] >= 0 and box[2] <= 160 and box[3] <= 128, (text, box)
+        for other, _, b, _, mask in lines[i + 1:]:
+            meet = min(box[2], b[2]) > max(box[0], b[0]) and min(box[3], b[3]) > max(box[1], b[1])
+            # a name over two lines is one name: its tails may reach the line below
+            assert not (meet and CHECK._meet(ink, mask)) or text + other in "".join(line[0] for line in lines), (
+                text, other)
+    return [line[0] for line in drawn]
+
+
+def whole(lines, *wanted):
+    """Every word of `wanted` stands in `lines`, in this order and unbroken, and no line was cut."""
+    words = iter(" ".join(lines).split())
+    assert not [line for line in lines if "…" in line], lines
+    for word in " ".join(wanted).split():
+        assert word in words, (word, lines)
+
+
+NAMED = {"switching": WILD, "didnt-load": "Sep 28 1977", "no-speaker": ROOM32, "speaker-changed": ROOM32,
+         "speaker-kept": ROOM32, "update": "Restarting", "update-ok": "Up to date", "update-failed": "Update failed",
+         "setup-by-hand": "Blue House Guest Network", "setup-joining": SSID32, "setup-joined": SSID32, "setup-failed": SSID32,
+         "setup-refused": "Unplug the network cable first", "fav-added": "Copying an audience tape for offline."}
+
+
+def test_r30_every_message_is_drawn_whole_with_the_longest_names():
+    for kind in paper_lists.SAYS:
+        said = Said(kind, (NAMED[kind],) if kind in NAMED else ())
+        title, small, keys, _ = paper_lists._words(said)
+        lines = written(first_look(paper_lists.MessagePart, said))
+        wanted = " ".join([title, small, *(part for key in keys for part in key if part)])
+        assert " ".join(lines).split() == wanted.split(), (kind, lines)
+        whole(lines, NAMED.get(kind, ""))
+
+
+def test_r30_volume_info_the_code_and_collecting_say_the_specs_words():
+    for level, foot in ((0, "Muted. Turn a knob."), (100, "Turn a knob. SELECT when done.")):
+        assert written(first_look(paper_lists.VolumePart, Said("volume", (level,)))) == ["Volume", str(level), foot]
+    for values in (("...",) * 4, ("Not connected", "192.168.100.200", "unknown", "dc:a6:32:4f:19:0b")):
+        lines = written(first_look(paper_lists.InfoPart, Said("info", values)))
+        assert lines == [t for pair in zip(("Wi-Fi", "Address", "Version", "Hardware"), values) for t in pair]
+    matrix = tuple(tuple(row) for row in joining(SSIDS[1]))
+    for foot in (BY_PHONE, BY_STOP):
+        assert written(first_look(paper_lists.CodePart, Said("code", (matrix, foot)))) == [foot]
+    bands = ("KarlDensonsTinyUniverse",)
+    for count, shown in ((None, "0"), (0, "0"), (1, "1"), (1234567, "1,234,567")):
+        request = SimpleNamespace(collections=bands, order=(), done=0, count=count)
+        part = lambda: paper_lists.CollectingPart(None, SimpleNamespace(request=request)).picture(0.0)
+        whole(written(part), "Collecting shows", "First time only", shown, WILD)
+
+
+def menu_rows(level, **facts):
+    facts = dict(dict(band="Grateful Dead", speaker="Living Room + Kitchen", count=9, iso="1977-09-28",
+                      visuals=True, today=(12, 23), today_count=6, tour=True, jack=True, level=100,
+                      favorites=12), **facts)
+    band, speaker, count, iso, visuals = (facts.pop(k) for k in ("band", "speaker", "count", "iso", "visuals"))
+    rows = menus.paper_rows(level, band, speaker, count, iso, visuals, **facts)
+    return menus.menu_data(level, [menus.row_view(row) for row in rows], 0, True)
+
+
+def every_list():
+    """(list, row, words) for every second line of the table of texts, with the words it must show."""
+    out = []
+    for level, facts, lines in (
+            ("menu", {}, ("Surprise me", "Dec 23: 6 shows", "12 shows", "Grateful Dead", "9 for Sep 28 1977",
+                          "Living Room + Kitchen", "Headphone jack: 100", "On: play the next show",
+                          "Wi-Fi, update, power", "Back to the music")),
+            ("menu", dict(count=1, today_count=1, favorites=1, tour=False, jack=False),
+             (None, "Dec 23: 1 show", "1 show", None, "Only one for this date", None, "Set in the Sonos app",
+              "Off: stop at the end")),
+            ("menu", dict(count=0, today_count=0, favorites=0, band="2 bands"),
+             (None, "No shows on Dec 23", "Hold YEAR to save a show", "2 bands", "No show on this date")),
+            ("menu", dict(foreign=True, count=999, favorites=1234567),
+             (None, None, "1234567 shows", None, "Not for this favorite")),
+            ("settings", {}, ("Full-screen art: on", "Set up a network", "Address and version",
+                              "Get the latest version", "Back in about a minute", "Turn off safely", "")),
+            ("settings", dict(visuals=False), ("Full-screen art: off",))):
+        data = menu_rows(level, **facts)
+        out += [(data, i, (data.rows[i].name, line)) for i, line in enumerate(lines) if line is not None]
+    items = menus.favorites_items(("GratefulDead", "1977-05-08"), SAVED, {})
+    data = menus.favorites_data(items, SAVED, None, 0, {})
+    out += [(data, i, words) for i, words in enumerate((
+        ("Random favorite", f"One of your {len(SAVED)}"), ("Remove this show", "5/8/1977  Grateful Dead"),
+        ("Grateful Dead", "5/8/1977  Barton Hall, Ithaca"), ("Phish", "12/31/1995  On the road"),
+        ("Phish", "11/17/1997  Waiting to save"), ("Phish", "4/2/1998  Saving 40%"),
+        ("Phish", "4/3/1998  Waiting to save"), ("Grateful Dead", "5/8/1972  Card is full"),
+        ("Grateful Dead", "6/1/1971  Streams only"), ("Back",)))]
+    unsaved = menus.favorites_items(("Phish", "2003-07-09"), (ROW_HERE,), {})
+    out.append((menus.favorites_data(unsaved, (ROW_HERE,), None, 0, {}), 0, ("Save this show", "7/9/2003  Phish")))
+    ids = ("gd77.sbd.hicks.4982", "gd77.aud.wise.12", "gd77.mtx.seamons.9")
+    data = menus.tapes_data(ids, (("sbd", 5.0, 1234567), ("aud", None, 0), ("matrix", 0.5, 1)), 0, 0)
+    out += [(data, 0, ("Soundboard", "1,234,567 reviews")), (data, 1, ("Audience", "Not rated  aud.wise.12")),
+            (data, 2, ("Matrix", "1 review")), (data, 3, ("Back", "Keep the current tape"))]
+    codes = ("KarlDensonsTinyUniverse", "KingGizzardAndTheLizardWizard")
+    data = menus.bands_data(codes, (1, 1234), "1977-09-28", 0, {})
+    out += [(data, 0, (WILD, "1 tape")), (data, 1, ("King Gizzard", "1234 tapes"))]
+    out.append((menus.thisday_data((("1977-09-28", 0, codes[0]),), ("",), (False,), 0, {}), 0, (WILD, "1977  ...")))
+    data = menus.artist_data(codes, codes, 0, {})
+    out += [(data, 0, ("All bands",)), (data, 2, ("King Gizzard",)), (data, 3, ("Back",))]
+    data = menus.speaker_data((ROOM32,), False, ROOM32, 0)
+    out += [(data, 0, ("This box", "Headphone jack")), (data, 1, (ROOM32,)), (data, 2, ("Search again",))]
+    out.append((menus.speaker_data((), True, "This box", 0), 1, ("Looking...",)))
+    out.append((menus.speaker_data((), False, "This box", 0), 1, ("No Sonos found",)))
+    for what, question, note, yes in (
+            ("restart", "Restart?", "Back in about a minute.", "Restart"),
+            ("shutdown", "Shut down?", "The music will stop.", "Shut down"),
+            ("wifi", "Set up Wi-Fi?", "The music stops while you do.", "Set up"),
+            ("remove", "Remove it?", "Deletes the copy on this box.", "Remove")):
+        data = menus.confirm_data(what, 0)
+        out += [(data, 0, (question, note, "Cancel")), (data, 1, (question, note, yes))]
+    return out
+
+
+def test_r30_every_row_of_every_list_is_drawn_whole_and_says_the_specs_words():
+    for data, at, words in every_list():
+        lines = written(first_look(paper_lists.ListPart, dataclasses.replace(data, sel=at)), rows=True)
+        for text in words:
+            # a second line is one line with exactly these words; a name may take two
+            assert text in lines or " ".join(text.split()) in " ".join(" ".join(lines).split()) or not text, (
+                text, lines)
+
+
+def shown(draw):
+    """The lines of a picture as the panel writes them: without the letters the fonts lack."""
+    return [paper_lists.letters.plain(line[0]) for line in CHECK.look_at(draw)[1]]
+
+
+@pytest.mark.parametrize("name", UNWRITABLE, ids=("cyrillic", "japanese", "emoji", "right to left", "controls",
+                                                   "spaces", "empty"))
+def test_r30_a_name_the_fonts_cannot_write_leaves_no_line_empty(name):
+    for kind, stood_in in (("no-speaker", "Speaker"), ("speaker-changed", "Speaker"), ("setup-joined", "Your network")):
+        assert stood_in in shown(first_look(paper_lists.MessagePart, Said(kind, (name,)))), kind
+    assert shown(first_look(paper_lists.InfoPart, Said("info", (name, "a", "b", "c"))))[1] == "Your network"
+    assert paper_lists._item("speaker", menus.speaker_data((name,), False, "This box", 0).rows[1])[0] == "Speaker"
+    assert paper_lists._item("menu", menu_rows("menu", speaker=name).rows[5])[1] == "Speaker"
+
+
+@pytest.mark.parametrize("name, seen", (
+    ("Кухня Kitchen", "Kitchen"),
+    ("Кухня " + "W" * 40, "WWWW"),
+    ("Žluťoučký Café Ñandú", "Zlutoucký Café Ñandú"),
+    ("Den\x00\x07\r\nTwo", "Den Two"),
+    ("Den‮Two", "DenTwo"),
+    ("Al", "Al"),
+), ids=("mixed", "mixed with one long word", "accents", "controls", "override mark", "two letters"))
+def test_r30_what_can_be_written_of_a_name_is_on_the_panel(name, seen):
+    data = menus.speaker_data((name,), False, "This box", 1)
+    for draw in (first_look(paper_lists.ListPart, data), first_look(paper_lists.MessagePart, Said("no-speaker", (name,)))):
+        assert seen in " ".join(shown(draw))
+
+
+@pytest.mark.parametrize("name", ("Аквариум", "🎸"), ids=("cyrillic", "emoji"))
+def test_r30_a_band_the_fonts_cannot_write_is_its_code_on_the_artist_row(name):
+    rig = on_origin("playing")
+    rig.ctl.installed, rig.ctl.chosen = ("GratefulDead", "Phish"), ("Phish",)
+    rig.ctl.bands = {"Phish": {"name": name}}
+    rig.press("month")
+    assert paper_lists._item("menu", rig.last.data.rows[3])[:2] == ("Artist", "Phish")
+
+
+def test_r30_a_blank_band_name_is_its_code_only_where_the_name_stands():
+    bands = {"Phish": {"name": "  "}}
+    items = menus.favorites_items(("Phish", "1997-11-17"), (), bands)
+    assert paper_lists._item("favorites", menus.favorites_data(items, (), None, 0, bands).rows[0])[1] == \
+        "11/17/1997  Phish"
+    day = menus.thisday_data((("1997-11-17", 0, "Phish"),), ("",), (False,), 0, bands)
+    assert paper_lists._item("thisday", day.rows[0])[:2] == ("Phish", "1997  ...")
+
+
+@pytest.mark.parametrize("venue", ("   ", ", , ,", "日本武道館", "🎸"), ids=("spaces", "commas", "japanese", "emoji"))
+def test_r30_a_venue_that_says_nothing_reads_as_an_empty_one_and_no_word_is_halved(venue):
+    def second(venue):
+        data = menus.thisday_data((("1977-09-28", 0, "Phish"),), (venue,), (True,), 0, {})
+        return paper_lists._item("thisday", data.rows[0])[1]
+
+    assert second(venue) == second("")
+
+
+@pytest.mark.parametrize("venue", (
+    "The Grand Old Municipal Auditorium and Convention Hall, North Little Rock, AR",
+    "Municipal Auditorium, Llanfairpwllgwyngyllgogerychwyrndrobwll",
+    "W" * 60,
+), ids=("long hall and town", "a town of one long word", "a hall of one long word"))
+def test_r30_a_long_venue_stays_in_its_place(venue):
+    day = menus.thisday_data((("1977-09-28", 0, "Phish"),), (venue,), (True,), 0, {})
+    lines = written(first_look(paper_lists.ListPart, day), rows=True)
+    assert lines[0] == "Phish" and lines[1].startswith("1977  "), lines
+
+
+def cut_texts():
+    """Texts the spec calls whole that the package's places are too narrow for."""
+    day = menus.thisday_data((("1977-09-28", 0, "Phish"),), ("",), (True,), 0, {})
+    return {
+        "a show of the day without a venue": (first_look(paper_lists.ListPart, day), "1977  The tape doesn't say where"),
+        "a room of 32 letters on the menu": (first_look(paper_lists.ListPart, dataclasses.replace(
+            menu_rows("menu", speaker=ROOM32), sel=5)), ROOM32),
+        "a network of 32 letters on Info": (first_look(paper_lists.InfoPart, Said("info", (SSID32, "a", "b", "c"))),
+                                            SSID32),
+        "a network of 32 letters to join by hand": (first_look(paper_lists.MessagePart, Said("setup-by-hand", (SSID32,))),
+                                                    SSID32),
+    }
+
+
+@pytest.mark.xfail(strict=True, reason="only a change in papermoon or in the words would set these whole")
+@pytest.mark.parametrize("case", tuple(cut_texts()))
+def test_r30_a_text_of_the_spec_is_not_cut(case):
+    draw, text = cut_texts()[case]
+    assert text in shown(draw)

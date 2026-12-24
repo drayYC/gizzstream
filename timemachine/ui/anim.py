@@ -129,6 +129,7 @@ class Row:
     look: object = None  # (collection, screen name, (month, day, year) or None, (first, last) or None)
     part: object = None  # how much of a favorite's copy is here, 0.0 to 1.0; None: whole, or not a favorite
     venue: object = None  # the raw venue line of a dated row, or None when it has none or it is not read
+    code: str = ""  # the band that stands for a value the fonts can not write, where the value is one band's name
 
 
 @dataclass(frozen=True)
