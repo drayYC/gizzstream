@@ -806,7 +806,14 @@ class Scene:
                 elif self.show is not None:  # an `after` with nothing on goes back to the show
                     batch = [Message("playing", anim.Spin(self.show, self.state), "Spin", self.clock())]
             for each in batch:
-                self._apply(each)
+                try:
+                    self._apply(each)
+                except Exception:
+                    if each is batch[-1]:
+                        raise
+                    # the queue has let the later ones go, so they are applied now or never, on a fresh screen
+                    self.drop()
+                    LOG.exception("paper: %s failed; the rest of the round is applied", each.name)
         except Exception:
             self.drop()
             raise

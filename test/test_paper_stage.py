@@ -32,7 +32,7 @@ from .test_ui_app import FLOW_TITLES, FlowRig, make_app, open_dial, select
 from .test_ui_menus import TH_HOME, sp_go, sp_open, sp_world, th_press
 from .ui_fakes import AppClock, MenuRig, RecordingRenderer
 
-# --- R18: `kind` and `saved` --------------------------------------------------------------------------------------
+# --- `kind` and `saved` --------------------------------------------------------------------------------------------
 
 BAND = "GratefulDead"
 FIRST, NEXT = "1969-03-05", "1969-03-12"  # the first two dates of the snapshot `make_app` installs
@@ -256,7 +256,7 @@ def test_r18_a_switch_report_that_finds_its_screen_left_still_takes_the_source(o
     assert rig.ctl.state == "playing" and rig.ctl.tape.saved is want and rig.ctl.tape.room == ""
 
 
-# --- R19, R1: what the save notice says ----------------------------------------------------------------------------
+# --- what the save notice says -------------------------------------------------------------------------------------
 
 
 def saved_notice(hint):
@@ -769,6 +769,40 @@ def test_r25_a_picture_that_fails_drops_the_scene_and_the_next_post_draws_again(
     stage.front.post(dial(2))
     stage.run()
     stage.shows(2)
+
+
+def no_flight(scene, message):
+    raise OSError("no flight")
+
+
+def test_r25_a_message_that_fails_in_a_round_leaves_the_later_ones(stage, applied, monkeypatch, caplog):
+    stage.front.post(dial(1))
+    stage.run()
+    before = stage.scene.part
+    monkeypatch.setattr(paper.Scene, "_to_flight", no_flight)
+    for request in (dial(2), Travel(show_of(3), 1968), Landing(show_of(4)), Spin(show_of(5))):
+        stage.front.post(request)
+    stage.run()
+    assert [message.kind for message in applied] == ["dial", "dial", "landing", "playing"]
+    assert before.cancelled and stage.scene.show == show_of(5) and not stage.g.problems
+    stage.shows(5)
+    errors = [record for record in caplog.records if record.name == "timemachine.ui.paper" and record.exc_info]
+    assert [(record.levelno, record.exc_info[0]) for record in errors] == [(logging.ERROR, OSError)]
+
+
+def test_r25_the_last_message_of_a_round_that_fails_goes_up(stage, applied, monkeypatch, caplog):
+    stage.front.post(dial(1))
+    stage.run()
+    before = stage.scene.part
+    monkeypatch.setattr(paper.Scene, "_to_flight", no_flight)
+    stage.front.post(dial(2))
+    stage.front.post(Travel(show_of(3), 1968))
+    stage.run()
+    assert [name for name, _ in stage.g.problems] == ["Travel"]
+    assert stage.scene.part is None and before.cancelled and minute_lines(caplog) == []
+    stage.front.post(dial(4))
+    stage.run()
+    stage.shows(4)
 
 
 @pytest.mark.parametrize("request_", (Landing(show_of(7)), Opening(show_of(7)), Closing(show_of(7))),
