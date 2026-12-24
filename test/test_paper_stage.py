@@ -577,7 +577,7 @@ class Paper:
     def __init__(self):
         self.g = Stepped(push.PaperRenderer, 90)
         self.front = paper.Front(self.g.renderer, HandBuilder(), self.g.clock, lambda iso: f"Venue of {iso}",
-                                 datetime.date.today)
+                                 datetime.date.today, lambda: True)
         self.scene = self.front.scene
 
     def run(self, seconds=0.2):
@@ -595,7 +595,9 @@ def stage(applied):
 def recorded(renderer=None):
     renderer = renderer or RecordingRenderer()
     clock = AppClock()
-    return paper.Front(renderer, HandBuilder(), clock, lambda iso: f"Venue of {iso}", datetime.date.today), renderer
+    front = paper.Front(renderer, HandBuilder(), clock, lambda iso: f"Venue of {iso}", datetime.date.today,
+                        lambda: True)
+    return front, renderer
 
 
 def test_r2_a_paper_post_goes_on_as_a_screen_under_todays_name():
@@ -699,7 +701,7 @@ def test_r3_with_the_drawing_held_up_every_turn_is_applied_and_the_last_is_shown
 
     monkeypatch.setattr(Stand, "picture", picture)
     renderer = render_mod.Renderer(g.display)
-    front = paper.Front(renderer, None, g.clock, lambda iso: "", datetime.date.today)
+    front = paper.Front(renderer, None, g.clock, lambda iso: "", datetime.date.today, lambda: True)
     renderer.start()
     try:
         front.post(dial(1))
@@ -2271,3 +2273,22 @@ def test_r22_with_the_art_off_nothing_asks_for_a_rose(visuals):
     scene.builder, scene.clock = HandBuilder(), lambda: 1000.0
     scene.rose_for(paper.adapter.stage(paper.view_of(GD)))
     assert [job.kind for job in scene.builder.jobs] == (["rose"] if visuals else [])
+
+
+def test_r22_the_art_switched_on_while_the_box_runs_gets_its_rose(tmp_path):
+    renderer = RecordingRenderer()
+    app = make_app(renderer, AppClock(), settings=ui_settings.Settings(look="paper", visuals=False),
+                   settings_path=tmp_path / "ui.json")
+    scene, now = app._poster._renderer.scene, [1000.0]
+    scene.builder, scene.clock = HandBuilder(), lambda: now[0]
+    app._poster.post(Spin(GD))
+    renderer.requests()[-1].start({})  # the scene takes the message
+
+    def playing_for(seconds):
+        now[0] += seconds
+        scene.draw()
+        return [job.kind for job in scene.builder.jobs]
+
+    assert playing_for(2.0) == ["dial"]
+    app._do_visuals(True)  # what ui-menu runs for the VISUALS row
+    assert playing_for(0.1) == ["dial", "rose"]

@@ -1078,13 +1078,9 @@ class _Minute:
 class Front:
     """The renderer as the app sees it in the paper look. All on `ui-app`; what it does not name is the renderer's."""
 
-    def __init__(self, renderer, builder, clock, venue_of, today):
+    def __init__(self, renderer, builder, clock, venue_of, today, visuals):
         self._renderer, self._clock, self._venue_of = renderer, clock, venue_of
-        # The setting is the app's, and `venue_of` is the app's own method: the app is asked through it, each time,
-        # as a menu switches the art on and off
-        app = getattr(venue_of, "__self__", None)
-        self.scene = Scene(builder, clock, today,
-                           lambda: getattr(getattr(app, "settings", None), "visuals", True))
+        self.scene = Scene(builder, clock, today, visuals)
         self._paper = False  # the request before this one was a paper one
         self._asleep = False
         self._mark = None  # the job that cuts a postmark, and when the hold bar it is for came up

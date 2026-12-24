@@ -261,7 +261,8 @@ class App:
         self._paper = getattr(settings, "look", "now") == "paper"
         if self._paper:
             from timemachine.ui import paper  # inside: today's look never loads it or the drawing code behind it
-            renderer = paper.Front(renderer, builder, clock, self._venue_of, datetime.date.today)
+            renderer = paper.Front(renderer, builder, clock, self._venue_of, datetime.date.today,
+                                   lambda: self.settings.visuals)  # asked each time: the menu changes it as we run
         self._poster = _Poster(renderer)
         self.controller = Controller(self._poster, clock, self.lookup, settings, tapes_of=self.tapes_of,
                                      pre_for=None if self._paper else self.pre_for, artists_of=self.artists_of,
