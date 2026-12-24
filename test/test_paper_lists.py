@@ -2647,7 +2647,14 @@ def test_r15_every_request_of_every_state_reaches_the_renderer_as_a_screen(monke
 
 def test_r15_every_screen_of_the_walk_is_drawn_by_the_paper_look(caplog):
     """A `Screen` can still be one the paper look has no picture for: a part that fails leaves today's in its place."""
+    drawn = set()
     for request, _ in every_request():
+        data = getattr(request, "data", None)
+        if data is not None:  # the paper look draws a list or a message from its data alone: once each is enough
+            key = (type(request), data, getattr(request, "about", None), request.name)
+            if key in drawn:
+                continue
+            drawn.add(key)
         for under in (G, None):  # over the record, and with nothing under it: a save notice is told apart by that
             stage = on_stage(request, under=under)
             assert not stage.g.problems, request
@@ -2759,3 +2766,314 @@ def test_r33_the_docs_record_the_decisions():
         assert f"\n- **GZ-D-{number:03d}.** " in UI_DOC, number
     assert "GZ-D-053, GZ-D-058 to GZ-D-061" in (
         pathlib.Path(__file__).parents[1] / "agents" / "IMPLEMENTATION.md").read_text()
+
+
+# --- menu edges: the two looks side by side --------------------------------------------------------------------------
+
+
+SHOW_DAY = datetime.date(2026, 3, 5)  # the shows of the rig's first date are those of this day
+
+
+def twin(origin, paper, rows=(ROW_HERE, ROW_KG), **kw):
+    """A rig with favorites, two bands and a show of today, so that every list has something to choose."""
+    kw.setdefault("today", SHOW_DAY)
+    rig = fav_rig(origin, rows, extra={"paper": paper, "rng": random.Random(7)}, **kw)
+    rig.ctl.installed, rig.ctl.chosen = ("GratefulDead", "Phish"), ("GratefulDead",)
+    return rig
+
+
+def seen(rig):
+    """What a step left behind. The menu and Settings are one here, as they differ by the places of their rows."""
+    state = "menu" if rig.ctl.state == "settings" else rig.ctl.state
+    at, held = None, None
+    if state in menus.LEVELS and state not in ("menu", "info", "update", "switching", "power"):
+        at = rig.ctl.menus.at(state)
+        held = None if state == "volume" else [(r.text, r.value, r.kind) for r in rig.ctl._level_rows(state)]
+    elif state == "tapes":
+        at = rig.ctl._tapes.sel
+    last = rig.last
+    return (state, rig.commands(), at, held, type(last).__name__, getattr(last, "name", None), rig.ctl.play_state,
+            rig.ctl.visuals, rig.ctl.tour, rig.ctl.volume)
+
+
+def run_steps(rig, steps):
+    """`steps` on a rig that has the menu closed: a row is named by its action, so each look finds its own place."""
+    rig.press("month")
+    trace = []
+    for kind, *what in steps:
+        if kind == "row":
+            if rig.ctl.state == "menu" and menus.parent(what[0], rig.ctl._paper) == "settings":
+                choose(rig, "settings")
+            choose(rig, what[0])
+        elif kind == "press":
+            rig.press(*what)
+        elif kind == "turn":
+            for _ in range(abs(what[0])):
+                rig.turn("day", direction=1 if what[0] > 0 else -1)
+        elif kind == "after":
+            rig.after(*what)
+        else:
+            what[0](rig.ctl)
+        trace.append(seen(rig))
+    return trace
+
+
+OK, UP, DOWN, END = ("press", "select"), ("turn", -1), ("turn", 1), ("turn", 30)
+
+
+def rooms_found(ctl):
+    ctl.on_rooms(ctl._search, ("Den", "Office"), True)
+
+
+FLOWS = {
+    "this day": [("row", "thisday"), END, UP, OK],
+    "a favorite": [("row", "favorites"), DOWN, UP, OK],
+    "random favorite": [("row", "favorites"), ("turn", -30), OK],
+    "remove, no then yes": [("row", "favorites"), ("turn", -30), DOWN, OK, OK, OK, DOWN, OK],
+    "artist": [("row", "artist"), END, UP, UP, OK],
+    "speaker": [("row", "speaker"), ("call", rooms_found), DOWN, OK, ("call", lambda c: c.on_switched(True, "Den", "")),
+                ("after", states.SWITCHED_SECONDS)],
+    "speaker kept": [("row", "speaker"), ("call", rooms_found), END, UP, OK, ("press", "select"),
+                     ("call", rooms_found), DOWN, OK, ("call", lambda c: c.on_switched(False, "", "")),
+                     ("after", states.SWITCH_FAILED_SECONDS), ("press", "month")],
+    "tapes": [("row", "tapes"), DOWN, OK],
+    "tapes back": [("row", "tapes"), END, OK],
+    "volume": [("row", "volume"), ("turn", -3), END, UP, OK, ("row", "volume"), DOWN, ("press", "stop")],
+    "wifi": [("row", "wifi"), DOWN, OK, ("call", lambda c: c.on_wifi("setup", "Box", MATRIX, "menu")),
+             ("press", "stop"), ("call", lambda c: c.on_wifi("left"))],
+    "restart": [("row", "restart"), DOWN, OK, ("after", states.RESTART_LATEST)],
+    "shut down": [("row", "shutdown"), DOWN, OK, ("after", states.SHUTDOWN_SECONDS)],
+    "restart refused": [("row", "restart"), DOWN, OK, ("call", lambda c: c.on_power(False, "reboot")),
+                        ("after", states.REFUSED_SECONDS), ("press", "stop")],
+    "update": [("row", "update"), OK, ("call", lambda c: c.on_update("Up to date", True)), OK, ("press", "stop")],
+    "info": [("row", "info"), ("press", "play_pause"), ("press", "stop")],
+}
+
+
+@pytest.mark.parametrize("origin", ORIGINS)
+@pytest.mark.parametrize("flow", list(FLOWS))
+def test_r5_the_same_knobs_do_the_same_in_both_looks(origin, flow):
+    assert run_steps(twin(origin, True), FLOWS[flow]) == run_steps(twin(origin, False), FLOWS[flow])
+
+
+@pytest.mark.parametrize("origin", ORIGINS)
+def test_r5_back_closes_the_menu_as_in_todays_look(origin):
+    took = []
+    for paper in (False, True):
+        rig = twin(origin, paper)
+        rig.press("month")
+        choose(rig, "back")
+        took.append((rig.ctl.state, rig.commands()))
+    assert took[0] == took[1] == (origin, [])
+
+
+@pytest.mark.parametrize("action", [a for a in ROWS if a != "favorites"])
+def test_r5_without_favorites_every_row_still_runs_its_own_action(action):
+    """A missing row moves every place after it."""
+    took = []
+    for paper in (False, True):
+        rig = twin("playing", paper, rows=None)
+        trace = run_steps(rig, [("row", action)])
+        took.append((rig.ctl.state.replace("settings", "menu"), trace[0][1]))
+    assert took[0] == took[1]
+
+
+# --- menu edges: the way out from every depth ------------------------------------------------------------------------
+
+
+def on_remove_row(rig):
+    open_row(rig, "favorites")
+    rig.ctl.menus.sel["favorites"] = [r.text for r in rig.ctl._level_rows("favorites")].index("REMOVE THIS SHOW")
+    rig.press("select")
+
+
+# a list or a question by name -> how it is opened, the level above it, the row it was opened from, has a Back row
+DEPTHS = {
+    "artist": (lambda rig: open_row(rig, "artist"), "menu", "Artist", True),
+    "speaker": (lambda rig: open_row(rig, "speaker"), "menu", "Speaker", True),
+    "thisday": (lambda rig: open_row(rig, "thisday"), "menu", "This day", True),
+    "favorites": (lambda rig: open_row(rig, "favorites"), "menu", "Favorites", True),
+    "tapes": (lambda rig: open_row(rig, "tapes"), "menu", "Tapes", True),
+    "volume": (lambda rig: open_row(rig, "volume"), "menu", "Volume", False),
+    "confirm": (on_remove_row, "favorites", "REMOVE THIS SHOW", False),
+}
+
+
+def back_row(rig):
+    for _ in range(12):
+        rig.turn("day")
+    rig.press("select")
+
+
+@pytest.mark.parametrize("origin", ORIGINS)
+@pytest.mark.parametrize("name", list(DEPTHS))
+def test_r6_month_stop_back_and_idle_from_every_depth(origin, name):
+    opened, above, row, has_back = DEPTHS[name]
+    ways = {"month": lambda rig: rig.press("month"), "stop": lambda rig: rig.press("stop"),
+            "idle": lambda rig: rig.after(states.MENU_IDLE)}
+    if has_back:
+        ways["back"] = back_row
+    for way, go in ways.items():
+        rig = twin(origin, True)
+        opened(rig)
+        assert rig.ctl.state == name, way
+        go(rig)
+        # Tapes is its own list, so Stop and the idle time go up one level there; so does the idle time of Volume
+        up = way in ("month", "back") or (name == "tapes") or (name, way) == ("volume", "idle")
+        if up:
+            assert (rig.ctl.state, row_under_cursor(rig)) == (above, row), way
+            rig.press("stop")
+        assert rig.ctl.state == origin, way
+
+
+# --- menu edges: a question asked by a hold --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("origin", ["dial", "playing", "paused"])
+def test_r6_a_question_asked_by_a_hold_leads_back_to_its_screen(origin):
+    ways = {"cancel": lambda rig: rig.press("select"), "month": lambda rig: rig.press("month"),
+            "stop": lambda rig: rig.press("stop"), "idle": lambda rig: rig.after(states.MENU_IDLE),
+            "yes": lambda rig: (rig.turn("day"), rig.press("select"))}
+    for way, go in ways.items():
+        rig = twin(origin, True, rows=(ROW_HERE,))
+        rig.hold("year")
+        assert (rig.ctl.state, rig.last.data.level) == ("confirm", "confirm"), way
+        rig.commands()
+        go(rig)
+        removed = [("fav_remove", "GratefulDead", ROW_HERE.iso)] if way == "yes" else []
+        # the save of the place, which a playing box does every few seconds, is not the question's
+        assert (rig.ctl.state, [c for c in rig.commands() if c != ("save",)]) == (origin, removed), way
+        assert not isinstance(rig.last, Static), way  # the screen itself, and no list on the way
+
+
+def test_r6_a_show_that_ends_under_a_question_asked_by_a_hold_is_not_shown_as_playing():
+    rig = twin("playing", True, rows=(ROW_HERE,))
+    rig.hold("year")
+    rig.ctl.on_ended()
+    rig.press("month")
+    assert (rig.ctl.state, rig.ctl.play_state) == ("paused", "ended")
+
+
+# --- menu edges: idle, the music and a track that ends ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("paper", [False, True])
+def test_r7_no_idle_time_runs_while_the_box_works(paper):
+    """Update, a change of speaker or band, a power step and the Wi-Fi setup are waited out, however long."""
+    steps = {"update": [("row", "update")],
+             "update done": [("row", "update"), ("call", lambda c: c.on_update("Up to date", True))],
+             "switching": [("row", "speaker"), ("call", rooms_found), DOWN, OK],
+             "switching band": [("row", "artist"), END, UP, OK],
+             "power": [("row", "shutdown"), DOWN, OK],
+             "setup": [("row", "wifi"), DOWN, OK]}
+    for name, flow in steps.items():
+        rig = twin("playing", paper)
+        run_steps(rig, flow)
+        state = rig.ctl.state
+        assert state == {"update done": "update", "switching band": "switching"}.get(name, name)
+        rig.after(4 * states.INFO_SHOWN)
+        assert rig.ctl.state == state, name
+
+
+OPENERS = {**LEVELS, "info": lambda rig: open_row(rig, "info")}
+
+
+@pytest.mark.parametrize("tour", [False, True])
+@pytest.mark.parametrize("name", [n for n in OPENERS if n != "tapes"])
+def test_r7_a_track_or_the_show_that_ends_under_a_level_leaves_it_open(name, tour):
+    rig = twin("playing", True, tour=tour)
+    OPENERS[name](rig)
+    rig.commands()
+    posts = len(rig.renderer.requests())
+    rig.ctl.on_track(1)
+    rig.ctl.on_position(1.0, 200.0, rig.clock(), 1)
+    rig.after(1.0)
+    assert (rig.ctl.state, rig.ctl.track, len(rig.renderer.requests())) == (name, 1, posts)
+    rig.ctl.on_ended()
+    assert rig.ctl.state == name
+    commands = rig.commands()
+    if tour:
+        assert [c[0] for c in commands] == ["play"]  # the next show loads and the level stays
+    else:
+        assert (commands, rig.ctl.play_state) == ([], "ended")
+    rig.press("stop")
+    if name == "info":  # any control closes it, to Settings
+        rig.press("stop")
+    assert rig.ctl.state == ("playing" if tour and rig.ctl.loading is None else "paused")
+
+
+@pytest.mark.parametrize("control", ["play_pause", "ffwd", "rewind"])
+def test_r7_tapes_and_info_give_the_music_controls_nothing(control):
+    for name in ("tapes", "info"):
+        took = []
+        for paper in (False, True):
+            rig = twin("playing", paper)
+            OPENERS[name](rig)
+            rig.commands()
+            took.append((music(rig, control), rig.ctl.play_state))
+        assert took[0] == took[1] == (([], []), "play"), name
+
+
+@pytest.mark.parametrize("name", [n for n in OPENERS if n not in ("tapes", "info")])
+def test_r7_with_no_show_the_music_controls_do_nothing_on_a_level(name):
+    rig = twin("dial", True)
+    OPENERS[name](rig)
+    rig.commands()
+    for control in ("play_pause", "ffwd", "rewind"):
+        assert music(rig, control) == ([], []), control
+        assert rig.ctl.state == name
+
+
+# --- menu edges: the ends of the lists and rows that are muted -------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", list(LEVELS))
+def test_r4_both_ends_of_every_level_stop_the_knob(name):
+    """One end and the other, with a fast knob; nothing is posted past an end."""
+    rig = twin("playing", True)
+    LEVELS[name](rig)
+    ends = []
+    for direction in (-1, 1):
+        for _ in range(20):
+            rig.turn("day", direction=direction, steps=3)
+        rig.commands()
+        posts, shown = len(rig.renderer.requests()), seen(rig)
+        rig.turn("day", direction=direction, steps=3)
+        assert (len(rig.renderer.requests()), seen(rig)) == (posts, shown), direction
+        ends.append(rig.ctl.volume if name == "volume" else rig.last.data.sel)
+    last = 100 if name == "volume" else len(rig.last.data.rows) - 1
+    assert ends == [0, last]
+
+
+def test_r4_favorites_with_nothing_to_list_is_only_back():
+    rig = twin("dial", True, rows=())
+    rig.go_to(EMPTY_ISO)
+    open_row(rig, "favorites")
+    assert [r.name for r in rig.last.data.rows] == ["Back"]
+    rig.turn("day")
+    rig.turn("day", direction=-1)
+    rig.press("select")
+    assert (rig.ctl.state, row_under_cursor(rig)) == ("menu", "Favorites")
+
+
+@pytest.mark.parametrize("row", ["Tapes", "This day"])
+def test_r4_a_row_that_becomes_muted_under_the_cursor_does_nothing_and_is_left_by_the_knob(row):
+    today = [SHOW_DAY]
+    rig = twin("playing", True, today=lambda: today[0])
+    rig.press("month")
+    at = TOP.index(row)
+    for _ in range(at):
+        rig.turn("day")
+    assert (rig.ctl.menus.at("menu"), row_under_cursor(rig)) == (at, row)
+    if row == "Tapes":
+        rig.ctl.tape = dataclasses.replace(rig.ctl.tape, foreign=True)  # a tour went on to a band not chosen
+    else:
+        today[0] = datetime.date(2026, 12, 23)  # midnight: a day without a show
+    assert rig.ctl._level_rows("menu")[at].kind == "muted"
+    rig.commands()
+    rig.press("select")
+    assert (rig.ctl.state, rig.commands()) == ("menu", [])
+    for direction, to in ((1, at + 1), (-1, at - 1)):
+        rig.ctl.menus.sel["menu"] = at
+        rig.turn("day", direction=direction)
+        assert (rig.ctl.menus.at("menu"), rig.last.data.sel) == (to, to)
