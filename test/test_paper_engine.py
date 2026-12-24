@@ -11,6 +11,9 @@ import logging
 import os
 import subprocess
 import sys
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +22,7 @@ from PIL import Image
 
 from timemachine.ui import anim, screens, viz
 from timemachine.ui import display as display_mod
+from timemachine.ui import push
 from timemachine.ui import render as render_mod
 from timemachine.ui import settings as settings_mod
 from timemachine.ui import theme
@@ -36,6 +40,17 @@ MIN_ADVANCE = 1e-6  # a delay of 0 must still move the clock, or a stepped run c
 
 
 # --- harness ----------------------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def no_ui_thread_left():
+    """A thread of the UI that outlives its test would draw or send into the next one."""
+    before = set(threading.enumerate())
+    yield
+    left = [t for t in threading.enumerate() if t not in before and t.name.startswith("ui-")]
+    for thread in left:
+        thread.join(2.0)
+    assert not [t.name for t in left if t.is_alive()]
 
 
 def load_file(path, name):
@@ -1089,3 +1104,641 @@ def test_r15_a_renderer_with_other_steps_runs_at_them():
     renderer = Faster(display, fps_cap=30)
     fed(renderer._tiers, 0.061, 3.0)
     assert renderer._fps() == 10
+
+
+# --- the sending thread -------------------------------------------------------------------------------------
+
+LIMIT = 5.0  # seconds a test waits at most for what another thread does; it ends as soon as that happens
+
+
+def picture(number):
+    """A whole picture that can be told apart from the others by its number."""
+    return np.full((128, 160), number, ">u2")
+
+
+def wait_until(done):
+    end = time.monotonic() + LIMIT
+    while not done():
+        assert time.monotonic() < end, "waited too long"
+        time.sleep(0.002)
+
+
+def run_rounds(clock, round_, seconds):
+    """Every round of a Pusher that falls due in the next `seconds` of the fake clock."""
+    end = clock.now + seconds
+    while True:
+        delay = round_()
+        if delay is None or clock.now + delay >= end:
+            break
+        clock.advance(max(delay, MIN_ADVANCE))
+    clock.now = end
+
+
+class SendDisplay:
+    """The calls `ui-push` makes, in order, with pictures by their number.
+
+    `refused` holds the numbers the panel does not take. `faults[name]` holds the errors the next calls of that
+    name raise, one each. `check` is run inside every call.
+    """
+
+    def __init__(self):
+        self.log, self.threads = [], set()
+        self.refused, self.faults, self.gates = set(), {}, {}
+        self.check = lambda: None
+
+    def _call(self, name, *args):
+        self.check()
+        self.threads.add(threading.current_thread().name)
+        if name != "tick":
+            self.log.append((name, *args))
+        if self.faults.get(name):
+            raise self.faults[name].pop(0)
+
+    def push(self, data, x, y, w, h):
+        assert (x, y, w, h) == (0, 0, 160, 128)
+        number = int(data[0, 0])
+        gate = self.gates.pop(number, None)
+        if gate is not None:
+            entered, release = gate
+            entered.set()
+            assert release.wait(LIMIT)
+        self._call("push", number)
+        return number not in self.refused
+
+    def fade(self, to, seconds):
+        self._call("fade", to)
+
+    def tick(self):
+        self._call("tick")
+        return None
+
+    @property
+    def pushes(self):
+        return [entry[1] for entry in self.log if entry[0] == "push"]
+
+    @property
+    def fades(self):
+        return [entry[1] for entry in self.log if entry[0] == "fade"]
+
+    @contextmanager
+    def holding(self, number):
+        """The panel keeps picture `number` in its push until the event is set, at the latest at the end."""
+        entered, release = self.gates[number] = threading.Event(), threading.Event()
+        try:
+            yield entered, release
+        finally:
+            release.set()
+
+
+class Sending:
+    """A Pusher that is not started, on a fake clock unless another is given: `send` sends at once."""
+
+    def __init__(self, clock=None):
+        self.clock = clock or FakeClock(T0)
+        self.display = SendDisplay()
+        self.results, self.shown = [], []
+        self.pusher = push.Pusher(self.display, self.clock, lambda *result: self.results.append(result), self.shown.append)
+
+    def run(self, seconds):
+        run_rounds(self.clock, self.pusher.round, seconds)
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """A started Pusher on the real clock. A wait in `send` that has to run out is short."""
+    monkeypatch.setattr(push, "SEND_WAIT", 0.01)
+    sending = Sending(clock=time.monotonic)
+    sending.pusher.start()
+    try:
+        yield sending
+    finally:
+        for _, release in sending.display.gates.values():
+            release.set()
+        sending.pusher.finish()
+        assert sending.pusher.join(LIMIT)
+
+
+def on_a_thread(call):
+    """(thread, results): `call` running on a thread of its own, its result appended when it returns."""
+    results = []
+    thread = threading.Thread(target=lambda: results.append(call()), daemon=True)
+    thread.start()
+    return thread, results
+
+
+def marks(*requests):
+    return [push.Mark(request) for request in requests]
+
+
+def test_r4_send_waits_at_most_a_second():
+    assert push.SEND_WAIT == 1.0
+
+
+def test_r4_not_started_send_sends_at_once_on_the_calling_thread():
+    s = Sending()
+    s.pusher.send(picture(1))
+    s.pusher.send(picture(2))
+    assert s.display.pushes == [1, 2]
+    assert s.display.threads == {threading.current_thread().name}
+
+
+def test_r4_send_waits_while_a_picture_is_in_hand(started, monkeypatch):
+    monkeypatch.setattr(push, "SEND_WAIT", LIMIT)
+    with started.display.holding(1) as (entered, release):
+        started.pusher.send(picture(1))  # the place is free: it returns at once
+        assert entered.wait(LIMIT)
+        thread, returned = on_a_thread(lambda: started.pusher.send(picture(2)))
+        thread.join(0.05)
+        assert thread.is_alive()
+        release.set()
+        thread.join(LIMIT)
+        assert returned
+    wait_until(lambda: started.display.pushes == [1, 2])
+
+
+def test_r4_after_the_wait_the_newest_picture_takes_the_place(started):
+    with started.display.holding(1) as (entered, release):
+        started.pusher.send(picture(1))
+        assert entered.wait(LIMIT)
+        for number in (2, 3, 4):
+            started.pusher.send(picture(number))
+        release.set()
+        wait_until(lambda: 4 in started.display.pushes)
+    started.pusher.finish()
+    assert started.pusher.join(LIMIT)
+    assert started.display.pushes == [1, 4]
+
+
+@pytest.mark.parametrize("second, told", (
+    ("same, not its own frame", ["A"]), ("other request", []), ("no request", []),
+))
+def test_r4_a_replaced_pictures_mark_passes_on_only_to_the_same_request(started, second, told):
+    a, b = marks("A", "B")
+    show = {"same, not its own frame": (a, False), "other request": (b, False), "no request": None}[second]
+    with started.display.holding(1) as (entered, release):
+        started.pusher.send(picture(1))
+        assert entered.wait(LIMIT)
+        started.pusher.send(picture(2), show=(a, True))
+        started.pusher.send(picture(3), show=show)
+        release.set()
+        wait_until(lambda: started.display.pushes == [1, 3])
+    started.pusher.finish()
+    assert started.pusher.join(LIMIT)
+    assert started.shown == told
+
+
+def test_r5_only_ui_push_calls_the_display_once_started(started, monkeypatch):
+    monkeypatch.setattr(push, "RESEND_EVERY", 0.02)
+    started.display.refused = {2}
+    started.pusher.send(picture(1), light=0.4)
+    started.pusher.send(picture(2))
+    wait_until(lambda: started.display.pushes.count(2) >= 2)
+    started.pusher.fade(0.0, 0.6)
+    started.pusher.drop_resend()
+    started.pusher.send(picture(3))
+    started.pusher.finish()
+    assert started.pusher.join(LIMIT)
+    assert started.display.threads == {"ui-push"} and started.display.fades == [1.0, 0.0]
+
+
+def test_r5_the_thread_sleeps_until_there_is_work():
+    s = Sending(clock=time.monotonic)
+    rounds, real_round = [], s.pusher.round
+    s.pusher.round = lambda: rounds.append(1) or real_round()
+    s.pusher.start()
+    try:
+        s.pusher.send(picture(1))
+        wait_until(lambda: s.display.pushes == [1])
+        time.sleep(0.02)
+        seen = len(rounds)
+        time.sleep(0.05)
+        assert len(rounds) == seen
+    finally:
+        s.pusher.finish()
+        assert s.pusher.join(LIMIT)
+
+
+def test_r6_a_result_carries_the_data_and_the_times_of_the_push():
+    s = Sending()
+    s.display.check = lambda: s.clock.advance(0.011)
+    s.pusher.send(picture(1), meta="first")
+    s.pusher.send(picture(2))  # nothing was handed over with it: nothing is reported
+    (meta, ok, begun, ended), = s.results
+    assert (meta, ok) == ("first", True) and ended - begun == pytest.approx(0.011)
+
+
+def test_r7_a_failed_push_is_sent_again_a_second_later_until_it_goes_through():
+    s = Sending()
+    s.display.refused = {1}
+    s.pusher.send(picture(1), meta="m")
+    s.run(0.99)
+    assert s.display.pushes == [1]
+    s.display.refused = set()
+    s.run(5.0)
+    assert s.display.pushes == [1, 1]
+    assert [result[:2] for result in s.results] == [("m", False)]  # a resend is not a frame of its own
+
+
+def test_r7_while_the_panel_takes_nothing_it_is_tried_once_a_second():
+    s = Sending()
+    s.display.refused = {1}
+    s.pusher.send(picture(1))
+    s.run(5.0)
+    assert len(s.display.pushes) in (5, 6)
+
+
+def test_r7_a_newer_picture_goes_at_once_and_the_older_is_not_sent_again():
+    s = Sending()
+    s.display.refused = {1}
+    s.pusher.send(picture(1))
+    s.run(0.5)
+    s.pusher.send(picture(2))
+    s.run(5.0)
+    assert s.display.pushes == [1, 2]
+
+
+def test_r7_the_success_of_an_older_picture_does_not_cancel_the_failure_of_a_newer_one(started, monkeypatch):
+    monkeypatch.setattr(push, "RESEND_EVERY", 0.02)
+    started.display.refused = {2}
+    with started.display.holding(1) as (entered, release):
+        started.pusher.send(picture(1))
+        assert entered.wait(LIMIT)
+        started.pusher.send(picture(2))
+        release.set()
+        wait_until(lambda: started.display.pushes.count(2) >= 3)
+    assert started.display.pushes[0] == 1 and set(started.display.pushes[1:]) == {2}
+
+
+def test_r7_after_drop_resend_nothing_handed_over_before_is_tried_again():
+    s = Sending()
+    s.display.refused = {1, 2}
+    s.pusher.send(picture(1))
+    s.pusher.drop_resend()
+    s.run(3.0)
+    assert s.display.pushes == [1]
+    s.pusher.send(picture(2))  # handed over afterwards: sent again like any other
+    s.run(1.5)
+    assert s.display.pushes == [1, 2, 2]
+
+
+def test_r7_drop_resend_with_a_push_in_hand(started, monkeypatch):
+    monkeypatch.setattr(push, "RESEND_EVERY", 0.01)
+    started.display.refused = {1}
+    with started.display.holding(1) as (entered, release):
+        started.pusher.send(picture(1))
+        assert entered.wait(LIMIT)
+        started.pusher.drop_resend()
+        release.set()
+        wait_until(lambda: started.display.pushes == [1])
+    time.sleep(0.03)  # several times the pause before a resend
+    assert started.display.pushes == [1]
+
+
+def test_r8_the_light_comes_up_after_the_picture():
+    s = Sending()
+    s.pusher.send(picture(1), light=0.4)
+    assert s.display.log == [("push", 1), ("fade", 1.0)]
+
+
+def test_r8_a_wake_whose_picture_fails_twice_lights_up_when_it_is_there():
+    s = Sending()
+    s.pusher.fade(0.0, 0.6)
+    s.run(1.0)
+    s.display.refused = {1}
+    s.pusher.send(picture(1), light=0.3)
+    s.run(1.5)
+    assert s.display.fades == [0.0] and s.display.pushes == [1, 1]
+    s.display.refused = set()
+    s.run(2.0)
+    assert s.display.log[-2:] == [("push", 1), ("fade", 1.0)]
+
+
+def test_r8_a_fade_out_waits_for_the_pictures_before_it_to_be_tried(started):
+    started.display.refused = {2}  # tried is enough: it need not get there
+    with started.display.holding(1) as (entered, release):
+        started.pusher.send(picture(1))
+        assert entered.wait(LIMIT)
+        started.pusher.send(picture(2))  # waits in the place while picture 1 is in hand
+        started.pusher.fade(0.0, 0.6)
+        release.set()
+        wait_until(lambda: started.display.fades)
+    assert started.display.log[:3] == [("push", 1), ("push", 2), ("fade", 0.0)]
+
+
+def test_r8_a_fade_out_asked_before_a_picture_goes_before_it():
+    s = Sending()
+    s.pusher.fade(0.0, 0.6)
+    s.pusher.send(picture(1))
+    assert s.display.log == [("fade", 0.0), ("push", 1)]
+
+
+def test_r8_a_sleep_during_the_wakes_push_cancels_its_fade_up(started):
+    with started.display.holding(1) as (entered, release):
+        started.pusher.send(picture(1), light=0.3)
+        assert entered.wait(LIMIT)
+        started.pusher.fade(0.0, 0.6)
+        release.set()
+        wait_until(lambda: started.display.fades)
+    started.pusher.finish()
+    assert started.pusher.join(LIMIT)
+    assert started.display.fades == [0.0]
+
+
+def test_r8_a_wake_during_the_fade_out_fades_up_after_its_picture():
+    s = Sending()
+    s.pusher.send(picture(1))
+    s.pusher.fade(0.0, 0.6)
+    s.run(0.2)
+    s.pusher.send(picture(2), light=0.3)
+    s.run(2.0)
+    assert s.display.log == [("push", 1), ("fade", 0.0), ("push", 2), ("fade", 1.0)]
+
+
+def test_r8_a_fade_up_by_itself_waits_only_for_a_picture_that_is_still_coming():
+    s = Sending()
+    s.pusher.send(picture(1))
+    s.pusher.fade(1.0, 0.3)
+    s.run(0.1)
+    assert s.display.fades == [1.0]
+    s.display.refused = {2}
+    s.pusher.send(picture(2))
+    s.pusher.fade(1.0, 0.3)
+    s.run(0.5)
+    assert s.display.fades == [1.0]
+    s.pusher.drop_resend()  # what it waits for is not sent again: the panel keeps picture 1
+    s.run(0.1)
+    assert s.display.fades == [1.0, 1.0]
+
+
+def test_r8_the_fade_up_of_a_picture_still_waits_when_its_resend_is_dropped():
+    s = Sending()
+    s.display.refused = {1}
+    s.pusher.send(picture(1), light=0.3)
+    s.pusher.drop_resend()
+    s.run(5.0)
+    assert s.display.fades == []
+    s.pusher.send(picture(2))
+    assert s.display.fades == [1.0]
+
+
+def test_r8_the_real_light_goes_up_and_out_by_the_ticks():
+    stepped = Stepped(render_mod.Renderer, 90)  # for its Display, panel and light only
+    pusher = push.Pusher(stepped.display, stepped.clock, None, None)
+    pusher.send(picture(1), light=0.4)
+    run_rounds(stepped.clock, pusher.round, 1.0)
+    assert stepped.light.value == pytest.approx(0.8)
+    assert all(blocks == 1 for _, blocks, value in stepped.light.trace if value)
+    pusher.fade(0.0, 0.6)
+    run_rounds(stepped.clock, pusher.round, 1.0)
+    assert stepped.light.value == 0
+
+
+def test_r9_on_shown_comes_after_the_push(started):
+    (a,) = marks("A")
+    with started.display.holding(1) as (entered, release):
+        started.pusher.send(picture(1), show=(a, True))
+        assert entered.wait(LIMIT)
+        assert started.shown == []
+        release.set()
+        wait_until(lambda: started.shown == ["A"])
+
+
+def test_r9_once_for_each_posting_and_only_for_its_own_frames():
+    s = Sending()
+    request = object()
+    first, second = marks(request, request)
+    s.pusher.send(picture(1))  # a blend
+    s.pusher.send(picture(2), show=(first, False))  # a hold bar, or a frame drawn asleep
+    assert s.shown == []
+    s.pusher.send(picture(3), show=(first, True))
+    s.pusher.send(picture(4), show=(first, True))
+    s.pusher.send(picture(5), show=(second, True))
+    assert s.shown == [request, request]
+
+
+def test_r9_a_resend_is_not_reported_but_the_next_frame_is():
+    s = Sending()
+    (a,) = marks("A")
+    s.display.refused = {1}
+    s.pusher.send(picture(1), show=(a, True))
+    s.display.refused = set()
+    s.run(2.0)
+    assert s.display.pushes == [1, 1] and s.shown == []
+    s.pusher.send(picture(2), show=(a, True))
+    assert s.shown == ["A"]
+
+
+@pytest.mark.parametrize("which", ("on_shown", "on_result"))
+def test_r9_a_callback_that_raises_is_logged_and_the_thread_goes_on(started, caplog, which):
+    def broken(*args):
+        raise RuntimeError("callback")
+
+    setattr(started.pusher, f"_{which}", broken)
+    (a,) = marks("A")
+    started.pusher.send(picture(1), show=(a, True), meta="m")
+    started.pusher.send(picture(2))
+    wait_until(lambda: started.display.pushes == [1, 2])
+    assert [r.exc_info[0] for r in caplog.records] == [RuntimeError]
+
+
+def test_r9_no_lock_is_held_during_a_display_call_or_a_callback(started):
+    held = []
+
+    def look(*args):
+        held.append(started.pusher._cond._is_owned())
+
+    started.display.check = started.pusher._on_shown = started.pusher._on_result = look
+    (a,) = marks("A")
+    started.pusher.send(picture(1), light=0.4, show=(a, True), meta="m")
+    started.pusher.finish()
+    assert started.pusher.join(LIMIT)
+    assert len(held) >= 5 and not any(held)
+
+
+def test_r9_calls_from_on_shown_neither_wait_for_the_thread_nor_lose_a_picture(started, monkeypatch):
+    monkeypatch.setattr(push, "SEND_WAIT", 3 * LIMIT)  # a call that waited for its own thread would time the test out
+    answers = []
+
+    def shown(request):
+        pusher = started.pusher
+        answers.append((pusher.join(LIMIT), pusher.reached()))
+        pusher.send(picture(2))
+        pusher.fade(0.0, 0.6)
+        pusher.drop_resend()
+        pusher.finish()
+
+    started.pusher._on_shown = shown
+    (a,) = marks("A")
+    started.pusher.send(picture(1), show=(a, True))
+    wait_until(lambda: answers)
+    assert started.pusher.join(LIMIT)
+    assert answers == [(False, True)] and started.display.pushes == [1, 2] and started.display.fades == [0.0]
+
+
+def test_r9_not_started_a_send_from_on_shown_follows_its_picture():
+    s = Sending()
+    s.pusher._on_shown = lambda request: s.pusher.send(picture(2)) or s.shown.append(request)
+    (a,) = marks("A")
+    s.pusher.send(picture(1), show=(a, True))
+    assert s.display.pushes == [1, 2] and s.shown == ["A"]
+
+
+def test_r10_a_refused_picture_is_replaced_by_instead_at_once():
+    s = Sending()
+    s.display.refused = {1}
+    assert not s.pusher.reached()
+    s.pusher.send(picture(1), light=0.4, instead=picture(2))
+    assert s.display.log == [("push", 1), ("push", 2), ("fade", 1.0)]
+    assert s.pusher.reached()
+    s.run(5.0)
+    assert s.display.pushes == [1, 2]
+
+
+def test_r10_instead_is_tried_also_when_the_push_raises():
+    s = Sending()
+    s.display.faults["push"] = [RuntimeError("push")]
+    s.pusher.send(picture(1), instead=picture(2))
+    s.run(5.0)
+    assert s.display.pushes == [1, 2] and s.pusher.reached()
+
+
+def test_r10_both_refused_are_both_tried_each_second_the_first_one_first():
+    s = Sending()
+    s.display.refused = {1, 2}
+    s.pusher.send(picture(1), light=0.4, instead=picture(2))
+    s.run(1.5)
+    assert s.display.pushes == [1, 2, 1, 2] and s.display.fades == [] and not s.pusher.reached()
+    s.display.refused = {2}
+    s.run(5.0)
+    assert s.display.pushes == [1, 2, 1, 2, 1] and s.display.fades == [1.0]
+
+
+@pytest.mark.parametrize("taken", (True, False), ids=("taken", "refused"))
+def test_r10_reached_waits_for_the_picture_in_hand(started, monkeypatch, taken):
+    monkeypatch.setattr(push, "SEND_WAIT", 3 * LIMIT)  # it must end with the push, not with its own limit
+    started.display.refused = set() if taken else {1}
+    with started.display.holding(1) as (entered, release):
+        started.pusher.send(picture(1))
+        assert entered.wait(LIMIT)
+        thread, answer = on_a_thread(started.pusher.reached)
+        thread.join(0.05)
+        assert thread.is_alive()
+        release.set()
+        thread.join(LIMIT)
+        assert answer == [taken]
+
+
+def test_r12_finish_sends_what_is_in_the_place_and_ends(started):
+    with started.display.holding(1) as (entered, release):
+        started.pusher.send(picture(1))
+        assert entered.wait(LIMIT)
+        started.pusher.send(picture(2))
+        started.pusher.finish()
+        release.set()
+        assert started.pusher.join(LIMIT)
+    started.pusher.send(picture(3))
+    assert started.display.pushes == [1, 2]
+
+
+def test_r12_finish_does_not_wait_to_send_a_refused_picture_again(started, monkeypatch):
+    monkeypatch.setattr(push, "RESEND_EVERY", 3 * LIMIT)
+    started.display.refused = {1}
+    started.pusher.send(picture(1))
+    wait_until(lambda: started.display.pushes == [1])
+    started.pusher.finish()
+    assert started.pusher.join(LIMIT)
+    assert started.display.pushes == [1]
+
+
+def test_r12_finish_before_start_and_twice():
+    s = Sending()
+    assert s.pusher.join(0)
+    s.pusher.finish()
+    s.pusher.finish()
+    s.pusher.start()
+    s.pusher.send(picture(1))
+    assert s.pusher.join(0) and s.display.log == []
+    assert not [t for t in threading.enumerate() if t.name == "ui-push"]
+
+
+def test_r12_start_twice_makes_one_thread(started):
+    started.pusher.start()
+    assert [t.name for t in threading.enumerate()].count("ui-push") == 1
+
+
+def test_r13_a_stuck_panel_holds_nobody(started):
+    with started.display.holding(1) as (entered, release):
+        started.pusher.send(picture(1))
+        assert entered.wait(LIMIT)
+        started.pusher.send(picture(2))  # returns when its wait is over
+        started.pusher.fade(0.0, 0.6)
+        assert not started.pusher.reached()
+        started.pusher.finish()
+        begun = time.monotonic()
+        assert not started.pusher.join(0.1)
+        assert time.monotonic() - begun < 0.1 + 0.2
+        release.set()
+        assert started.pusher.join(LIMIT)
+    assert started.display.pushes == [1, 2]
+
+
+@pytest.mark.parametrize("call", ("push", "fade", "tick"))
+def test_r13_an_error_from_the_display_is_logged_and_the_thread_goes_on(started, caplog, monkeypatch, call):
+    monkeypatch.setattr(push, "RESEND_EVERY", 0.02)
+    monkeypatch.setattr(push, "ERROR_PAUSE", 0.02)
+    started.display.faults[call] = [RuntimeError(call)]
+    started.pusher.send(picture(1), light=0.4)
+    fades = 2 if call == "fade" else 1
+    wait_until(lambda: started.pusher.reached() and started.display.fades.count(1.0) == fades)
+    started.pusher.send(picture(2))
+    wait_until(lambda: started.display.pushes[-1] == 2)
+    assert [r.exc_info[0] for r in caplog.records] == [RuntimeError]
+
+
+@pytest.mark.parametrize("call", ("fade", "tick"))
+def test_r13_an_error_from_the_light_pauses_the_light_for_a_second(call):
+    s = Sending()
+    s.display.faults[call] = [RuntimeError(call)]
+    calls = []
+    s.display.check = lambda: calls.append(s.clock.now)
+    s.pusher.fade(0.0, 0.6)
+    assert s.pusher.round() == pytest.approx(1.0)
+    before = len(calls)
+    s.clock.advance(0.9)
+    s.pusher.send(picture(1))  # pictures go on while the light rests
+    assert s.display.pushes == [1] and len(calls) == before + 1
+    s.clock.advance(0.2)
+    assert s.pusher.round() is None
+    assert len(calls) > before + 1
+    assert s.display.fades == ([0.0, 0.0] if call == "fade" else [0.0])
+
+
+def test_r13_a_newer_wish_replaces_the_one_that_failed():
+    s = Sending()
+    s.display.faults["fade"] = [RuntimeError("fade")]
+    s.pusher.fade(1.0, 0.3)
+    s.pusher.round()
+    s.pusher.fade(0.0, 0.6)
+    s.run(3.0)
+    assert s.display.fades == [1.0, 0.0]
+
+
+def test_r13_an_unexpected_error_in_a_round_does_not_end_the_thread(caplog, monkeypatch):
+    monkeypatch.setattr(push, "ERROR_PAUSE", 0.02)
+    s = Sending(clock=time.monotonic)
+    errors, real_round = [RuntimeError("round")], s.pusher.round
+
+    def breaking():
+        if errors:
+            raise errors.pop()
+        return real_round()
+
+    s.pusher.round = breaking
+    s.pusher.start()
+    try:
+        s.pusher.send(picture(1))
+        wait_until(lambda: s.display.pushes == [1])
+    finally:
+        s.pusher.finish()
+        assert s.pusher.join(LIMIT)
+    assert [r.exc_info[0] for r in caplog.records] == [RuntimeError]
