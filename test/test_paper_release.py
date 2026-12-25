@@ -4,6 +4,7 @@ A test is named `test_r<n>_...`. The clock is made up. What an import or a font 
 seen in a fresh interpreter only, because a module once loaded stays; those starts are shared.
 """
 import dataclasses
+import datetime
 import json
 import logging
 import subprocess
@@ -13,12 +14,15 @@ import threading
 import pytest
 
 from timemachine.ui import app as app_mod
-from timemachine.ui import paper, scenes
+from timemachine.ui import paper, scenes, states
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.papermoon import core, motion
 
 from .test_paper_engine import (ROOT, START_PROBE, FakeRestart, MainRun, loaded_with_log, look_tool,  # noqa: F401
                                 no_ui_thread_left, process_state, ui_json)
+from .test_show_end import FIRST, slow_rig
+from .test_this_day import rig_playing, to_dial_running
+from .ui_fakes import MENU_TWO, MenuRig
 
 REFUSED = "paper: cannot start, today's look instead: "
 PICTURE_BYTES = 160 * 128 * 2
@@ -421,3 +425,198 @@ def test_r8_the_trial_adds_at_most_half_a_second(tmp_path):
         assert started
         took.append(seconds)
     assert min(took) <= 0.5, took
+
+
+# --- a slow show: 60 s -----------------------------------------------------------------------------------
+
+LOOKS = pytest.mark.parametrize("in_paper", (False, True), ids=("now", "paper"))
+OTHER = "1969-03-12"  # a date of the rig with one tape
+
+
+def screen_on(in_paper, playing=False):
+    """A controller on the Dial at the date with two tapes, or on Playing its first tape."""
+    rig = MenuRig({"paper": in_paper}).dial()
+    rig.go_to(MENU_TWO)
+    if playing:
+        rig.start_show(MENU_TWO)
+    rig.commands()
+    return rig
+
+
+def sound(rig, want):
+    """The player's answer to the load `want`: its sound has come, and the call returns."""
+    rig.ctl.on_playing(states.Tape("GratefulDead", datetime.date.fromisoformat(want.iso), shownum=want.shownum,
+                                   index=want.tape or 0, titles=("One", "Two")))
+    rig.ctl.call_done("play")
+
+
+def message_up(rig):
+    return "CantPlay" in [request.name for request in rig.renderer.requests()]
+
+
+def pick_show(rig):
+    rig.press("select")
+
+
+def pick_random(rig):
+    rig.hold("play_pause")
+
+
+def pick_tape(rig):
+    rig.hold("select")
+    rig.turn("day", 1)
+    rig.press("select")
+
+
+@LOOKS
+@pytest.mark.parametrize("pick", (pick_show, pick_random, pick_tape))
+def test_r9_a_chosen_show_has_60_s_and_sound_after_the_message_still_plays(in_paper, pick):
+    for seconds in (14, 16, 25, 59, 61):
+        rig = screen_on(in_paper)
+        pick(rig)
+        want = rig.ctl.loading
+        assert rig.ctl.state == "travel" and not want.quiet
+        rig.after(min(seconds, 59.9))
+        assert rig.ctl.state == "travel" and not message_up(rig)
+        if seconds > 60:
+            rig.after(60 - 59.9)
+            assert rig.ctl.state == "cantplay" and message_up(rig)
+            rig.after(seconds - 60)
+        sound(rig, want)
+        assert rig.ctl.play_state == "play" and rig.ctl.tape.date.isoformat() == want.iso
+        assert rig.ctl.state == ("cantplay" if seconds > 60 else "playing")
+        assert message_up(rig) == (seconds > 60)
+
+
+@LOOKS
+def test_r9_the_next_show_of_tour_mode_has_60_s_too(in_paper):
+    for seconds in (14, 16, 25, 59, 61):
+        rig = rig_playing(extra={"paper": in_paper})
+        rig.press("month")  # a menu is up when the show ends: the next one loads quietly
+        rig.ctl.on_ended()
+        want = rig.ctl.loading
+        assert want.quiet
+        rig.commands()
+        rig.after(seconds)
+        given_up = seconds > 60
+        assert (rig.ctl.loading is None) == given_up
+        assert (("stop",) in rig.commands()) == given_up
+        sound(rig, want)
+        assert (rig.ctl.tape.date.isoformat() == want.iso) == (not given_up) and not message_up(rig)
+
+
+@pytest.mark.parametrize("look", ("now", "paper"))
+def test_r9_through_the_app_sound_that_is_59_or_61_s_late_still_plays(tmp_path, look):
+    for seconds in (59, 61):
+        folder = tmp_path / str(seconds)
+        folder.mkdir()
+        rig = slow_rig(folder, float(seconds), look=look)
+        start = rig.app.clock()
+        rig.select(FIRST)
+        rig.app.clock.advance(min(seconds, 60) - (rig.app.clock() - start))
+        rig.app.tick()
+        assert rig.ctl.state == ("cantplay" if seconds > 60 else "travel")
+        rig.app.clock.advance(start + seconds - rig.app.clock())
+        rig.read()
+        assert rig.ctl.state == ("cantplay" if seconds > 60 else "playing")
+        assert rig.ctl.play_state == "play" and rig.ctl.tape.date.isoformat() == FIRST
+
+
+# --- a slow show: the Dial during the load ----------------------------------------------------------------
+
+
+def dial_during_a_load(in_paper):
+    """An earlier show plays, another is chosen, and a knob is turned 5 s into its load."""
+    rig = screen_on(in_paper, playing=True)
+    rig.turn("day", 1)
+    rig.go_to(OTHER)
+    rig.press("select")
+    assert rig.ctl.state == "travel"
+    rig.after(5)
+    rig.turn("day", 1)
+    rig.commands()
+    return rig
+
+
+def stays_on_the_dial(rig, *seconds):
+    """The Dial is still up at each of these times after the show was chosen, counted from the knob turn at 5 s."""
+    passed = 5.0
+    for at in seconds:
+        rig.after(at - passed)
+        passed = at
+        assert rig.ctl.state == "dial" and rig.ctl.loading is not None, at
+
+
+def sent(rig):
+    return [command for command in rig.commands() if command != ("save",)]
+
+
+@LOOKS
+def test_r10_the_dial_stays_while_the_show_loads_and_its_sound_brings_it(in_paper):
+    rig = dial_during_a_load(in_paper)
+    want = rig.ctl.loading
+    stays_on_the_dial(rig, 36, 50)
+    sound(rig, want)
+    rig.after(0.25)
+    assert rig.ctl.state == "playing" and rig.ctl.tape.date.isoformat() == OTHER and not message_up(rig)
+
+
+@LOOKS
+def test_r10_at_60_s_a_play_still_pending_is_stopped_and_the_dial_stays(in_paper):
+    rig = dial_during_a_load(in_paper)
+    stays_on_the_dial(rig, 36, 59)
+    rig.after(1)
+    assert rig.ctl.loading is None and rig.ctl.play_state == "stop" and sent(rig) == [("cancel_play",), ("stop",)]
+    rig.after(40)
+    assert rig.ctl.state == "dial" and rig.ctl.play_state == "stop"
+
+
+@LOOKS
+def test_r10_at_60_s_after_a_play_that_failed_the_earlier_show_comes_back(in_paper):
+    rig = dial_during_a_load(in_paper)
+    rig.after(5)
+    rig.ctl.on_player_error()  # the Dial shows nothing of it
+    rig.ctl.call_done("play")
+    stays_on_the_dial(rig, 36 - 5, 59 - 5)  # this rig is 5 s further on than `stays_on_the_dial` counts from
+    rig.after(1)
+    assert rig.ctl.loading is None and rig.ctl.play_state == "play" and sent(rig) == [("cancel_play",)]
+    rig.after(0.25)
+    assert rig.ctl.state == "playing" and rig.ctl.tape.date.isoformat() == MENU_TWO
+
+
+@LOOKS
+@pytest.mark.parametrize("opened", ("menu", "tapes"))
+def test_r10_a_menu_and_the_tape_list_close_to_the_dial_and_the_load_ends_as_on_it(in_paper, opened):
+    rig = dial_during_a_load(in_paper)
+    rig.go_to(MENU_TWO)  # the date that has a tape list
+    if opened == "menu":
+        rig.press("month")
+    else:
+        rig.hold("select")
+    assert rig.ctl.state == opened
+    rig.after(30)
+    assert rig.ctl.state == "dial" and rig.ctl.loading is not None
+    rig.after(24)  # 59 s
+    assert rig.ctl.state == "dial" and rig.ctl.loading is not None
+    rig.commands()
+    rig.after(1)
+    assert rig.ctl.state == "dial" and rig.ctl.loading is None and sent(rig) == [("cancel_play",), ("stop",)]
+
+
+@LOOKS
+def test_r10_without_a_chosen_load_the_dial_returns_after_30_s(in_paper):
+    rig = screen_on(in_paper, playing=True)
+    rig.turn("day", 1)
+    rig.after(29.9)
+    assert rig.ctl.state == "dial"
+    rig.after(0.2)
+    assert rig.ctl.state == "playing"
+
+
+def test_r10_with_a_quiet_load_the_dial_returns_after_30_s():
+    rig = to_dial_running(rig_playing())
+    rig.ctl.on_ended()
+    rig.ctl.play_state = "play"  # as `to_dial_running` forges it: an ended show has nothing to return to
+    assert rig.ctl.loading.quiet
+    rig.after(30)
+    assert rig.ctl.state == "playing" and rig.ctl.loading is not None

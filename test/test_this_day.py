@@ -919,7 +919,7 @@ class TestQuietTour:
         {"error": rig.ctl.on_player_error, "no_wifi": rig.ctl.on_no_wifi,
          "timeout": lambda: rig.after(states.NO_AUDIO)}[how]()
         assert rig.ctl.loading is None and rig.ctl.state == "menu" and rig.ctl.play_state == "ended"
-        # the 20 s of the timeout case also run the periodic autosave, which is not the give-up's
+        # the 60 s of the timeout case also run the periodic autosave, which is not the give-up's
         assert [c for c in rig.commands() if c != ("save",)] == [("cancel_play",)] + ([("stop",)] if inflight else [])
         assert len(rig.renderer.posts) == posted
         land(rig, "1969-03-12")  # a late start of the dropped load
@@ -937,7 +937,7 @@ class TestQuietTour:
         {"error": rig.ctl.on_player_error, "no_wifi": rig.ctl.on_no_wifi,
          "timeout": lambda: rig.after(states.NO_AUDIO)}[how]()
         assert rig.ctl.loading is None and rig.ctl.state == "dial" and rig.ctl.play_state == "ended"
-        # the 20 s of the timeout case also run the periodic autosave, which is not the give-up's
+        # the 60 s of the timeout case also run the periodic autosave, which is not the give-up's
         assert [c for c in rig.commands() if c != ("save",)] == [("cancel_play",)] + ([("stop",)] if inflight else [])
         assert len(rig.renderer.posts) > posted  # the Dial shows the load is over
         land(rig, "1969-03-12")

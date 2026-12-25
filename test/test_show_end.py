@@ -828,11 +828,11 @@ def test_a_load_that_is_slow_posts_no_position(tmp_path):
     assert rig.count("position") == 1
 
 
-def test_a_load_that_never_starts_gives_couldnt_play_at_20_seconds_and_the_queue_runs(tmp_path):
+def test_a_load_that_never_starts_gives_couldnt_play_at_60_seconds_and_the_queue_runs(tmp_path):
     rig = slow_rig(tmp_path, None)
     rig.select(FIRST)
     assert rig.ctl.state == "travel"
-    rig.app.clock.advance(10.0)
+    rig.app.clock.advance(50.0)
     rig.read()
     assert rig.ctl.state == "cantplay" and rig.count("playing") == 0
     rig.press("select")  # try again: its play runs although the first never reported
@@ -1163,7 +1163,7 @@ def test_a_tour_show_that_never_starts_gives_couldnt_play_and_a_stale_minus_one_
     rig.jack.stuck = True
     rig.idle()
     rig.pump()
-    rig.app.clock.advance(10.0)
+    rig.app.clock.advance(50.0)
     rig.read()
     assert rig.ctl.state == "cantplay"
     rig.recv("track", -1)

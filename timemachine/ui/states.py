@@ -29,7 +29,7 @@ WIFI_SLOW = 60.0  # S01: the Wi-Fi text changes
 VENUE_DELAY = 0.25  # the Dial shows the venue this long after the last detent
 TODAY_SHOWN = 3.0  # TODAY IN HISTORY stays this long
 IDLE_RESET = 30.0  # a Dial with a show playing goes back to it
-NO_AUDIO = 20.0  # a show that has not started playing by now cannot be played
+NO_AUDIO = 60.0  # a show that has not started playing by now cannot be played
 STALL = 3.0  # no movement of the position for this long while playing is OFFLINE
 CHIP_SHOWN = 1.5  # the seek chip stays this long after the last seek
 COALESCE = 0.6  # skips are sent this long after the last tap
@@ -785,7 +785,10 @@ class Controller:
         if self._today_until is not None and now >= self._today_until:
             self._today_until, self._top_left = None, None
             self._post_dial(settled=True)
-        if self._playing() and now - self._touched >= IDLE_RESET:
+        # Not while a chosen show loads: the return would bring up the earlier one and leave the load unseen, with
+        # nothing to give it up. The next show of tour mode is nobody's wait.
+        chosen = self.loading is not None and not self.loading.quiet
+        if self._playing() and not chosen and now - self._touched >= IDLE_RESET:
             self._back_to_playing(now)
 
     def _dial_turn(self, e, now):

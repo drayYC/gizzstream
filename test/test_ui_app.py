@@ -472,12 +472,12 @@ def test_flow__stop_in_travel_cancels_the_load_and_returns_to_the_dial():
     assert len(rig.renderer.posts) == posts and rig.ctl.state == "dial"  # the cancelled show does not come back
 
 
-def test_flow__20_s_with_no_audio_shows_couldnt_play_and_select_tries_again():
+def test_flow__60_s_with_no_audio_shows_couldnt_play_and_select_tries_again():
     rig = FlowRig().dial()
     rig.go_to("1977-05-08")
     rig.press("select")
     rig.ctl.take_commands()
-    rig.after(19)
+    rig.after(59)
     assert rig.ctl.state == "travel"
     rig.after(1.5)
     assert rig.ctl.state == "cantplay" and rig.last.name == "CantPlay" and rig.last.draw() is not None
@@ -2522,7 +2522,7 @@ def test_notices__couldnt_play_is_never_timed_select_retries_stop_and_month_leav
     rig.go_to("1971-06-01")
     rig.press("select")
     rig.ctl.take_commands()
-    rig.after(20.5)
+    rig.after(60.5)
     assert rig.ctl.state == "cantplay"
     assert nt_shows(rig, ("COULDN'T PLAY", "JUN 1, 1971", "SELECT tries again \u00b7 STOP goes back"))
     rig.after(600)
