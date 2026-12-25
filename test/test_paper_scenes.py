@@ -25,10 +25,12 @@ from timemachine.ui.anim import Ambient, Closing, Landing, Opening, RandomTrip, 
 from timemachine.ui.input import InputModel
 from timemachine.ui.papermoon import core, favorites, gallery, program
 from timemachine.ui.papermoon.night import Night, View
+from timemachine.ui.papermoon.playing import playing as playing_picture
 from timemachine.ui.text import clean_track
 
 from .test_art_packs import png_bytes, put_pack, tool  # noqa: F401  `tool` is a fixture
 from .test_paper_lists import a_list, open_row, say
+from .test_paper_scenes_long import empty_home  # noqa: F401  for every test here: HOME is its own empty folder
 from . import ui_samples
 from .test_paper_engine import levels, no_ui_thread_left  # noqa: F401  the guard runs for every test here
 from .test_paper_stage import (BAND, DESIGN, Desk, FIRST, GD, ON_THE_ART, PHISH, box_on_dial, closing_frame,
@@ -1176,7 +1178,7 @@ def test_r14_a_scene_that_fails_is_passed_over_and_tried_again_for_the_next_show
     assert asked_for(desk)[-1] == "sea"
 
 
-def test_r14_a_later_picture_that_fails_is_not_drawn_again(monkeypatch):
+def test_r14_a_later_picture_that_fails_is_not_drawn_again_before_the_next_show(monkeypatch):
     monkeypatch.setitem(program.SCENES, "sea", broken("sea", "later picture"))
     desk = playing_with(chosen(1, "sea", "tunnel"))
     with pytest.raises(OSError):
@@ -1187,6 +1189,10 @@ def test_r14_a_later_picture_that_fails_is_not_drawn_again(monkeypatch):
     look(desk, 1.0)
     assert is_a(desk.scene.part.rose, "tunnel") and asked_for(desk) == ["sea", "tunnel"]
     assert part is desk.scene.part
+    next_show(desk, chosen(4, "sea", "tunnel"), PHISH)
+    assert asked_for(desk) == ["sea", "tunnel", "sea"]
+    with pytest.raises(OSError):  # it is drawn again, as far as the picture that fails
+        open_art(desk, chosen(5, "sea", "tunnel"), show=PHISH)
 
 
 def test_r14_with_every_scene_failing_the_screen_stays_and_each_is_tried_once(monkeypatch):
@@ -1200,6 +1206,11 @@ def test_r14_with_every_scene_failing_the_screen_stays_and_each_is_tried_once(mo
     assert asked_for(desk) == ["sea", "tunnel"]
     assert part.rose is None and not part.moving and desk.scene.rose_failed
     same(desk.scene.picture, part.under.picture(desk.now))
+    next_show(desk, chosen(9, "sea", "tunnel"), PHISH)  # each has a try again, one at a time
+    assert asked_for(desk) == ["sea", "tunnel", "sea"]
+    look(desk)
+    look(desk, paper.AHEAD + 0.1)
+    assert asked_for(desk) == ["sea", "tunnel", "sea", "tunnel"]
     # one scene that is left stays when the others fail
     for name in ("sea", "tunnel"):
         monkeypatch.setitem(program.SCENES, name, broken(name, "made"))
@@ -1213,9 +1224,9 @@ def test_r14_with_every_scene_failing_the_screen_stays_and_each_is_tried_once(mo
     assert part.rose is shown and not part.moving and asked_for(desk) == ["rays", "sea", "tunnel"]
 
 
-def through_the_app(name, monkeypatch, **settings):
-    """A box whose owner lists the scene `name` alone, left alone until the art opens. Also the scenes made, each
-    with the times of the pictures drawn of it."""
+def through_the_app(name, monkeypatch, opened=0.8, **settings):
+    """A box whose owner lists the scene `name` alone, left alone until the art opens, and then for `opened`
+    seconds. Also the scenes made, each with the times of the pictures drawn of it."""
     made, real = [], program.make
 
     def noted(kind, st, stops=None):
@@ -1228,7 +1239,7 @@ def through_the_app(name, monkeypatch, **settings):
     monkeypatch.setattr(paper.program, "make", noted)
     box = landed_box(ambient_delay_s=6, bands={BAND: {"scenes": [name]}}, **settings)
     box.g.clock.advance(1.5)
-    box.run(0.8)
+    box.run(opened)
     assert box.app.controller.state == "ambient" and box.scene.part.rose is not None
     monkeypatch.setattr(paper.program, "make", real)
     return box, made
@@ -1248,19 +1259,33 @@ def as_papermoon(box, name, times):
     return picture
 
 
+def playing_at(night, box, at):
+    """Playing of the song that plays on `box`, as `papermoon` draws it on `night` at the time `at`."""
+    up = at - box.scene.up
+    turn, flip = paper.motion.sign(up, len(night.turns))
+    return playing_picture(night, at - box.scene.t0, turn, flip, page=paper.motion.page(up))
+
+
 @pytest.mark.parametrize("name", sorted(program.SCENES))
 def test_r15_each_scene_reaches_the_panel_as_papermoon_draws_it(name, monkeypatch, unslept):  # noqa: F811
-    box, made = through_the_app(name, monkeypatch)
+    box, made = through_the_app(name, monkeypatch, opened=0.2)
     part = box.scene.part
     [(scene, times)] = [each for each in made if each[0] is part.rose]
     assert is_a(scene, name) and times == [6.0]
-    first = program.make(name, Night(part.under.night.v)).draw(6.0)
     one_picture(box)
     since = box.g.clock() - part.since
+    assert part.opens and 0 < since < paper.motion.OPEN / 2  # the record is small: both pictures are seen
+    # From the moon, by the record: from Playing as it was when the art came on, onto the scene's first picture
+    night = Night(part.under.night.v)
+    played = datetime.date.fromisoformat(FIRST)
+    assert night.v.date == (played.month, played.day, played.year)
+    old = playing_at(night, box, part.since)
+    first = program.make(name, Night(part.under.night.v)).draw(6.0)
     p, turn = paper.motion.opening(since)
-    if since < paper.motion.OPEN:  # from the moon, by the record
-        same(box.scene.picture, paper.record.through(part.night, part._old, first, p, paper.record.MX,
-                                                     paper.record.MY, paper.record.MR, turn))
+    opening = paper.record.through(night, old, first, p, paper.record.MX, paper.record.MY, paper.record.MR, turn)
+    assert (opening != old).any() and (opening != first).any()
+    same(box.scene.picture, opening)
+    shows(box.g, core.to565(opening))
     for later in (1.0, 20.0):
         box.g.clock.advance(later)
         one_picture(box)
@@ -2921,6 +2946,14 @@ def test_r29_the_code_map_names_the_new_files():
     listed = (ROOT / "docs" / "CODEMAP.md").read_text(encoding="utf-8")
     for name in ("paper_art.py", "test_paper_scenes.py", "test_paper_scenes_long.py"):
         assert "\n- `%s`: " % name in listed
+
+
+def test_r29_the_architecture_and_the_context_tell_of_the_sixteen_scenes():
+    built, about = doc("docs/ARCHITECTURE.md"), doc("docs/CONTEXT.md")
+    assert "sixteen full-screen art scenes with `papermoon/`" in built and "the third turning the art off" in built
+    assert "sixteen art scenes of its own" in about and "the third such scene turns the art off" in about
+    for text in (built, about):
+        assert not re.search(r"one full-screen|\b(a|the) rose\b|first (such|slow) scene", text)
 
 
 # ---------------------------------------------------------------- the moves

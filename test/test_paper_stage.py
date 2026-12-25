@@ -2457,8 +2457,12 @@ def turned_on(show=GD):
 
 
 def open_rose(part, seconds):
-    """The scene that `part` shows, `seconds` after it has opened."""
-    return part.rose.draw(6.0 + seconds)
+    """The scene that `part` shows, `seconds` after it has opened, as a scene made here for the show's night draws
+    it: not the one on screen, which may be of another show."""
+    # Poured paint depends on the pictures drawn before, which a scene made here has not drawn: it cannot be
+    # compared this way, and no caller shows it
+    assert part.shown != "liquid"
+    return paper.program.make(part.shown, night_mod.Night(part.under.night.v)).draw(6.0 + seconds)
 
 
 def test_r22_the_dial_and_then_the_rose_are_asked_for_a_moment_into_playing():
