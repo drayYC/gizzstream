@@ -344,6 +344,24 @@ class PlayerAdapter:
         else:
             self.player._set_property("playlist-pos", index)
 
+    def set_track(self, index):
+        """The jack: make `index` the entry of the playlist; True when that had to be written. mpv keeps `pause`."""
+        if self._prop("playlist-pos") == index:
+            return False
+        self.player._set_property("playlist-pos", index)
+        return True
+
+    def open_length(self, index):
+        """The jack: the length of track `index` once mpv has it open, else None. `playlist-pos` names a new entry
+        while the file before is still open, and `duration` is that of the open file: so `playlist-playing-pos` is
+        read first and the length after it, never the other way round."""
+        if self._prop("playlist-playing-pos") != index:
+            return None
+        duration = self._prop("duration")
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+            return None
+        return duration
+
     def volume(self):
         return self._prop("volume")
 

@@ -56,6 +56,7 @@ MENU_COMMANDS = ("visuals", "discover", "info", "update", "wifi", "volume", "vol
 UNKNOWN = "unknown"  # an Info value that could not be read
 INFO_LIMIT = 5.0  # seconds one Info reader has before its value reads "unknown"
 IP_WAIT, IP_POLL = 10.0, 1.0  # Update waits this long for an address, trying this often
+PLACE_WAIT, PLACE_STEP = 30.0, 0.25  # a show that moves to the jack waits this long for its track, looking this often
 FINAL_TEXTS = frozenset(release.STATUS_TEXTS[s] for s in release.FINAL_STATES if release.STATUS_TEXTS[s])
 PLAYER_TRIES = 3  # searches for the saved room before the box falls back to the jack
 PLAYER_TRY_SECONDS = 10.0  # each search is padded to this long, so a quick miss does not use up the tries
@@ -1024,7 +1025,8 @@ class App:
 
     def _restore(self, adapter, track, pos, play_state):
         """Where the show was. A room: the track, play, then a seek by the position it has after playing starts, and a
-        pause when it was paused. The jack: a seek to the position on the track, then play. The seek is best effort."""
+        pause when it was paused. The jack, which the load left paused: the track, a wait until mpv has it open, the
+        seek, then play. The seek is best effort."""
         playing = play_state in ("play", "pause")
         if adapter.is_sonos:
             adapter.jump_to(track)
@@ -1033,10 +1035,38 @@ class App:
                 self._try_seek(lambda: adapter.player.fseek(pos, 0))
                 if play_state == "pause":
                     adapter.pause()
-        else:
-            self._try_seek(lambda: adapter.player.seek_to(track, pos))
-            if play_state == "play":
-                adapter.play()
+        elif self._find_place(adapter, track, pos) and play_state == "play":
+            adapter.play()
+
+    def _find_place(self, adapter, track, pos):
+        """Put the jack at `pos` seconds of `track`, or leave it at the start of the track and log that once. False
+        when the app stopped during the wait: nothing more is to be done. `GDPlayer.seek_to` is not used: it seeks
+        before mpv has the file open, and the place is lost."""
+        end = self.clock() + PLACE_WAIT  # the step after a write of the track counts too
+        try:
+            if adapter.set_track(track):
+                self._sleep(PLACE_STEP)  # until mpv has acted, the file it is closing can be the wanted one
+            if pos is None or pos <= 0:
+                return True
+            for _ in range(int(PLACE_WAIT / PLACE_STEP) + 1):  # the count bounds the loop whatever the clock does
+                if self._stop.is_set():
+                    return False
+                length = adapter.open_length(track)
+                if length is not None or self.clock() >= end:
+                    break
+                self._sleep(PLACE_STEP)
+            if length is None:
+                raise TimeoutError
+            if pos > length:
+                raise ValueError
+            try:
+                adapter.player.seek(pos, reference="absolute")
+            except Exception:
+                self._sleep(PLACE_STEP)  # mpv refuses a seek between "file open" and "playback set up"
+                adapter.player.seek(pos, reference="absolute")
+        except Exception as e:
+            logger.warning("position not restored: %s (code %s)", type(e).__name__, _code(e))
+        return True
 
     @staticmethod
     def _try_seek(seek):

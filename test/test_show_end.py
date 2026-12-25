@@ -677,7 +677,7 @@ class GdJack:
         self.wait_for_property("core-idle", lambda idle: not idle)
 
     def get_prop(self, name):
-        return self.props.get(name)
+        return self.props.get("playlist-pos" if name == "playlist-playing-pos" else name)  # mpv acts at once
 
     def _set_property(self, name, value):
         self.props[name] = value

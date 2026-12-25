@@ -10,10 +10,12 @@ import logging
 import subprocess
 import sys
 import threading
+import types
 
 import pytest
 
-from timemachine.ui import anim, paper, scenes, states
+from timemachine import GD, sonos
+from timemachine.ui import adapters, anim, paper, scenes, states
 from timemachine.ui import app as app_mod
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Landing, RandomTrip, Spin, Static, Travel
@@ -22,9 +24,9 @@ from timemachine.ui.papermoon import core, motion
 from .test_paper_engine import (ROOT, START_PROBE, FakeRestart, MainRun, loaded_with_log, look_tool,  # noqa: F401
                                 no_ui_thread_left, process_state, ui_json)
 from .test_paper_stage import FAR, asked, look, on, playing_desk, same, trip_of, unslept  # noqa: F401
-from .test_show_end import FIRST, slow_rig
+from .test_show_end import FIRST, GdJack, Rig, slow_rig
 from .test_this_day import rig_playing, to_dial_running
-from .ui_fakes import MENU_TWO, MenuRig
+from .ui_fakes import MENU_TWO, AppClock, MenuRig
 
 REFUSED = "paper: cannot start, today's look instead: "
 PICTURE_BYTES = 160 * 128 * 2
@@ -791,3 +793,308 @@ def test_r12_an_error_at_30_s_is_shown_at_once_as_at_5_s(in_paper, fault, state)
     late = outcome(in_paper, 30, act)
     assert late == outcome(in_paper, 5, act)
     assert late[0] == state and late[-1]
+
+
+# --- the place of a show that moves to the jack ----------------------------------------------------------
+
+LAG = 0.1  # how long the file before stays open, with its length, after a write of `playlist-pos`
+STALE = 999.0  # the length of what was open before a load
+ASKED = 42.0  # the position that comes with the switch
+NOT_RESTORED = "position not restored"
+
+
+def length_of(index):
+    return 300.0 + 10 * index
+
+
+class PlaceJack(GdJack):
+    """mpv as a restore meets it, with GDPlayer's own play, seek_to, jump_to and fseek on it. A new entry is open
+    `LAG` after the write and has its length `opens_after` later; until `LAG` the old file answers. `refusals`
+    seeks are refused. `events` are the writes, seeks and plays of the app, not those of a load or a stop."""
+
+    def __init__(self, clock, opens_after=0.0, refusals=0, track=0):
+        super().__init__(clock)
+        self.opens_after, self.refusals = opens_after, refusals
+        self.events, self.seeks, self.reads, self.tape = [], [], 0, None
+        self.props.update({"pause": True, "playlist-pos": track, "time-pos": 0.0})
+        self.before, self.since = (-1, None), clock() - 1000.0  # open long ago
+
+    def _age(self):
+        return self.clock() - self.since
+
+    def _playing(self):
+        return self.before[0] if self._age() < LAG else self.props["playlist-pos"]
+
+    def _length(self):
+        if self._age() < LAG:
+            return self.before[1]
+        return None if self._age() < LAG + self.opens_after else length_of(self.props["playlist-pos"])
+
+    def _open(self, index, before=None):
+        self.before, self.since = before or (self._playing(), self._length()), self.clock()
+        self.props.update({"playlist-pos": index, "time-pos": 0.0})
+
+    def get_prop(self, name):
+        if name == "playlist-playing-pos":
+            self.reads += 1
+            return self._playing()
+        if name == "duration":
+            return self._length()
+        if name == "core-idle":
+            return self.props["pause"]
+        return self.props.get(name)
+
+    def _set_property(self, name, value):
+        if name in ("playlist-pos", "pause"):
+            self.events.append((name, value))
+        if name != "playlist-pos":
+            self.props[name] = value
+        elif value != self.props[name]:  # mpv does nothing for the current value
+            self._open(value)
+
+    def insert_tape(self, tape):
+        self.tape = tape
+        self._open(0, before=(-1, STALE))
+        self.props["pause"] = True
+
+    def stop(self):
+        if self.props["playlist-pos"] != 0:
+            self._open(0)
+        self.props["pause"] = True
+
+    def seek(self, destination, reference):
+        assert reference == "absolute"
+        if self.refusals:
+            self.refusals -= 1
+            raise SystemError("refused")
+        self.events.append(("seek", destination))
+        self.seeks.append((destination, self._age() >= LAG + self.opens_after))  # the second: on the wanted file
+        self.props["time-pos"] = destination
+
+
+class Kitchen(sonos.SonosPlayer):
+    """The room a show comes from. It lists no titles, so the track keeps its number."""
+
+    tape = None
+
+    def __init__(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def close(self):
+        pass
+
+
+SITES = pytest.mark.parametrize("site", ("new player", "old player"))
+
+
+def place_rig(tmp_path, monkeypatch, site="new player", track=2, look="now", **jack):
+    """A show of 5 tracks, ready for the switch that ends in a restore on the jack. "new player": from a room to
+    the jack. "old player": from the jack to a room that cannot be made, so the jack is restored."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    rig = Rig(tmp_path, tracks=5, look=look)
+    clock = rig.app.clock
+    monkeypatch.setattr(GD, "time", types.SimpleNamespace(sleep=clock.sleep))  # GDPlayer's own waits take no time
+    player = PlaceJack(clock, track=track if site == "old player" else 0, **jack)
+    player.tape = rig.app._tape
+    sleeps = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        clock.sleep(seconds)
+
+    def no_room(speaker):
+        raise ConnectionError("no route")
+
+    rig.app._sleep, rig.app._save_speaker, rig.app._jack = sleep, lambda target: None, player
+    rig.app._make_room, rig.app._rooms = no_room, {"Kitchen": "spk"}
+    if site == "new player":
+        rig.app._adapter, rig.app._speaker_name = adapters.PlayerAdapter(Kitchen()), "Kitchen"
+    else:
+        rig.app._adapter, rig.app._speaker_name = adapters.PlayerAdapter(player), ""
+
+    def switch(pos=ASKED, state="play"):
+        """Run the switch; the seconds of the clock it took."""
+        started = clock()
+        rig.app.execute(("switch", "" if site == "new player" else "Kitchen", track, pos, state))
+        took = clock() - started
+        rig.pump()
+        return took
+
+    return types.SimpleNamespace(rig=rig, jack=player, sleeps=sleeps, switch=switch, clock=clock, track=track)
+
+
+def not_restored(caplog):
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith(NOT_RESTORED)]
+
+
+def wrote(track, written):
+    """The write of the track, which a jack that is on it already does not get."""
+    return [("playlist-pos", track)] if written else []
+
+
+@SITES
+@pytest.mark.parametrize("track", (0, 2, 4))
+@pytest.mark.parametrize("opens_after", (0.0, 3.0, 12.0))
+def test_r13_the_show_waits_for_the_open_track_then_seeks_then_plays(tmp_path, monkeypatch, caplog, site, track,
+                                                                     opens_after):
+    w = place_rig(tmp_path, monkeypatch, site, track, opens_after=opens_after)
+    old_way, seek_to = [], w.jack.seek_to
+
+    def spy(*args):
+        old_way.append(args)
+        seek_to(*args)
+
+    w.jack.seek_to = spy
+    took = w.switch()
+    assert w.jack.seeks == [(ASKED, True)]  # once, and on the wanted file
+    # A stop before a failed switch leaves track 0, so every other track is written again
+    assert w.jack.events == wrote(track, track != 0) + [("seek", ASKED), ("pause", False)]
+    assert (w.jack.props["playlist-pos"], w.jack.props["time-pos"]) == (track, ASKED)
+    assert old_way == [] and not_restored(caplog) == [] and took <= opens_after + 2 * app_mod.PLACE_STEP
+
+
+def test_r13_no_step_when_the_length_is_there_at_the_first_read(tmp_path, monkeypatch):
+    w = place_rig(tmp_path, monkeypatch, "old player")
+    w.rig.app._restore(w.rig.app._adapter, 2, ASKED, "play")
+    assert w.sleeps == [] and w.jack.events == [("seek", ASKED), ("pause", False)]
+
+
+def test_r13_the_entry_that_is_open_is_read_before_its_length():
+    class Changing:
+        """mpv moves to the new entry right after the first read, of whichever name."""
+
+        props = {"playlist-playing-pos": 0, "duration": STALE}
+
+        def get_prop(self, name):
+            value = self.props[name]
+            self.props = {"playlist-playing-pos": 2, "duration": None}
+            return value
+
+    assert adapters.PlayerAdapter(Changing()).open_length(2) is None
+
+
+@pytest.mark.parametrize("length, expected", ((200.0, 200.0), (200, 200), (True, None), ("200", None), (None, None)))
+def test_r13_a_length_is_a_number_of_the_open_entry(length, expected):
+    player = types.SimpleNamespace(get_prop={"playlist-playing-pos": 2, "duration": length}.get)
+    adapter = adapters.PlayerAdapter(player)
+    assert adapter.open_length(2) == expected and adapter.open_length(1) is None
+
+
+def test_r13_the_seek_of_gdplayer_loses_the_place_of_a_track_with_no_length_yet(monkeypatch, caplog):
+    monkeypatch.setattr(GD, "time", types.SimpleNamespace(sleep=lambda seconds: None))
+    jack = PlaceJack(AppClock(), opens_after=40.0)
+    jack.insert_tape(None)
+    jack.clock.advance(LAG)
+    jack.seek_to(0, ASKED)
+    assert jack.seeks == [] and jack.props["time-pos"] == 0.0
+
+
+# (the jack, the position asked for, the kind of error)
+LOST = {
+    "no length for 40 s": (dict(opens_after=40.0), ASKED, "TimeoutError"),
+    "a place past the end": ({}, 1000.0, "ValueError"),
+    "a seek refused twice": (dict(refusals=2), ASKED, "SystemError"),
+}
+
+
+@SITES
+@pytest.mark.parametrize("case", LOST)
+def test_r14_a_place_that_cannot_be_found_plays_the_track_from_its_start(tmp_path, monkeypatch, caplog, site, case):
+    jack, pos, kind = LOST[case]
+    w = place_rig(tmp_path, monkeypatch, site, **jack)
+    took = w.switch(pos)
+    assert w.jack.events == wrote(2, True) + [("pause", False)] and w.jack.seeks == []
+    assert (w.jack.props["playlist-pos"], w.jack.props["time-pos"]) == (2, 0.0)
+    assert not_restored(caplog) == [f"{NOT_RESTORED}: {kind} (code None)"]
+    assert took <= app_mod.PLACE_WAIT and w.rig.count("switched") == 1
+
+
+@SITES
+def test_r14_a_seek_refused_once_is_tried_again_and_says_nothing(tmp_path, monkeypatch, caplog, site):
+    w = place_rig(tmp_path, monkeypatch, site, refusals=1)
+    w.switch()
+    assert w.jack.seeks == [(ASKED, True)] and w.jack.events[-1] == ("pause", False)
+    assert w.sleeps == [app_mod.PLACE_STEP] * 2 and not_restored(caplog) == []
+
+
+@SITES
+def test_r14_a_track_that_cannot_be_set_says_so_once_and_plays(tmp_path, monkeypatch, caplog, site):
+    w = place_rig(tmp_path, monkeypatch, site)
+
+    def refuse(self, index):
+        raise OSError(5, "10.0.0.9")
+
+    monkeypatch.setattr(adapters.PlayerAdapter, "set_track", refuse)
+    w.switch()
+    assert w.jack.events == [("pause", False)] and w.sleeps == []
+    assert not_restored(caplog) == [f"{NOT_RESTORED}: OSError (code 5)"]
+
+
+@SITES
+@pytest.mark.parametrize("state", ("pause", "stop", "ended"))
+@pytest.mark.parametrize("opens_after", (3.0, 40.0), ids=("found", "lost"))
+def test_r15_a_show_that_was_not_playing_is_put_in_its_place_and_stays_silent(tmp_path, monkeypatch, site, state,
+                                                                              opens_after):
+    w = place_rig(tmp_path, monkeypatch, site, opens_after=opens_after)
+    w.switch(state=state)
+    at = ASKED if opens_after == 3.0 else 0.0
+    assert (w.jack.props["playlist-pos"], w.jack.props["time-pos"], w.jack.props["pause"]) == (2, at, True)
+    assert ("pause", False) not in w.jack.events
+    done = list(w.jack.events)
+    w.rig.app._adapter.play()
+    assert w.jack.events == done + [("pause", False)] and w.jack.props["time-pos"] == at
+
+
+@SITES
+@pytest.mark.parametrize("state", ("play", "pause", "stop", "ended"))
+@pytest.mark.parametrize("pos", (0.0, None))
+def test_r15_a_show_at_the_start_of_a_track_gets_the_track_and_no_wait(tmp_path, monkeypatch, caplog, site, state, pos):
+    w = place_rig(tmp_path, monkeypatch, site, opens_after=40.0)
+    took = w.switch(pos, state)
+    assert w.jack.events == wrote(2, True) + ([("pause", False)] if state == "play" else [])
+    assert w.sleeps == [app_mod.PLACE_STEP] and w.jack.seeks == [] and not_restored(caplog) == []
+    assert took == app_mod.PLACE_STEP
+
+
+@SITES
+@pytest.mark.parametrize("look", ("now", "paper"))
+@pytest.mark.parametrize("opens_after", (3.0, 40.0), ids=("found", "lost"))
+def test_r15_the_screen_is_told_of_the_switch_once(tmp_path, monkeypatch, site, look, opens_after):
+    w = place_rig(tmp_path, monkeypatch, site, look=look, opens_after=opens_after)
+    w.switch()
+    assert w.rig.count("switched") == 1 and w.rig.count("switched", site == "new player") == 1
+
+
+def test_r16_a_clock_that_stands_still_ends_the_wait_after_a_bounded_number_of_reads(tmp_path, monkeypatch, caplog):
+    assert (app_mod.PLACE_WAIT, app_mod.PLACE_STEP) == (30.0, 0.25)
+    w = place_rig(tmp_path, monkeypatch, "new player", opens_after=40.0)
+    steps = []
+
+    def stands(seconds):
+        steps.append(seconds)
+        assert len(steps) < 500, "a wait with no end"
+
+    w.rig.app._sleep = stands
+    w.switch()
+    assert w.jack.reads == int(app_mod.PLACE_WAIT / app_mod.PLACE_STEP) + 1
+    assert not_restored(caplog) == [f"{NOT_RESTORED}: TimeoutError (code None)"]
+    assert w.jack.events[-1] == ("pause", False)
+
+
+@SITES
+def test_r16_a_stop_of_the_app_ends_the_wait_at_the_next_read(tmp_path, monkeypatch, caplog, site):
+    w = place_rig(tmp_path, monkeypatch, site, opens_after=40.0)
+
+    def sleep(seconds):
+        w.sleeps.append(seconds)
+        w.clock.sleep(seconds)
+        if len(w.sleeps) == 3:
+            w.rig.app._stop.set()
+
+    w.rig.app._sleep = sleep
+    w.switch()
+    assert len(w.sleeps) == 3 and w.jack.seeks == [] and ("pause", False) not in w.jack.events
+    assert not_restored(caplog) == []

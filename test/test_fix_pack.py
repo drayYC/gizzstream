@@ -727,7 +727,7 @@ def test_r8_a_switch_from_a_room_to_the_jack_keeps_the_song(tmp_path, monkeypatc
     sp_go(w, "THIS BOX")
     assert c.tape.titles == FP_FULL and c.track == 4
     assert c._view(w.app.clock()).track == "Delta"
-    assert ("seek_to", 4, 42.0) in sp_calls(w, "jack")
+    assert sp_calls(w, "jack")[-3:] == [("track", 4), ("seek", 42.0), ("play",)]
 
 
 def test_r8_the_switched_message_carries_the_new_list_and_the_mapped_track(tmp_path, monkeypatch):
