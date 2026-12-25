@@ -1392,6 +1392,27 @@ def _renderer_error(name, error):
     logger.error("the renderer failed on %s: %s", name, type(error).__name__)
 
 
+def _paper_starts(settings):
+    """Load the paper look and draw one Dial with it, before anything stands on it; True when that worked.
+
+    Otherwise this run is today's look: the process is put back as it was and only `settings.look` is changed, not
+    ui.json, so the next start tries again.
+    """
+    interval = sys.getswitchinterval()
+    try:
+        # inside: today's look never loads these. All three: what only one of them imports would fail later otherwise
+        from timemachine.ui import paper, paper_art, push  # noqa: F401
+        push.prepare(settings)
+        paper.trial()
+        return True
+    except Exception as e:
+        # The kind only: the text of the error could carry a path or a value of the file
+        logger.error("paper: cannot start, today's look instead: %s", type(e).__name__)
+        sys.setswitchinterval(interval)
+        settings.look = "now"
+        return False
+
+
 def main(parms):
     """Run the gizz screen until the process ends."""
     from timemachine import controls  # inside: it builds the board's devices
@@ -1405,12 +1426,13 @@ def main(parms):
     ui_settings.apply(settings)
     theme.set_listed({e.id: (e.name, e.years) for e in artists.entries()} or None)
     board = controls.Time_Machine_Board(mdy_bounds=None, with_screen=False)
+    if settings.look == "paper":
+        _paper_starts(settings)  # before the panel is touched; on failure it sets the look to "now"
     display = Display(brightness=settings.brightness)
     made = []
     renderer_class, rate = Renderer, settings.fps_cap
     if settings.look == "paper":
         from timemachine.ui import push  # inside: today's look never loads it or the drawing code behind it
-        push.prepare(settings)
         renderer_class, rate = push.PaperRenderer, settings.paper_fps
     renderer = renderer_class(display, time.monotonic, rate,
                               on_slow_scene=lambda name, fps: made[0].on_slow_scene(name, fps) if made else None,

@@ -22,6 +22,7 @@ from timemachine.ui.papermoon import adapter, core, favorites, messages, motion,
 from timemachine.ui.papermoon.night import layer, Night
 from timemachine.ui.papermoon.playing import playing
 from timemachine.ui.papermoon.rose import Rose  # noqa: F401  (still looked up here, as `paper.Rose`)
+from timemachine.ui.screens import ShowView
 from timemachine.ui.text import KIND_NAMES, clean_track
 from timemachine.ui.theme import band
 
@@ -127,6 +128,18 @@ def _first_dial(make):
     dialer = make()
     dialer.frame(0.0)
     return dialer
+
+
+def trial():
+    """Draw one Dial of a fixed show down to the bytes the panel takes, and return them.
+
+    For the start of the program: a module, a font, a drawing or a packing that is broken raises here, while the box
+    can still come up in today's look. It takes the same calls as the app's first Dial, on the caller's thread.
+    """
+    venue = "Barton Hall, Cornell University"
+    view = _dial_view(ShowView("GratefulDead", (5, 8, 1977), venue), venue, None)
+    dialer = _new_dialer(view, (7, 8, 9), {1976: 41, 1977: 60, 1978: 81})
+    return core.to565(dialer.frame(0.0)).astype(">u2").tobytes()
 
 
 def _bloom(name, view, stops=None):
