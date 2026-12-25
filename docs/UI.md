@@ -43,6 +43,7 @@ The package is `timemachine/ui/` (GZ-D-022).
 | `render.py` | The renderer: one thread that draws; in today's look it also pushes and fades the light. | exists |
 | `push.py` | The paper look's way of sending: `PaperRenderer` draws while the thread `ui-push` sends. | exists |
 | `paper.py` | The paper look's screens: turns the app's posts into pictures drawn by `papermoon/`. | exists |
+| `paper_art.py` | Which scenes the paper look's full-screen art may show, and the stops of the drive. | exists |
 | `paper_lists.py` | The paper look's lists, questions, messages, Volume, Info, Wi-Fi code and Collecting shows. | exists |
 | `papermoon/` | The drawing code of the paper look. See "The paper look". | exists |
 | `anim.py` | The requests the renderer takes, and the animation each one runs. | exists |
@@ -67,8 +68,8 @@ libraries load when `main` runs. Nothing in the package imports `livemusic`, whi
 The one link back from `viz` to `scenes` is made inside `show_scenes` and `make_scene`, so there is no import circle.
 `scenes` imports `artpack` inside the methods that need it, so importing `scenes` opens no image. `overlay` imports
 `artpack` and `viz`; `anim` and `settings` import `overlay`. Importing `overlay` converts nothing.
-`push.py`, `paper.py`, `paper_lists.py` and `papermoon/` are loaded only in the paper look. `tools/ui_demo.py --look paper` loads
-`push.py` too: it sends today's screens the paper way.
+`push.py`, `paper.py`, `paper_art.py`, `paper_lists.py` and `papermoon/` are loaded only in the paper look.
+`tools/ui_demo.py --look paper` loads `push.py` too: it sends today's screens the paper way.
 
 ## Bands
 
@@ -221,12 +222,29 @@ An override replaces a band's values, field by field. It is a mapping keyed by c
 - A scene name in an override is not checked when `theme` reads it. `viz.make_scene` raises `KeyError` for a name that
   does not exist. `settings.py` checks the names (and the colors) before they get there; see "The app".
 
+`scenes` and `cues` take the names of either look, and what the owner wrote stays in the file as written. A name in
+neither look drops the field. The names only the paper look draws are `scenes.PAPER_ONLY`:
+
+| Name in `ui.json` | Today's look | Paper look |
+| --- | --- | --- |
+| `swirl`, `plasma`, `roses` and the other old names | itself | what `program.OLD` says |
+| `tiedye`, `liquid`, `kaleido`, `tunnel`, `scope`, `scales` | today's scene | the paper scene |
+| `rose`, `art`, `dish`, `drive`, `sea`, `works`, `feathers`, `rays`, `donuts`, `bounce` | skipped | itself |
+| in neither table | the field is dropped | the field is dropped |
+
+In today's look `scenes.band_scenes` skips those names (a list left empty gives the band's own) and `scenes.cue_for`
+skips a row whose scene is one of them, so a later row can still answer.
+
 The app fills this mapping from the `bands` key of `~/.gizzstream/ui.json` (`theme.set_overrides`), so adding a band
 needs no code. With no mapping set, every function gives the built-in values.
 
 ## Adding a scene
 
-A scene is a class that draws one picture per frame, from the time in seconds.
+A scene is a class that draws one picture per frame, from the time in seconds. The rules below are for today's look.
+
+A scene of the paper look is a class in `timemachine/ui/papermoon/`, named in `program.SCENES` and `program.NAMES`;
+one that today's look has no name for also goes into `scenes.PAPER_ONLY`. Its picture depends only on the show and on
+`t`, never on what it drew before (OV-36). Poured paint (`liquid`) is the one that keeps what it poured.
 
 - A scene returns an 8-bit **index** image: which of 256 palette entries each pixel shows.
 - `setup()` runs once. It builds the tables: angles, distances, sine tables. `self.g` is the pixel grid and `self.rng`
@@ -914,11 +932,12 @@ token is old is dropped.
   there can be saved or removed (see "Favorites"); without one, a YEAR press acts when the knob goes down.
 - While a hold bar is up nothing else is posted. The newest wanted screen is posted when the bar ends. A second
   control's hold is ignored while a bar is up. The seek display posts again after the hold fires.
-- Ambient opens after `ambient_delay_s` with no input on Playing, with `visuals` on. A track change melts to a new
-  scene with the caption, and so does every 3 min without one. Which scene is in "Which scene ambient shows next"
-  below. Any control closes it and also acts; a date knob goes
+- Ambient opens after `ambient_delay_s` with no input on Playing, with `visuals` on. In today's look a track change
+  melts to a new scene with the caption, and so does every 3 min without one (for the paper look see "The paper look").
+  Which scene is in "Which scene ambient shows next" below. Any control closes it and also acts; a date knob goes
   straight to the Dial. A pause, stop or end plays `Closing`, then the paused or stopped `Spin` 0.6 s later. A scene
-  that runs under 12 frames a second (`on_slow_scene`) turns Ambient off until restart. Other scenes are ignored.
+  that runs under 12 frames a second (`on_slow_scene`) turns Ambient off until restart, in the paper look only at the
+  third such scene. Other scenes are ignored.
 - Notices:
 
 | Notice | Text | Ends |
@@ -932,6 +951,8 @@ token is old is dropped.
 Any other control closes a notice and does nothing else.
 
 ### Which scene ambient shows next
+
+This is today's look. For the paper look see "The full-screen art".
 
 `scenes.next_scene` picks the name. The first rule that fits wins:
 
@@ -986,9 +1007,9 @@ handler returns in a few milliseconds even when the player is stuck.
 | `ui-menu` | The menus' slow work, in its own queue: speaker discovery, the Info reads, the update check, the Visuals save |
 | `ui-loader` | Waits for an address, loads the archive with a progress callback, builds the Dial snapshot and the date model, wires the knobs and input, starts the updater and the refresh, then ends |
 | `ui-refresh` | Once after the archive loads: refreshes the downloaded show lists in the background and swaps them in while no show plays, then ends. A failure is logged and the old lists stay |
-| `ui-renderer` | The renderer. `on_slow_scene` only puts a message in the inbox. In the paper look it takes the scene's messages and draws, and does not touch the panel |
+| `ui-renderer` | The renderer. `on_slow_scene` only puts a message in the inbox. In the paper look it takes the scene's messages and draws, and does not touch the panel; `on_slow_scene` there leaves the scene out first, and puts the message only at the third |
 | `ui-push` | Paper look only: sends the pictures to the panel and works the light |
-| `ui-prebuild` | Builds the pre-built frames, one at a time, and makes and warms the next ambient scene and the band's art pack (`ArtWarm`). In the paper look it does none of that: it makes the paper look's stage, Dial, full-screen picture and postmark ahead |
+| `ui-prebuild` | Builds the pre-built frames, one at a time, and makes and warms the next ambient scene and the band's art pack (`ArtWarm`). In the paper look it does none of that: it makes the paper look's stage, Dial, art scenes and postmark ahead |
 | `wifi-setup`, `wifi-web` | The Wi-Fi setup machine (menu start; at boot it runs on `ui-loader`) and the phone page's server. They post `("wifi", ...)` messages and never draw; see "The phone page: adding a page" |
 | `ui-input-tick` | The input model's timer |
 | `fav-copier`, `fav-probe`, `fav-server`, `fav-server-request` | Favorites: the copy, the check of archive.org, and the file server for a room; see `docs/ARCHITECTURE.md` |
@@ -1046,13 +1067,14 @@ wrong type gets its default.
 | `paper_fps` | `30` | Highest frame rate of the paper look, 1 to 30 |
 | `seen_dial_hint` | `false` | Set to `true` after the first Select that starts a show |
 | `brightness` | `0.65` | The backlight, 0.1 to 1.0 |
-| `art` | `true` | The band's stencil and parade over ambient scenes; `false` turns them off (see "Art packs") |
+| `art` | `true` | The band's stencil and parade over ambient scenes, and Band art in the paper look; `false` turns them off (see "Art packs") |
 | `bands` | `{}` | Band overrides, as in "Overrides" |
 
 Each `bands` entry is checked before it reaches drawing code: a known collection, `accent` and palette colors as three
-whole numbers from 0 to 255, four palette colors, scene names that exist, `years` as two whole numbers, `eras` as 1 to
-32 rows of a year and four colors, `cues` as 1 to 64 rows of words and a scene name, and `gel` as seven colors. A bad field (one bad row of
-`eras` or `cues` drops that whole field) is dropped with one log line and the rest of the entry stays. The app saves with a temp file and `os.replace`, and the
+whole numbers from 0 to 255, four palette colors, scene names of either look (see "Overrides"), `years` as two whole
+numbers, `eras` as 1 to 32 rows of a year and four colors, `cues` as 1 to 64 rows of words and a scene name, and `gel`
+as seven colors. A bad field (one bad row of `eras` or `cues` drops that whole field) is dropped with one log line and
+the rest of the entry stays. The app saves with a temp file and `os.replace`, and the
 file keeps what was written in it: unknown keys, a bad band entry and a wrong-typed value stay as they were, and only
 a key the app changed (`seen_dial_hint`, `visuals`) is rewritten. The app never writes `art` into a file that has no
 `art` line, nor into a new or broken file; it keeps the owner's line as written. A broken file (not JSON, or not an object) is renamed to
@@ -1078,13 +1100,14 @@ new version fails to start, the box rolls back and shows `Rolled back` once.
 "Paper Moon" is the new look of the screen: a cut-paper stage with one lamp behind it. Its design is
 `plans/paper-engine/design/SPEC-OVERHAUL.md`, whose rulings are `OV-1` to `OV-54`.
 
-**Where it stands.** With `look` set to `paper`, the Dial, the flight to a show, the landing, Playing and one
-full-screen picture, the rose, are drawn in the paper look, and so are the lists, the questions, the messages (with
-the boot screen and the words of Wi-Fi setup), Volume and Info, the Wi-Fi code and Collecting shows, and the two
+**Where it stands.** With `look` set to `paper`, the Dial, the flight to a show, the landing, Playing and the
+full-screen art with its sixteen scenes are drawn in the paper look, and so are the lists, the questions, the messages
+(with the boot screen and the words of Wi-Fi setup), Volume and Info, the Wi-Fi code and Collecting shows, and the two
 screens for Shut down and Restart. The default stays `now`. The owner has not checked the paper look on a real box.
 
-- `timemachine/ui/paper.py` decides what each post of the app shows. `timemachine/ui/papermoon/`, 29 modules, draws
-  it. `gel`, `palette` and `eras` from `ui.json` choose its colors; `accent` is read and not used there (OV-16).
+- `timemachine/ui/paper.py` decides what each post of the app shows. `timemachine/ui/paper_art.py` says which scenes
+  the art may show. `timemachine/ui/papermoon/`, 29 modules, draws both. `gel`, `palette` and `eras` from `ui.json`
+  choose its colors; `accent` is read and not used there (OV-16).
 - At start, in the paper look, the app sets the interpreter's switch interval to 0.5 ms. After the archive has loaded
   it collects garbage once and freezes what lives (`push.freeze_memory`).
 
@@ -1120,13 +1143,15 @@ screens for Shut down and Restart. The default stays `now`. The owner has not ch
 **What a request says.** A paper screen cannot read back what a `draw` function writes, so each list and message
 request carries a second field, `data`: a `ListData` (the level, its `Row`s of plain values, the chosen row, a question
 and its note) or a `Said` (the kind of message and the names it needs). The controller fills it only in the paper look.
-It is left out when two requests are compared, and today's look draws from `draw` as before.
+It is left out when two requests are compared, and today's look draws from `draw` as before. `Spin`, `Landing`,
+`Opening` and `Ambient` carry a field `data` too: the choice of scenes, an `anim.Art` (see "The full-screen art"). It is
+`None` in today's look and while the art is off.
 
 **Covers.** A list, a question, a message, Volume, Info, the Wi-Fi code and Collecting shows lie over the screen that
 is on. That screen is kept and comes back when it is posted again:
 
 - A flight whose sound started under the cover lands.
-- A rose comes back open, without its record.
+- An art scene comes back open, without its record.
 - Another show than the kept one comes on as on a fresh screen.
 - The Dial comes back when it was the Dial underneath. From any other kept screen it is drawn anew.
 - The kept screen is let go when it cannot come back: starting, looking for Wi-Fi, loading, a change of band, "This
@@ -1149,7 +1174,7 @@ turns with its words every 6 s. Collecting shows has a moon for each band to loa
 0.15 s, never past the band the loader has reached, and no screen is kept under it.
 
 **Names.** A paper screen keeps the name of the request it came from (GZ-D-052), so the healthy-start mark, the
-slow-scene guard and `stats()` work as before.
+slow-scene guard and `stats()` work as before. The guard is told of one scene at a time (see "The full-screen art").
 
 The scene reads the clock itself and does not count frames, so a slow box shows fewer pictures of the same move. A
 picture that will not change any more ends its run, and nothing is drawn or sent until the next post.
@@ -1187,13 +1212,51 @@ picture that will not change any more ends its run, and nothing is drawn or sent
   for 1 s at most.
 - **Saving.** The notice and the hint come over Playing or the Dial, with the show's postmark. The postmark is cut
   ahead while YEAR is held. If it is not ready, the notice comes without it and the heart still appears.
-- **The full-screen picture** is the rose, whatever scene the controller names. It opens out of the record and closes
-  back into it. The song's name rises when the song changes. Playing stays on until the rose is made, and stays if it
-  cannot be made. With Visuals off no rose is made.
+- **The full-screen art** shows one scene at a time; see below. It opens out of the record and closes back into it.
+  Playing stays on until a scene is made. With Visuals off no scene is made.
 - **Hold bar.** A strip of paper over the picture, 24 rows high.
 
 Made ahead on `ui-prebuild`: the stage during a flight, and a new stage for Playing; the Dial of the playing show and
-then the rose, after 1.2 s of Playing; the postmark while YEAR is held. Nothing is made at load.
+then the scene the art would open with, after 1.2 s of Playing; the next song's scene while the art is on; the postmark
+while YEAR is held. Nothing is made at load.
+
+### The full-screen art
+
+**The scenes** are `program.SCENES`, sixteen: Paper rose, Band art, Tie-dye, Poured paint, Light-show dish, The drive,
+Paper sea, The works, Feathers, Oscilloscope, Paper tunnel, Kaleidoscope, Poster rays, Donuts, Scales and Bouncing
+icon. The controller's own scene names are ignored in this look.
+
+**Who chooses.** `paper_art.Chooser`, which the app hands to the controller (`art_for`) in the paper look only. It asks
+`program.py`:
+
+- The order of a show's scenes comes from the band's list (the owner's `scenes`, when set). One of the first two is
+  first, and the show's seed deals the rest. It is dealt once, at the show's first choice, and kept.
+- A cue word in the song's title picks its scene, the owner's `cues` first. A cue word with no `a-z` or digit is
+  ignored. From 9 minutes into a song the band's deep list takes over. The same scene never comes twice in a row.
+  A cue counts in a song's first three minutes only, and in them the last song of a show with more than one song takes
+  the first scene of the order, whatever it is called.
+- With `art` `false`, Band art is left out, from the order and from the cues.
+
+A choice (`anim.Art`) holds names in order of preference, spare names (the band's own list, for when the owner's are all
+out) and the names for the next song. It travels in the `data` of the request.
+
+**When.** A new song, each 3 minutes played in one song, and each opening. A seek, and a time when the position is not
+known, make no step; the next 3-minute mark that is played through does. Coming back from a menu is not an opening.
+
+**Making and changing.** A scene is made on `ui-prebuild`, one at a time, behind what a control needs: a stage and a
+postmark come first. In Playing a changed wish waits 1.2 s, so quick skipping makes nothing for the songs passed over.
+The shown scene and at most two more are kept; another show lets them all go. Until a scene is ready the present one
+stays. When it is, the record opens from the middle of the screen onto it, both pictures still. The song's name rises
+when the song changes, at once, and not at a 3-minute step. A scene that cannot be made or drawn is passed over for the
+rest of the show, with one log line.
+
+**The guard.** A scene that runs under 12 pictures a second is left out for every show until the next start. It stays on
+until the next one is made. The third turns the art off, as in today's look. Each one writes one log line, such as
+`paper: sea left out, 9.8 a second`.
+
+**The drive** takes its stops from this show and the band's next seven dates. A date with no known venue is left out.
+The venues are read one at a time, when the player has nothing else to do and a show plays. A drive does not change once
+it is made.
 
 ### The line in the log
 
@@ -1265,6 +1328,14 @@ In `tools/papermoon/`:
 - **GZ-D-057.** The paper look sits between the app and the renderer, as `paper.Front`, and the renderer is not
   taught the screens. A queue of messages goes beside the renderer's one request slot, because the slot keeps only the
   newest post and no turn or landing may be lost.
+- **GZ-D-054.** `ui.json` takes the scene names of either look. Each look reads the names it has, and what the owner
+  wrote is never rewritten.
+- **GZ-D-062.** `papermoon.program` decides which scene, and the controller says when, with which song and second. One
+  plain function, handed over by `app.py`, answers with names in order of preference. They travel as `data` on four
+  requests; no request is added.
+- **GZ-D-063.** Scenes are made on `ui-prebuild` behind what a control needs, and the shown scene and at most two more
+  are kept.
+- **GZ-D-064.** A scene too slow to draw is left out; the art goes off only at the third.
 - **GZ-D-053.** The menu of the paper look has ten rows and a Settings level for the rows used least. Today's look keeps
   its fifteen rows. Both orders are data in `menus.py`.
 - **GZ-D-058.** A request carries what it says as `data` beside `draw`. It is filled only in the paper look, so today's
@@ -1557,8 +1628,9 @@ or convert. If the pack is not ready, that visit has no overlay and a kept scene
 allocates no float array.
 
 **`art` in `ui.json`.** A bool, default `true`, read at start and applied by `settings.apply`. `false` turns stencils
-and parades off. Wallpapers and the `dvd` icon still use the packs. A value that is not a bool gets the default and one
-log line.
+and parades off. Wallpapers and the `dvd` icon still use the packs. In the paper look the two scenes that use a pack
+are Band art and Bouncing icon; `false` leaves Band art out, and the icon stays. A value that is not a bool gets the
+default and one log line.
 
 **The tool.** `tools/art_pack.py` runs on the Mac, from the repo root, in Terminal (paths such as `~/Desktop` and
 `~/Downloads` are on the Mac, not over SSH). It uses the repo's own reader, so the Mac and the box agree:
@@ -1577,8 +1649,10 @@ log line.
 - `check <root>` lists, for each band folder, its stencils and sprites, its size and every problem, with `artpack`'s own
   reasons. Exit 0 when clean, 1 on any problem or when no band folder holds a `pack.json`. A root that is itself one
   pack is not read.
-- `sheet <root> <out.png>` draws the picture of how the packs look over the band's scenes, with the repo's scenes and
-  `overlay.py`. It reads `<root>`, then the built-in art, and never `~/.gizzstream/art` (`artpack.preview`).
+- `sheet <root> <out.png> [--look now|paper]` draws the picture of how the packs look, one row for each band folder. The
+  default is the paper look: the band's Band art and Bouncing icon, at 6 s of the scene. `--look now` draws today's
+  look: the stencils and sprites over the band's scenes, with `overlay.py`. Both read `<root>`, then the built-in art,
+  and never `~/.gizzstream/art`.
 - `push <root> <user@host> [--dry-run]` runs `check` and stops if it fails, refuses a root with no pack, then runs two
   commands, each printed first, with no shell:
 

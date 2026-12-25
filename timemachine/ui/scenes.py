@@ -1521,6 +1521,8 @@ GENERAL = [
     "swirl", "sunburst", "plasma", "oil", "kaleido", "ripple", "tunnel", "trails",
     "liquid", "milk", "scope", "stars", "fire", "drip", "storm", "aurora", "dvd",
 ]
+# Names an owner may write in ui.json that only the paper look draws. Today's look skips them.
+PAPER_ONLY = ("rose", "art", "dish", "drive", "sea", "works", "feathers", "rays", "donuts", "bounce")
 
 # Which scenes each band draws from, first = most typical. Unknown bands use GENERAL.
 BAND_SCENES = {
@@ -1566,9 +1568,10 @@ CUES = [
 def band_scenes(collection, overrides=None):
     """The scene names a band draws from: its override, else its table entry, else GENERAL.
 
-    Always a new list, so a caller can rotate or slice it without touching the tables or the overrides. A scene
-    name in an override is not checked here; make_scene raises KeyError for one that does not exist. With
-    overrides=None the ones set by theme.set_overrides are used (viz.show_scenes passes None through).
+    Always a new list, so a caller can rotate or slice it without touching the tables or the overrides. Names of
+    PAPER_ONLY in an override are skipped, and an override with no other name counts as none. No other name is
+    checked here; make_scene raises KeyError for one that does not exist. With overrides=None the ones set by
+    theme.set_overrides are used (viz.show_scenes passes None through).
     """
     if overrides is None:
         # Imported here because theme imports viz, and this module should need only viz at its top.
@@ -1577,9 +1580,8 @@ def band_scenes(collection, overrides=None):
         overrides = theme.overrides()
     # Same rule as theme.band: a field that is None or empty keeps its normal value.
     chosen = (overrides or {}).get(collection, {}).get("scenes")
-    if chosen is None or len(chosen) == 0:
-        chosen = BAND_SCENES.get(collection, GENERAL)
-    return list(chosen)
+    chosen = [name for name in chosen or () if name not in PAPER_ONLY]
+    return chosen or list(BAND_SCENES.get(collection, GENERAL))
 
 
 def cue_words(text):
@@ -1590,11 +1592,14 @@ def cue_words(text):
 def cue_for(title, cues=None):
     """The scene a track title asks for, or None. The owner's cues are tried first, then CUES.
 
-    A word matches only whole: "rose" is not found in "rosebud".
+    A word matches only whole: "rose" is not found in "rosebud". A row whose scene is in PAPER_ONLY is skipped, so
+    a later row can still answer.
     """
     text = " " + cue_words(title) + " "
     for rows in (cues or (), CUES):
         for words, scene in rows:
+            if scene in PAPER_ONLY:
+                continue
             for word in words:
                 key = cue_words(word)
                 # An empty key would match the padding of any title.

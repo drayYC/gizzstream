@@ -2457,8 +2457,12 @@ def turned_on(show=GD):
 
 
 def open_rose(part, seconds):
-    """The rose of `part`'s show `seconds` after it has opened."""
-    return paper.Rose(part.under.night).draw(6.0 + seconds)
+    """The scene that `part` shows, `seconds` after it has opened, as a scene made here for the show's night draws
+    it: not the one on screen, which may be of another show."""
+    # Poured paint depends on the pictures drawn before, which a scene made here has not drawn: it cannot be
+    # compared this way, and no caller shows it
+    assert part.shown != "liquid"
+    return paper.program.make(part.shown, night_mod.Night(part.under.night.v)).draw(6.0 + seconds)
 
 
 def test_r22_the_dial_and_then_the_rose_are_asked_for_a_moment_into_playing():
@@ -3525,8 +3529,8 @@ def test_r20_each_control_closes_the_rose_in_the_next_round_and_does_its_work(un
                 box.press("play_pause")
             box.g.clock.advance(6.5)
         box.run(1.5, made=False)
-        if box.scene._rose_job is None or not box.scene._rose_job.finished.is_set():
-            box.builder.step()  # the first time only: the one rose of this show
+        if box.scene.part.kind != "art" or box.scene.part.rose is None:
+            box.builder.step()  # the first time only: the scene it opens with is kept from then on
             box.run(1.5, made=False)
         assert box.scene.part.kind == "art" and box.scene.part.rose is not None, control
         controller._pending.clear()  # the rig's player never answers, and a skip waits for the command before it
@@ -3628,7 +3632,7 @@ def test_r20_the_rose_opens_after_the_delay_and_not_before_and_never_with_visual
         rose_on_panel(box)
     else:
         assert box.scene.part.kind == "playing" and not {"Opening", "Ambient"} & set(names_of(box))
-        assert "rose" not in [job.kind for job in box.builder.jobs]
+        assert not [job.kind for job in box.builder.jobs if job.kind in paper.program.SCENES]
 
 
 def test_r20_closed_while_it_opens_the_record_runs_back_from_there(unslept, monkeypatch):
@@ -3665,7 +3669,8 @@ def test_r20_with_no_rose_to_show_playing_goes_on_on_the_panel(how, unslept, mon
     box.play(FIRST)
     box.run(7.5, made=made)  # the landing, then the delay
     assert box.app.controller.state == "ambient" and box.scene.part.rose is None
-    assert [job.finished.is_set() for job in box.builder.jobs if job.kind == "rose"] == [made]
+    tried = [job.finished.is_set() for job in box.builder.jobs if job.kind in paper.program.SCENES]
+    assert tried == ([True] * len(tried) if made else [False]) and tried  # every failure is followed by the next
     pictures = []
     for _ in range(3):
         box.run(1.0, made=made)
@@ -3706,21 +3711,24 @@ def test_r20_the_end_of_the_show_closes_the_rose(unslept):
 def test_r20_a_rose_too_slow_is_turned_off_by_the_guard_and_playing_stays(unslept, monkeypatch):
     box = landed_box(ambient_delay_s=6)
     box.g.renderer._on_slow_scene = box.app.on_slow_scene  # as `app.main` wires it; the rig only notes it
-    real = paper.Rose.draw
+    real = paper.ArtPart.picture
 
-    def slow(rose, t):
-        box.g.clock.advance(0.2)  # five pictures a second
-        return real(rose, t)
+    def slow(part, now):
+        image = real(part, now)
+        if part.watch is not None:
+            box.g.clock.advance(0.2)  # five pictures a second, of whichever scene is settled
+        return image
 
     rose_on(box)
     assert not box.app.controller._ambient_off
-    monkeypatch.setattr(paper.Rose, "draw", slow)
+    monkeypatch.setattr(paper.ArtPart, "picture", slow)
     started = box.g.clock()
-    while not box.app.controller._ambient_off and box.g.clock() - started < 12.0:
+    while not box.app.controller._ambient_off and box.g.clock() - started < 90.0:
         box.g.renderer.step()  # not `run`: it would set the clock back over the time a picture took
+        box.builder.step()  # the scene that takes a slow one's place
         box.g.clock.advance(0.01)
         box.app.tick()
-    assert box.app.controller._ambient_off
+    assert box.app.controller._ambient_off and len(box.scene._out) == paper.SLOW_LIMIT
     box.press("select")  # as today, the art on show goes with the next control
     box.run(2.0)
     del box.shown[:]

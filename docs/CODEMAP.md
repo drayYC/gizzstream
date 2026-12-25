@@ -3,7 +3,7 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (1279) root
+## . (1307) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
@@ -15,7 +15,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (155) the device program
+## timemachine/ (156) the device program
 
 - `main.py`: command entry; loads options, picks the app module and, for `livemusic`, the screen (`config.pick_ui`)
 - `livemusic.py`: the main app; buttons, menus, event loop
@@ -38,7 +38,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `.latest_tag`: version number
 - `__init__.py`: empty
 
-### timemachine/ui/ (23) the new UI: engine, input model, screens, renderer, the app and the menus; classic uses only the press guard in `input.py` and `screen_flags` in `display.py`
+### timemachine/ui/ (24) the new UI: engine, input model, screens, renderer, the app and the menus; classic uses only the press guard in `input.py` and `screen_flags` in `display.py`
 
 - `viz.py`: engine core; random stream, palettes and color styles, geometry, panel conversion
 - `input.py`: input model, GPIO adapter and press guard; standard library only
@@ -53,6 +53,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `render.py`: the renderer; draws and picks the frame rate on one thread, which in today's look also pushes and fades the light
 - `push.py`: the paper look's way of sending; `PaperRenderer` draws while the thread `ui-push` sends whole pictures
 - `paper.py`: the paper look's screens: `Front` between the app and the renderer, `Scene` on the render thread, and the jobs that make things ahead
+- `paper_art.py`: which scenes the paper look's full-screen art may show and in what order, and the stops of the drive; pure but for the venues it is told
 - `paper_lists.py`: the paper look's lists, questions, messages, Volume, Info, the Wi-Fi code and Collecting shows, and the words of the messages
 - `anim.py`: the requests the renderer takes (`Boot`, `Spin`, `Travel`, `Ambient` and the rest) and their animations
 - `app.py`: the program for `UI: gizz`; the threads and the wiring to the board, archive, players and updater
@@ -124,7 +125,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (272)
+## test/ (274)
 
 - `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -145,6 +146,8 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_paper_engine_edges.py`: the paper engine's edges, on the harness of `test_paper_engine.py`: the demo tour ends in today's picture, a resend under the hold bar, the light, the notice, `stop()` and its one timeout, the shutdown's last frame and the numbers in `stats()`
 - `test_paper_stage.py`: the paper look's screens: the queue, each screen against its reference, the jobs, the hold bar, the line in the log and the docs
 - `test_paper_lists.py`: the paper look's lists, questions and messages: the request data, its menu and Settings, the kept screen, failures and the tables in `docs/UI.md`
+- `test_paper_scenes.py`: the paper look's art scenes: the drawings, who chooses and when, the jobs, the change between scenes, the slow ones, the owner's names, the art sheet and the docs
+- `test_paper_scenes_long.py`: a long run of each art scene: what it holds does not grow
 - `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix, long titles and empty bars
 - `test_favorites.py`: favorites: store, copier, tapes, server, players, screens, menu, app and docs; every address is on `127.0.0.1`
 - `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share

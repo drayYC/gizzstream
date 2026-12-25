@@ -74,6 +74,11 @@ def _is_color(value):
     return isinstance(value, (list, tuple)) and len(value) == 3 and all(_is_int(c) and 0 <= c <= 255 for c in value)
 
 
+def _is_scene(name):
+    """A scene name of either look. It is kept as written; each look reads it its own way."""
+    return isinstance(name, str) and (name in scenes.SCENES or name in scenes.PAPER_ONLY)
+
+
 def _checked_colors(value, count):
     """`count` colors as lists of ints, or None when the number of colors or one of them is wrong."""
     ok = isinstance(value, (list, tuple)) and len(value) == count and all(_is_color(c) for c in value)
@@ -91,8 +96,7 @@ def _checked_field(field, value):
     if field == GEL_FIELD:
         return _checked_colors(value, GEL_COLORS)
     if field == "scenes":
-        ok = isinstance(value, (list, tuple)) and len(value) > 0 and all(
-            isinstance(n, str) and n in scenes.SCENES for n in value)
+        ok = isinstance(value, (list, tuple)) and len(value) > 0 and all(_is_scene(n) for n in value)
         return list(value) if ok else None
     if field == "years":
         ok = isinstance(value, (list, tuple)) and len(value) == 2 and all(_is_int(y) for y in value)
@@ -130,7 +134,7 @@ def _checked_cues(value):
     rows = []
     for row in value:
         if not (_is_list(row) and len(row) == 2 and _is_list(row[0]) and 1 <= len(row[0]) <= MAX_CUE_WORDS
-                and isinstance(row[1], str) and row[1] in scenes.SCENES):
+                and _is_scene(row[1])):
             return None
         words = [scenes.cue_words(w) if isinstance(w, str) else "" for w in row[0]]
         # A word with no letter or digit would clean to nothing and never match.
@@ -146,7 +150,7 @@ def validate_bands(bands, known=None):
     A band is a non-empty string and, when `known` (the collections of the archive) is given, one of them; an
     unknown band is accepted when `known` is None, because the overrides also describe bands the tables lack.
     A field is dropped as a whole: `accent` and each palette color are 3 ints from 0 to 255, `palette` has 4
-    colors, `gel` has 7, `scenes` are names in the scene table, `years` is 2 ints, `name` is a non-empty string.
+    colors, `gel` has 7, `scenes` are scene names of either look, `years` is 2 ints, `name` is a non-empty string.
     `eras` is 1 to 32 rows of [year 1 to 9999, 4 colors] with no year twice, stored in year order; `cues` is 1 to
     64 rows of [1 to 32 words, scene name], the words stored as `scenes.cue_words` makes them.
     One bad row drops the field.

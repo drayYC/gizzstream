@@ -1391,7 +1391,7 @@ def test_r12_sheet_first_tile_is_the_stencil_over_its_scene(tool, tmp_path):
     # enlarged as the sheet does, and it is not the same scene drawn without the art.
     root = clean_root(tmp_path)
     out = tmp_path / "sheet.png"
-    assert tool.main(["sheet", str(root), str(out)]) == 0
+    assert tool.main(["sheet", str(root), str(out), "--look", "now"]) == 0
     band, date = "Phish", tool.SHEET_DATE
     name = next(n for n in scenes.band_scenes(band) if n in overlay.SHIFT or n in overlay.GLOW)
     pack = artpack.pack_for(band, (str(root), artpack.BUILTIN_ROOT))
@@ -1416,7 +1416,7 @@ def test_r12_sheet_band_without_a_pack_is_one_row_of_bare_scenes(tool, tmp_path,
     root = tmp_path / "art"
     put_pack(root, "Nobody", {"pack": 2})
     out = tmp_path / "sheet.png"
-    assert tool.main(["sheet", str(root), str(out)]) == 0
+    assert tool.main(["sheet", str(root), str(out), "--look", "now"]) == 0
     assert capsys.readouterr().out.strip() == f"wrote {out}"
     bare = [n for n in scenes.band_scenes("Nobody") if n in overlay.BARE]
     assert bare
