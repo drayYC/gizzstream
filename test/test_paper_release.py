@@ -67,6 +67,10 @@ NO_OBJECT = {
     "not json": ("{not json", UNREADABLE % "JSONDecodeError"),
     "a list": ("[1]", NOT_AN_OBJECT),
     "null": ("null", NOT_AN_OBJECT),
+    "the word alone": ('"now"', NOT_AN_OBJECT),
+    "empty": ("", UNREADABLE % "JSONDecodeError"),  # what a cut of the power can leave
+    # saved by an editor in another character set: not even its "now" can be trusted
+    "not utf-8": (b'{"look": "now", "note": "caf\xe9"}', UNREADABLE % "UnicodeDecodeError"),
 }
 # The states that are one: state -> (the object, the look, the lines that are logged)
 OBJECTS = {
@@ -83,10 +87,19 @@ OBJECTS = {
 }
 
 
+def no_object_file(tmp_path, state):
+    """The path of a ui.json as NO_OBJECT has it; nothing is there for no file and for the folder."""
+    content = NO_OBJECT[state][0]
+    path = ui_json(tmp_path)
+    if content is not None:
+        path.write_bytes(content if isinstance(content, bytes) else content.encode())
+    return path
+
+
 @pytest.mark.parametrize("state", NO_OBJECT)
 def test_r1_a_file_that_is_missing_or_no_object_gives_paper(tmp_path, caplog, state):
-    text, line = NO_OBJECT[state]
-    path = ui_json(tmp_path, text)
+    line = NO_OBJECT[state][1]
+    path = no_object_file(tmp_path, state)
     if state == "a folder":
         path.mkdir()
     loaded, logged = loaded_with_log(path, caplog)
@@ -113,9 +126,9 @@ def test_r2_a_save_leaves_the_look_lines_as_they_are_on_disk(tmp_path, state):
     assert {key: value for key, value in after.items() if key in ui_settings.LOOK_KEYS} == before
 
 
-@pytest.mark.parametrize("state", ("no file", "not json", "a list", "null"))
+@pytest.mark.parametrize("state", [state for state in NO_OBJECT if state != "a folder"])
 def test_r2_a_save_with_no_object_on_disk_writes_no_look_line(tmp_path, state):
-    path = ui_json(tmp_path, NO_OBJECT[state][0])
+    path = no_object_file(tmp_path, state)
     loaded = ui_settings.load(path)
     assert ui_settings.save(loaded, path)
     assert not set(ui_settings.LOOK_KEYS) & set(json.loads(path.read_text()))
@@ -136,6 +149,12 @@ def test_r4_a_file_from_before_the_paper_look_comes_up_in_paper(starts, tmp_path
     loaded, logged = loaded_with_log(ui_json(tmp_path, OLD_FILE), caplog)
     assert (loaded.look, loaded.fps_cap, loaded.paper_fps, logged) == ("paper", 20, 30, [])
     assert loaded.bands == {"GratefulDead": {"scenes": list(scenes.SCENES)[:2]}}
+
+
+def test_r4_a_file_from_before_the_paper_look_gets_the_paper_dial_onto_the_panel(starts):
+    (shown, _), err, untouched = starts["old dial"]
+    assert shown == [["timemachine.ui.paper", "Dial"]]
+    assert "the renderer failed" not in err and "Traceback" not in err and untouched
 
 
 # --- tools/ui_look.py ------------------------------------------------------------------------------------
@@ -191,6 +210,20 @@ def test_r5_each_call_writes_prints_and_loads_the_same_look(tmp_path, look_tool,
     else:
         assert list(json.loads(path.read_text()).items()) == list(left.items())
     assert ui_settings.load(path).look == new
+
+
+# Values of `look` that an owner could take for "now" or that are no text at all
+ODD_VALUES = [state for state, (data, _, lines) in OBJECTS.items() if lines]
+
+
+@pytest.mark.parametrize("state", ODD_VALUES)
+def test_r5_the_look_printed_as_old_is_the_one_load_gave(tmp_path, look_tool, capsys, caplog, state):
+    path = ui_json(tmp_path, OBJECTS[state][0])
+    before = ui_settings.load(path).look
+    assert look_tool.main(["now", "--no-restart"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f"look: {before} -> now"
+    loaded, logged = loaded_with_log(path, caplog)
+    assert loaded.look == "now" and logged == []  # the odd value is gone, and its warning with it
 
 
 @pytest.mark.parametrize("state", TOOL_STATES)
@@ -300,6 +333,39 @@ print(json.dumps(dict(
 )))
 """
 
+# Looks at the first Dial while the program is still up: `main` stops the renderer last, so the Dial is asked for
+# there, and what the renderer reports as on the panel is waited for
+FIRST_SHOWN = """
+import json
+import threading
+from timemachine.ui import push
+
+real_stop = push.PaperRenderer.stop
+
+
+def stop(renderer, *args):
+    running, = kept
+    shown, there = [], threading.Event()
+    report = running.on_shown
+
+    def on_shown(request):
+        report(request)
+        if request.name == "Dial":
+            shown.append([type(request).__module__, request.name])
+            there.set()
+
+    running.on_shown = on_shown
+    running.tick()  # what the loader posted
+    ui_app.open_dial(running)
+    running.tick()
+    there.wait(10)
+    print(json.dumps(shown[:1]))
+    return real_stop(renderer, *args)
+
+
+push.PaperRenderer.stop = stop
+"""
+
 NOW_FILE = '{"look": "now",\n "fps_cap": 17}'
 # A file of a box from before the paper look: no `look`, today's scene names and today's frame rate
 OLD_FILE = json.dumps({"fps_cap": 20, "bands": {"GratefulDead": {"scenes": list(scenes.SCENES)[:2]}}})
@@ -308,11 +374,12 @@ OLD_FILE = json.dumps({"fps_cap": 20, "bands": {"GratefulDead": {"scenes": list(
 @pytest.fixture(scope="module")
 def starts(tmp_path_factory):
     """Real starts of the program side by side: with `"look": "paper"` on disk a good one and one per fault, one
-    with `"look": "now"` and one with a file from before the paper look."""
+    with `"look": "now"` and two with a file from before the paper look."""
     paper_file = '{"look": "paper",\n "fps_cap": 17}'
     codes = {"good": (ORDER + START_PROBE + "print(json.dumps(order))\n", paper_file)}
     codes.update({name: (fault + START_PROBE, paper_file) for name, (fault, _) in FAULTS.items()})
     codes.update({name: (KEPT + START_PROBE + MENU, text) for name, text in (("now", NOW_FILE), ("old", OLD_FILE))})
+    codes["old dial"] = KEPT + FIRST_SHOWN + START_PROBE, OLD_FILE
     started, seen = {}, {}
     for name, (code, text) in codes.items():
         home = tmp_path_factory.mktemp(name)
