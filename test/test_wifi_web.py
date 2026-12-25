@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from timemachine.ui import theme
+from timemachine.ui.papermoon import letters, looks
 from timemachine.wifi.web import layout, make_server
 from timemachine.wifi.web.router import Request, Response, Router
 from .wifi_fakes import FakeMachine
@@ -415,11 +415,14 @@ def test_server__response_headers_forbid_caching_and_the_body_length_matches(ser
 
 
 def test_layout__the_colours_equal_the_screens_colours():
-    for name in ("BLACK", "INK", "MUTE", "FAINT", "OFF", "AMBER"):
-        assert getattr(layout, name) == getattr(theme, name), name
+    canyon = looks.POOL["canyon"]
+    screen = {"BLACK": canyon[6], "INK": tuple(int(v) for v in letters.INK), "MUTE": canyon[1], "FAINT": canyon[3],
+              "OFF": canyon[5], "AMBER": letters.AMBER}
+    for name, color in screen.items():
+        assert getattr(layout, name) == color, name
     page = layout.page("t", "").decode()
-    for name in ("BLACK", "INK", "MUTE", "FAINT", "OFF", "AMBER"):
-        assert layout.hexcolor(getattr(theme, name)) in page, name
+    for name, color in screen.items():
+        assert layout.hexcolor(color) in page, name
 
 
 def test_layout__touch_targets_are_at_least_44_px():

@@ -1,16 +1,16 @@
 """The look of the phone pages: one HTML document with inline CSS, and no outside address.
 
-The colours are the box's screen colours. They are repeated here because this package must not import the UI; a test
-holds the two sets equal.
+The colours are fixed ones of the box's paper look. They are repeated here because this package must not import the
+UI; a test holds them equal.
 """
 
 import html
 
-BLACK = (0, 0, 0)
-INK = (255, 255, 255)
-MUTE = (178, 178, 192)
-FAINT = (92, 92, 108)
-OFF = (46, 46, 58)
+BLACK = (12, 8, 30)
+INK = (255, 243, 222)
+MUTE = (255, 198, 130)
+FAINT = (172, 60, 72)
+OFF = (40, 20, 76)
 AMBER = (255, 190, 40)
 
 
@@ -34,6 +34,7 @@ label.row input{{width:22px;height:22px}}
 label.row span.lock{{margin-left:auto;color:{hexcolor(MUTE)}}}
 input[type=text],input[type=password]{{box-sizing:border-box;width:100%;min-height:44px;padding:8px 12px;
 font-size:18px;background:{hexcolor(OFF)};color:{hexcolor(INK)};border:1px solid {hexcolor(FAINT)};border-radius:8px}}
+input::placeholder{{color:{hexcolor(MUTE)};opacity:1}}
 button{{min-height:44px;width:100%;margin-top:16px;font-size:18px;font-weight:bold;background:{hexcolor(AMBER)};
 color:{hexcolor(BLACK)};border:0;border-radius:8px}}
 """

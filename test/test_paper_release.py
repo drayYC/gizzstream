@@ -7,10 +7,12 @@ import dataclasses
 import datetime
 import json
 import logging
+import re
 import subprocess
 import sys
 import threading
 import types
+from html.parser import HTMLParser
 
 import pytest
 
@@ -19,14 +21,17 @@ from timemachine.ui import adapters, anim, paper, scenes, states
 from timemachine.ui import app as app_mod
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Landing, RandomTrip, Spin, Static, Travel
-from timemachine.ui.papermoon import core, motion
+from timemachine.ui.papermoon import core, letters, looks, motion
+from timemachine.wifi.web import layout
 
 from .test_paper_engine import (ROOT, START_PROBE, FakeRestart, MainRun, loaded_with_log, look_tool,  # noqa: F401
                                 no_ui_thread_left, process_state, ui_json)
 from .test_paper_stage import FAR, asked, look, on, playing_desk, same, trip_of, unslept  # noqa: F401
 from .test_show_end import FIRST, GdJack, Rig, slow_rig
 from .test_this_day import rig_playing, to_dial_running
+from .test_wifi_web import NETWORKS, ask, bound, served  # noqa: F401
 from .ui_fakes import MENU_TWO, AppClock, MenuRig
+from .wifi_fakes import FakeMachine
 
 REFUSED = "paper: cannot start, today's look instead: "
 PICTURE_BYTES = 160 * 128 * 2
@@ -1098,3 +1103,214 @@ def test_r16_a_stop_of_the_app_ends_the_wait_at_the_next_read(tmp_path, monkeypa
     w.switch()
     assert len(w.sleeps) == 3 and w.jack.seeks == [] and ("pause", False) not in w.jack.events
     assert not_restored(caplog) == []
+
+
+# --- the phone page -------------------------------------------------------------------------------------
+
+# One part of a selector the page may use: a tag, classes and [attribute=value], and ::placeholder.
+SELECTOR_PART = re.compile(r"([a-z0-9]*)((?:\.[\w-]+|\[[\w-]+=[\w-]+\])*)(::placeholder)?")
+VOID = ("meta", "input", "br")
+# A browser gives these a text color and a ground of its own, so the page's do not reach them by themselves.
+OWN_COLORS = ("input", "button")
+
+
+def page_rules(style):
+    """[(parts, weight, declarations)] of a style sheet; a selector this cannot read fails the test."""
+    assert "@" not in style and "/*" not in style
+    rules = []
+    for block in style.split("}"):
+        if not block.strip():
+            continue
+        selectors, body = block.split("{")
+        declared = dict((name.strip(), value.strip()) for name, value in
+                        (line.split(":", 1) for line in body.split(";") if line.strip()))
+        for selector in selectors.split(","):
+            parts = [SELECTOR_PART.fullmatch(word) for word in selector.split()]
+            assert parts and all(parts), selector
+            narrow = sum(p[2].count(".") + p[2].count("[") for p in parts)
+            tags = sum(bool(p[1]) + bool(p[3]) for p in parts)
+            rules.append((parts, (narrow, tags), declared))
+    return rules
+
+
+def part_fits(part, element):
+    tag, attributes = element
+    classes = (attributes.get("class") or "").split()
+    if part[1] and part[1] != tag:
+        return False
+    if any(name not in classes for name in re.findall(r"\.([\w-]+)", part[2])):
+        return False
+    return all(attributes.get(name) == value for name, value in re.findall(r"\[([\w-]+)=([\w-]+)\]", part[2]))
+
+
+def declared_for(rules, chain, placeholder=False):
+    """What the rules say of the last element of `chain`, or of its placeholder, and which of them said a color."""
+    found = []
+    for number, (parts, weight, declared) in enumerate(rules):
+        if bool(parts[-1][3]) != placeholder or not part_fits(parts[-1], chain[-1]):
+            continue
+        above = iter(reversed(chain[:-1]))
+        if all(any(part_fits(part, element) for element in above) for part in reversed(parts[:-1])):
+            found.append((weight, number, declared))
+    said, by = {}, {}
+    for _, number, declared in sorted(found, key=lambda f: f[:2]):
+        said.update(declared)
+        by.update({name: number for name in declared})
+    return said, by.get("color")
+
+
+class Texts(HTMLParser):
+    """Every text of a served page with the color and the ground the page's own style sheet gives it."""
+
+    def __init__(self, document):
+        super().__init__()
+        self.rules = page_rules(document.split("<style>")[1].split("</style>")[0])
+        self.stack = []  # (element, color, ground)
+        self.pairs = []  # (what it is, color, ground)
+        self.used = set()  # the rules whose color some text took
+        self.feed(document)
+
+    def handle_starttag(self, tag, attributes):
+        element = (tag, dict(attributes))
+        chain = [e for e, _, _ in self.stack] + [element]
+        said, rule = declared_for(self.rules, chain)
+        _, color, ground = self.stack[-1] if self.stack else (None, None, None)
+        if tag in OWN_COLORS:
+            color, ground = None, None
+        color = (said["color"], rule) if "color" in said else color
+        ground = said.get("background", ground)
+        kind = element[1].get("type")
+        if tag == "input" and kind in ("text", "password"):
+            self.add("typed " + kind, color, ground)
+            if "placeholder" in element[1]:
+                hint, hint_rule = declared_for(self.rules, chain, placeholder=True)
+                # Without a color the browser picks a grey; without the opacity some browsers fade the color.
+                assert hint.get("opacity") == "1", "placeholder"
+                self.add("placeholder", (hint["color"], hint_rule), ground)
+        if tag not in VOID:
+            self.stack.append((element, color, ground))
+
+    def handle_endtag(self, tag):
+        assert self.stack.pop()[0][0] == tag
+
+    def handle_data(self, data):
+        element, color, ground = self.stack[-1] if self.stack else (("",), None, None)
+        if data.strip() and element[0] not in ("title", "style", "script"):
+            self.add(f"{element[0]}: {data.strip()[:30]}", color, ground)
+
+    def add(self, what, color, ground):
+        assert color is not None and ground is not None, what
+        self.used.add(color[1])
+        self.pairs.append((what, color[0], ground))
+
+
+def contrast(one, other):
+    """The WCAG 2 contrast of two `#rrggbb` colors."""
+    def luminance(color):
+        assert re.fullmatch("#[0-9a-f]{6}", color), color
+        channels = [int(color[at:at + 2], 16) / 255 for at in (1, 3, 5)]
+        r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    low, high = sorted((luminance(one), luminance(other)))
+    return (high + 0.05) / (low + 0.05)
+
+
+def phone_pages(served):
+    """name -> (server, headers, document) of every kind of page the setup serves."""
+    pages = {}
+
+    def keep(name, method="GET", path="/", networks=NETWORKS, form=None, **machine):
+        server = served(FakeMachine(networks, **machine))[1]
+        status, headers, text = ask(server, method, path, form=form)
+        assert status == 200, name
+        pages[name] = (server, headers, text)
+
+    keep("list")
+    keep("no networks", networks=())
+    keep("failed", state="failed", network="Home")
+    keep("joining", state="joining", network="Home")
+    keep("short password", "POST", "/join", form={"ssid": "Home", "password": "x"})
+    keep("joined", "POST", "/join", form={"ssid": "Home", "password": "long enough"})
+    return pages
+
+
+def test_r17_the_six_colors_are_those_of_the_paper_look():
+    canyon = looks.POOL["canyon"]
+    theirs = {"BLACK": canyon[6], "INK": tuple(int(v) for v in letters.INK), "MUTE": canyon[1], "FAINT": canyon[3],
+              "OFF": canyon[5], "AMBER": letters.AMBER}
+    assert {name: getattr(layout, name) for name in theirs} == theirs
+
+
+def test_r17_every_text_of_the_served_pages_stands_out_from_its_ground(served):
+    used, kinds = set(), set()
+    for name, (_, _, document) in phone_pages(served).items():
+        page = Texts(document)
+        for what, color, ground in page.pairs:
+            assert contrast(color, ground) >= 4.5, (name, what, color, ground)
+        used |= page.used
+        kinds |= {what for what, _, _ in page.pairs}
+        rules = page.rules
+    assert "placeholder" in kinds
+    # No rule that colors text is left unmeasured: each one reached a text of some page.
+    assert used == {number for number, (_, _, declared) in enumerate(rules) if "color" in declared}
+
+
+HEAD = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Wi-Fi setup</title><style>')
+TOP = "</style></head><body><main><h1>Wi-Fi setup</h1>"
+END = "</main></body></html>"
+LOCK = '<span class="lock" title="Needs a password">&#128274;</span>'
+ROWS = (f'<label class="row"><input type="radio" name="ssid" value="Cafe">Cafe{LOCK}</label>'
+        '<label class="row"><input type="radio" name="ssid" value="Library">Library</label>'
+        f'<label class="row"><input type="radio" name="ssid" value="Home">Home{LOCK}</label>')
+NONE_FOUND = '<p class="note">No networks were found.</p>'
+FORM = ('<form method="post" action="http://{bound}/join"><h2>Networks found when setup began</h2>'
+        '<p class="note">This list is from when setup began.</p>{rows}<h2>My network isn\'t listed</h2>'
+        '<input type="text" name="typed" maxlength="32" placeholder="Network name" autocapitalize="off" '
+        'autocorrect="off" spellcheck="false"><h2>Password</h2>'
+        '<input type="password" id="password" name="password" maxlength="63" autocomplete="off">'
+        '<label class="row"><input type="checkbox" id="show">Show password</label>'
+        '<button type="submit">Join</button></form><script>\n'
+        'var box = document.getElementById("show");\n'
+        'var field = document.getElementById("password");\n'
+        'box.onchange = function () {{\n'
+        '  field.type = box.checked ? "text" : "password";\n'
+        '}};\n'
+        '</script>')
+JOINING = ('<p class="notice">The box is joining Home. Your phone will leave this Wi-Fi. '
+           'Look at the box&#x27;s screen.</p>')
+# What follows the heading on each page: the notice, and the networks of the form, None for no form
+BODIES = {
+    "list": ("", ROWS),
+    "no networks": ("", NONE_FOUND),
+    "failed": ('<p class="notice">Couldn&#x27;t join Home. Check the password.</p>', ROWS),
+    "joining": (JOINING, None),
+    "short password": ('<p class="notice">The password must be 8 to 63 characters</p>', ROWS),
+    "joined": (JOINING, None),
+}
+
+
+def test_r18_each_page_has_the_same_words_fields_addresses_and_headers(served):
+    pages = phone_pages(served)
+    assert set(pages) == set(BODIES)
+    for name, (server, headers, document) in pages.items():
+        notice, rows = BODIES[name]
+        form = "" if rows is None else FORM.format(bound=bound(server), rows=rows)
+        head, rest = document.split("<style>")
+        assert head + "<style>" == HEAD, name
+        assert rest[rest.index("</style>"):] == TOP + notice + form + END, name
+        assert set(headers) == {"Server", "Date", "Cache-Control", "Content-Length", "Content-Type"}, name
+        assert headers["Cache-Control"] == "no-store", name
+        assert headers["Content-Type"] == "text/html; charset=utf-8", name
+        assert int(headers["Content-Length"]) == len(document.encode("utf-8")), name
+
+
+def test_r18_the_style_fetches_no_address_font_file_or_script(served):
+    for name, (_, _, document) in phone_pages(served).items():
+        style = document.split("<style>")[1].split("</style>")[0]
+        for fetch in ("@", "url(", "//", "src", "<", "expression("):
+            assert fetch not in style, (name, fetch)
+        assert re.findall(r"font(?:-family)?:[^;}]*sans-serif", style) == [
+            "font:18px/1.4 -apple-system,Helvetica,Arial,sans-serif"], name
+        assert "font-family" not in style, name
