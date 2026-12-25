@@ -1,0 +1,98 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "paper-release",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_paper_release.py has a passing test for each of R1 to R20 and takes at most 60 s alone (R22); none fail, none is skipped, none tries the network, and the older files report no fewer tests than the 9668 of the base, those of spec 4.8 judged apart by file",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/paper-release/validation/v1-paper-release-tests-pass.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V1: no test passed from test/test_paper_release.py"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/paper-release/validation/v1-paper-release-tests-pass.py",
+          "--cases",
+          "plans/paper-release/validation/v1-base-cases.json",
+          "--add",
+          "plans/paper-release/validation/v1-planted-additions.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 1620
+    },
+    {
+      "id": "V2",
+      "title": "Only what the spec allows changed since the merge base (R21): papermoon/, GD.py, updater.py, sonos.py, bin/, the reference pictures, the other tools and documents, the older tests but those of 4.8 and the other plans are untouched; NO_AUDIO is 60 s and every other named number and every text of today is still there; nothing outside plans/ changed outside the release lines",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/paper-release/validation/v2-only-allowed-files-change.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V2: 1 of 1 new files are missing"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/paper-release/validation/v2-only-allowed-files-change.py",
+          "--planted",
+          "plans/paper-release/validation/v2-planted-pass.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 30
+    },
+    {
+      "id": "H1",
+      "title": "H1 (what the gift box will do)",
+      "kind": "human",
+      "human": {
+        "look_at": "After the merge, on unit 1 only (Wi-Fi \"This One\"). Do H1, H2, H3, H4 in this order, and do H1 before anything else puts the merged version on the box. H1 takes about 15 minutes. You need: to be at the box, headphones or a speaker on the jack, and the login, without sudo. On the Mac run `caffeinate -i ssh drayensor@tm1.local`. First see that the box still has a version from before the merge: `cd ~/gizzstream && git log -1 --format=%s`. If the line it prints names paper-release, stop and say so in the build session. Then bring the earlier look back, as on a box that never chose a look: `[ \"$(hostname)\" = tm1 ] && cd ~/gizzstream && ~/tm-env/bin/python tools/ui_look.py now`. The program restarts and shows the earlier look. Then let Update take the merged version: `~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"main\";json.dump(d,open(p,\"w\"),indent=1)' && sync`. Now at the box: open the menu and choose UPDATE. Do nothing more; it can take several minutes. When the box is back, turn a knob, play a show, and listen. Wait five minutes more, and then run `cd ~/gizzstream && git log -1 --format=%s` again: now the line names paper-release. If the screen said `Rolled back` or `Update failed`, or the earlier look is back, H1 has failed: stop and say what you see. If you ever need to restart the box, use Settings > Restart (in the earlier look, RESTART in the menu); never pull the power. How to record, in the build session: first `record paper-release Hn fail` for each check that failed (H1, H2, H3 or H4), then the ones that passed in one line; if all four passed that is `record paper-release H1 H2 H3 H4 pass`.",
+        "pass_when": "The box comes back in the paper look by itself, plays, and the update is not undone."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "H2 (a night with 1 GB)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1, overnight. You need: to be at the box in the evening and in the morning, headphones or a speaker on the jack, and the login, with sudo. On the Mac run `caffeinate -i ssh drayensor@tm1.local`. First, once for H2, H3 and H4, put the merged program on the box. On the box run `[ \"$(hostname)\" = tm1 ] && cd ~/gizzstream && git fetch origin && git checkout --detach origin/main && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"main\";json.dump(d,open(p,\"w\"),indent=1)' && sync && ~/tm-env/bin/python tools/ui_look.py paper`. If a command reports an error, stop and say what you see. Then give the box the memory of unit 2, once: `sudo cp -n /boot/firmware/config.txt /boot/firmware/config-before-h2.txt && printf '\\n[all]\\ntotal_mem=1024\\n' | sudo tee -a /boot/firmware/config.txt && sync`. At the box choose Settings > Restart; never pull the power. When it is back, log in again and run `grep MemTotal /proc/meminfo`: it must say about 1000000 kB or less. If it says more, stop and say what you see. At the box choose This box as the speaker, set Tour mode to On and Settings > Visuals to On, play a show, and wait until the art has opened. On the box run `sudo -v` first, and then `nohup sudo bash -c 'for i in $(seq 600); do date \"+at %F %H:%M\"; journalctl -u timemachine --since=-70s -o cat --no-pager | grep \" paper: \"; systemctl show -p MainPID timemachine; grep MemAvailable /proc/meminfo; sleep 60; done' > ~/paper-release-night.txt 2>&1 &`. It writes the numbers of each minute to the file ~/paper-release-night.txt for about ten hours and then ends by itself. After three minutes run `tail -n 8 ~/paper-release-night.txt`: there must be a `paper: Ambient` line, a `MainPID=` line and a `MemAvailable` line. If one is missing, stop and say what you see. Then type `exit`, and leave the box alone for the night. In the morning log in again and run these five. The number of minutes written: `grep -c '^at ' ~/paper-release-night.txt`; after ten hours it is about 590 or more, and far fewer means that the box itself restarted. The restarts of the app: `grep -o 'MainPID=.*' ~/paper-release-night.txt | sort | uniq -c`; one line is good, more lines mean a restart. The five lowest amounts of available memory, in kB: `grep MemAvailable ~/paper-release-night.txt | sort -k2 -n | head -n 5`; 200 MB is 200000 here. The five slowest minutes of the art, in pictures a second: `grep 'paper: Ambient' ~/paper-release-night.txt | grep -o '[0-9.]* a second' | sort -n | head -n 5`. What else the paper look wrote: `grep ' paper: ' ~/paper-release-night.txt | grep -v ' late, ' | sort | uniq -c`; no output is good. Paste all five into the build session. Then take the setting out again, also if H2 failed: `sudo mv /boot/firmware/config-before-h2.txt /boot/firmware/config.txt && sync`, and at the box Settings > Restart. When it is back, `grep -c total_mem /boot/firmware/config.txt` must say 0, and `grep MemTotal /proc/meminfo` must say more than it did in the night. Record with `record paper-release H2 pass` or `record paper-release H2 fail`, or together with the others as H1 says.",
+        "pass_when": "No restart of the app, 200 MB or more available all night, and 29 pictures a second or more."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "H3 (phone)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2, with the memory setting taken out again. About 10 minutes. You need: to be at the box, its Ethernet cable unplugged, and your phone. No sound and no login. In the menu choose Settings > Wi-Fi and then Set up. Follow the screen with your phone: scan the code, and the page of the box opens. Look at the page beside the box: the dark violet ground, the cream text, the light orange headings, the yellow button, and the light orange hint \"Network name\" in its empty field. Read every line of it. Then choose the Wi-Fi \"This One\", type its password, and send it. Wait until the box says that it has joined. Plug the Ethernet cable in again if there was one. Record with `record paper-release H3 pass` or `record paper-release H3 fail`, or together with the others as H1 says.",
+        "pass_when": "The page matches the box, reads well and works."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "H4 (speaker)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H3, with the Wi-Fi back. About 20 minutes. You need: to be at the box, headphones or a speaker on the jack, and the Sonos room Office. No login. With This box as the speaker, play a show from archive.org. When the first song has played for a minute, note the time that the screen shows for the song, open the menu, choose Speaker and then Office. When the Office plays, note the time again, and choose Speaker and then This box. The change back can take up to about 40 seconds if archive.org is slow; wait for it. Then go on to the third song, let it play for a minute, and do the same again: Office, and back to This box. Record with `record paper-release H4 pass` or `record paper-release H4 fail`, or together with the others as H1 says. If one of the four failed, `stable` stays where it is and a fix build follows. When all four are recorded as passed, use unit 1 as it is for two days. That wait matters, because the next step is what changes the gift box at its next update. If nothing went wrong in the two days, on the Mac run `cd ~/dev/gizzstream && git fetch origin && git push origin origin/main:stable`. Then log in to unit 1 as H1 says and run the first long command of H2 once more with `origin/stable` in place of `origin/main` and `\"stable\"` in place of `\"main\"`; it keeps the paper look. If you want the earlier look back on unit 1 at any time, run `cd ~/gizzstream && ~/tm-env/bin/python tools/ui_look.py now` there.",
+        "pass_when": "The song carries on each time, in the first and in the third song, within a few seconds of where it was."
+      }
+    }
+  ]
+}
