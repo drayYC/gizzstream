@@ -18,7 +18,8 @@ import pytest
 from PIL import Image, ImageDraw
 
 import timemachine.ui
-from timemachine.ui import anim, artpack, paper, paper_art, prebuild, scenes, screens, theme, viz
+from timemachine.ui import anim, artpack, overlay, paper, paper_art, prebuild, scenes, screens, theme, viz
+from timemachine.ui import app as app_mod
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Closing, Landing, Opening, RandomTrip, Spin, Travel
 from timemachine.ui.input import InputModel
@@ -1307,19 +1308,20 @@ def put_art(home, manifest, files):
     put_pack(home / ".gizzstream" / "art", BAND, manifest, files)
 
 
-def band_art_shown(tmp_path, monkeypatch, home, manifest=None, files=None):
-    """The first picture of the band art on a box whose owner has the pack `manifest`, drawn after one second."""
+def band_art_shown(tmp_path, monkeypatch, home, manifest=None, files=None, name="art", **settings):
+    """The scene `name`, made of the band's pictures, and its picture a second after the opening on a box whose owner
+    has the pack `manifest`."""
     folder = tmp_path / home
     folder.mkdir()
     monkeypatch.setenv("HOME", str(folder))
     if manifest is not None:
         put_art(folder, manifest, files)
     artpack.clear()
-    box, made = through_the_app("art", monkeypatch)
+    box, made = through_the_app(name, monkeypatch, **settings)
     box.g.clock.advance(1.0)
     one_picture(box)
     [(_, times)] = [each for each in made if each[0] is box.scene.part.rose]
-    same(box.scene.picture, as_papermoon(box, "art", times))
+    same(box.scene.picture, as_papermoon(box, name, times))
     shows(box.g, core.to565(box.scene.picture))
     return box.scene.part.rose, box.scene.picture.copy()
 
@@ -1340,6 +1342,92 @@ def test_r26_the_owners_pack_reaches_the_panel_and_a_bad_one_does_not(tmp_path, 
             scene, picture = band_art_shown(tmp_path, monkeypatch, home, manifest, content)
             assert not scene.own
             same(picture, without)
+    finally:
+        artpack.clear()
+
+
+def test_r27_with_art_off_the_bouncing_icon_is_still_the_owners(tmp_path, monkeypatch, unslept):  # noqa: F811
+    off = ui_settings.Settings(art=False)
+    ui_settings.apply(off)  # as `app.main` does with what `ui.json` gave
+    try:
+        theirs, without = band_art_shown(tmp_path, monkeypatch, "none", name="bounce", art=False)
+        mine, shown = band_art_shown(tmp_path, monkeypatch, "mine", {"pack": 1, "icon": "i.png"},
+                                     {"i.png": png_bytes((12, 40), OWN)}, name="bounce", art=False)
+        assert not mine.disc and mine.m.shape != theirs.m.shape and (shown != without).any()
+    finally:
+        ui_settings.apply(ui_settings.Settings())
+        artpack.clear()
+
+
+GOOD = png_bytes((60, 40), OWN)
+# A pack of one stencil, one sprite and an icon, and what stands where its picture files should be
+PICTURES = {"pack": 1, "stencils": [{"file": "s.png"}], "sprites": [{"file": "a.png"}], "icon": "i.png"}
+BROKEN = {
+    "pack.json is a folder": (None, {}),
+    "pack.json is not text": (b"\xff\xfe\x00", {}),
+    "pack.json is of another kind": (b'{"pack": 2, "icon": "i.png"}', {"i.png": GOOD}),
+    "no picture files": (PICTURES, {}),
+    "not pictures": (PICTURES, dict.fromkeys(("s.png", "a.png", "i.png"), b"not a picture")),
+    "pictures cut off": (PICTURES, dict.fromkeys(("s.png", "a.png", "i.png"), GOOD[:len(GOOD) // 2])),
+    "clear stencil and icon": ({**PICTURES, "sprites": []},
+                               dict.fromkeys(("s.png", "i.png"), png_bytes((60, 40), (0, 0, 0, 0)))),
+}
+
+
+def scenes_of_the_pack(tmp_path, monkeypatch, home, manifest=None, files=None):
+    """Band art and the icon, made as a box makes them with this pack in the home folder, each with some of the
+    pictures the renderer would draw of it."""
+    folder = tmp_path / home
+    folder.mkdir()
+    monkeypatch.setenv("HOME", str(folder))
+    if files is not None:
+        pack = put_pack(folder / ".gizzstream" / "art", GD.collection, {}, files)
+        if manifest is None:
+            (pack / "pack.json").unlink()
+            (pack / "pack.json").mkdir()
+        elif isinstance(manifest, bytes):
+            (pack / "pack.json").write_bytes(manifest)
+        else:
+            (pack / "pack.json").write_text(json.dumps(manifest), encoding="utf-8")
+    artpack.clear()
+    out = []
+    for name in ("art", "bounce"):
+        scene = paper._bloom(name, paper.view_of(GD))[0]
+        out.append((scene, [scene.draw(t) for t in (paper.ART_FROM, 11.5, 28.0)]))
+    return out
+
+
+@pytest.mark.parametrize("broken_as", BROKEN)
+def test_r26_a_broken_pack_leaves_the_built_in_art_and_icon(tmp_path, monkeypatch, broken_as):
+    try:
+        without = scenes_of_the_pack(tmp_path, monkeypatch, "none")
+        with_it = scenes_of_the_pack(tmp_path, monkeypatch, "broken", *BROKEN[broken_as])
+        assert not with_it[0][0].own
+        for (_, expected), (_, drawn) in zip(without, with_it):
+            for a, b in zip(expected, drawn):
+                same(b, a)
+    finally:
+        artpack.clear()
+
+
+def test_r26_broken_pictures_are_passed_over_for_the_good_one_beside_them(tmp_path, monkeypatch):
+    manifest = {"pack": 1, "stencils": [{"file": "gone.png"}, {"file": "bad.png"}, {"file": "s.png"}],
+                "sprites": [{"file": "bad.png"}], "icon": "bad.png"}
+    try:
+        without = scenes_of_the_pack(tmp_path, monkeypatch, "none")
+        (art, _), (icon, drawn) = scenes_of_the_pack(tmp_path, monkeypatch, "one", manifest,
+                                                    {"bad.png": GOOD[:40], "s.png": GOOD})
+        assert art.own and len(art.art) == 1 and not icon.disc
+        assert icon.m.shape != without[1][0].m.shape  # the good stencil, not the built-in icon
+    finally:
+        artpack.clear()
+
+
+def test_r26_a_broken_pack_that_replaces_leaves_the_record_and_its_disc(tmp_path, monkeypatch):
+    try:
+        (art, _), (icon, _) = scenes_of_the_pack(tmp_path, monkeypatch, "replace", {**PICTURES, "replace": True}, {})
+        assert not art.own and art.count == 0 and art.art[0][0] is None
+        assert icon.disc
     finally:
         artpack.clear()
 
@@ -2302,6 +2390,115 @@ def test_r21_a_scene_that_waits_when_the_art_goes_off_is_not_made(scenes_made, o
     assert asked_for(desk) == ["sea", "rays"] and is_a(part.rose, "sea")
 
 
+def next_show(desk, data, show):
+    """Another show plays: its stage is made, and then the scene its art would open with."""
+    desk.post(Spin(show, data=data))
+    look(desk)
+    desk.scene.builder.step()
+    look(desk, 0.1)
+    look(desk, paper.AHEAD + 0.1)
+    make_all(desk)
+
+
+def test_r22_slow_scenes_are_counted_over_the_shows_and_each_is_left_out_with_one_line(caplog):
+    caplog.set_level("INFO", logger=paper.__name__)
+    desk = playing_with(chosen(1, *CHEAP))
+    open_art(desk, chosen(2, *CHEAP))
+    assert desk.scene.slow(9.8) is False
+    assert desk.scene.slow(9.1) is False  # the same scene a second time counts once
+    assert left_out_lines(caplog) == ["paper: rose left out, 9.8 a second"]
+
+    next_show(desk, chosen(3, *CHEAP), PHISH)
+    part = open_art(desk, chosen(4, *CHEAP), PHISH)
+    assert is_a(part.rose, "kaleido")
+    assert desk.scene.slow(8.0) is False
+    part = settled(desk)
+    assert is_a(part.rose, "rays")
+    assert desk.scene.slow(7.0) is True
+    assert left_out_lines(caplog) == ["paper: rose left out, 9.8 a second", "paper: kaleido left out, 8.0 a second",
+                                      "paper: rays left out, 7.0 a second"]
+
+    asked = asked_for(desk)
+    next_show(desk, chosen(5, *CHEAP), GD)
+    part = open_art(desk, chosen(6, *CHEAP))
+    assert part.rose is None and asked_for(desk) == asked
+
+
+def test_r22_the_owners_list_of_one_scene_goes_on_with_the_bands_when_that_one_is_slow():
+    chooser = chooser_for(bands={GD.collection: {"scenes": ["rays"]}})
+    data = chooser(screens.ShowView(GD.collection, GD.date, "", n=GD.n, N=GD.N), (), 0, 1)
+    assert data.names == ("rays",)
+    desk = playing_with(data)
+    part = open_art(desk, dataclasses.replace(data, step=2))
+    assert is_a(part.rose, "rays")
+    desk.scene.slow(9.0)
+    look(desk, 0.1)
+    make_all(desk)
+    look(desk, 0.1)
+    assert is_a(part.rose, next(name for name in data.spare if name != "rays"))
+    assert part.opens and part._at == paper.FROM_MIDDLE
+
+
+def switched_desk():
+    """A desk whose scene reads the owner's switch from the list that is returned with it."""
+    on, desk = [True], Desk()
+    desk.scene = paper.Scene(playing_desk().scene.builder, lambda: desk.now, desk.scene.today, lambda: on[0])
+    return desk, on
+
+
+@pytest.mark.parametrize("back_on", ("within the move", "after it"))
+@pytest.mark.parametrize("move", ("opening", "change"))
+def test_r21_the_switch_turned_in_the_middle_of_a_move_leaves_the_move_to_end(move, back_on):
+    """Two desks, one of them with its switch turned. The move looks the same on both; with the switch off no scene
+    is asked for, and turned on again the desk asks for what the other one has."""
+    (calm, _), (desk, on) = switched_desk(), switched_desk()
+    desks = calm, desk
+    first, second = chosen(1, "rays", then=("tunnel",)), chosen(3, "tunnel", song=2, then=("kaleido",))
+    for each in desks:
+        each.post(Spin(GD, data=first))
+        look(each)
+        look(each, 2.0)
+        make_all(each)
+        each.post(Opening(GD, data=chosen(2, "rays", then=("tunnel",))))
+        look(each)
+    if move == "change":
+        for each in desks:
+            look(each, 1.0)
+            tell(each, second)
+            make_all(each)
+            look(each, 0.1)
+    for each in desks:
+        look(each, 0.2)
+    part = desk.scene.part
+    assert part.moving and part.opens
+    asked = asked_for(desk)
+    assert asked == asked_for(calm)
+    on[0] = False
+    for _ in range(2):
+        same(look(desk, 0.1), look(calm, 0.1))
+    if back_on == "within the move":
+        on[0] = True
+        assert part.moving
+    for _ in range(8):
+        same(look(desk, 0.1), look(calm, 0.1))
+    assert not part.moving and is_a(part.rose, "rays" if move == "opening" else "tunnel")
+    if back_on == "after it":
+        assert asked_for(desk) == asked
+        later = chosen(4, "kaleido", song=3)
+        shown = part.rose
+        tell(desk, later, after=paper.AHEAD + 0.1)
+        look(desk, paper.AHEAD + 0.1)
+        assert asked_for(desk) == asked and part.rose is shown and not part.moving
+        on[0] = True
+        look(desk, 0.1)
+        assert asked_for(desk)[-1] == "kaleido"
+        make_all(desk)
+        look(desk, 0.1)
+        assert is_a(part.rose, "kaleido") and part._at == paper.FROM_MIDDLE
+    else:
+        assert asked_for(desk) == asked_for(calm)
+
+
 # ---------------------------------------------------------------- the stops of the drive
 LATER = tuple(f"1996-01-{day:02}" for day in range(1, 10))
 HALLS = {iso: f"Hall {n}, Town {n}, NY" for n, iso in enumerate(LATER, 1)}
@@ -2415,6 +2612,45 @@ def test_r23_one_venue_is_asked_for_at_a_time_and_none_twice(monkeypatch):
     assert rounds(3) == []
     app._chooser.tour = ("1972-05-08",)  # another show
     assert rounds(2) == [("facts", "1972-05-08")]
+
+
+def test_r23_reads_that_fail_and_a_cleared_cache_leave_the_known_stops_and_nothing_asked_again(monkeypatch):
+    monkeypatch.setattr(app_mod, "FACTS_KEPT", 3)
+    later = LATER[:6]
+    app = make_app(RecordingRenderer(), AppClock(), settings=ui_settings.Settings(look="paper", bands=DRIVES))
+    app._archive = SavedArchive({
+        iso: [SavedTape(CODE, f"ph{iso}", HALLS[iso], OSError("no card") if iso == later[3] else None)]
+        for iso in later})
+    app._snap = dataclasses.replace(app._snap, artists={iso: (CODE,) for iso in ("1995-12-31", *later)})
+    app._adapter = fl_adapters.PlayerAdapter(SavedPlayer(progress=lambda: (1.0, 200.0, 1.0)))
+    app._playing, app.controller.play_state = ("ph", THIS, "1995-12-31"), "play"
+    app._chooser(a_view(venue=THIS), (), 0, 1)
+
+    asked = []
+
+    def rounds(times):
+        for _ in range(times):
+            app._idle()
+            while not app.work.empty():
+                item = app.work.get_nowait()
+                if item[0] == "facts":
+                    asked.append(item[1])
+                    app.execute(item)
+
+    rounds(20)
+    assert asked == list(later)  # each once, the one that failed too
+
+    # The fourth read failed, and the third good one after it emptied the cache: two dates are known.
+    job = paper.Job("drive", lambda: paper._bloom("drive", paper.view_of(a_view(venue=THIS)), app._chooser.stops))
+    job.build(0, {})
+    drive, picture = job.result
+    assert [(date, venue["hall"]) for date, venue in drive.stops] == [
+        stop(iso, hall) for iso, hall in (("1995-12-31", "Barton Hall"),
+                                          *((iso, HALLS[iso].split(",")[0]) for iso in later[4:]))]
+    assert picture is not None
+    drive.draw(20.0)
+    rounds(5)
+    assert asked == list(later)
 
 
 def test_r23_the_venues_go_from_the_app_to_the_drive_on_the_panel(monkeypatch, unslept):  # noqa: F811
@@ -2547,6 +2783,62 @@ def test_r28_the_sheet_draws_each_look_from_its_folder_and_no_other_art(tool, tm
         own, art = gallery.band_art(band)
         assert own and len(art) == len(before[1])
         assert all((a[0] == b[0]).all() for a, b in zip(art, before[1]))
+
+
+# Today's sheet of the pack below, tile by tile: (scene, which stencil, which sprite), from today's rules. A stencil
+# goes over the first two of the band's scenes that take one and that it names, a sprite over the first it names,
+# six tiles at most; then the scenes drawn from the band's art alone.
+TODAY_STENCILS = (None, ("aurora", "storm"), ("liquid", "plasma"))  # the scenes each stencil names
+TODAY_SPRITES = (None, ("stars", "drip"))
+TODAY_TILES = {
+    "GratefulDead": ((5, 8, 1977), (("tiedye", 0, None), ("storm", 0, None), ("storm", 1, None), ("liquid", 2, None),
+                                    ("tiedye", None, 0), ("drip", None, 1)), ("roses", "dvd")),
+    CODE: ((10, 10, 2022), (("rings", 0, None), ("lino", 0, None), ("aurora", 1, None), ("liquid", 2, None),
+                            ("plasma", 2, None), ("rings", None, 0)), ("dvd",)),  # a seventh tile is left off
+}
+
+
+def todays_row(band):
+    date, over_scenes, bare = TODAY_TILES[band]
+    colors = theme.show_colors(band, date)
+    art = overlay.prepare(artpack.pack_for(band))
+
+    def tile(name, over, t):
+        return viz.to_panel(screens.scene_frame(viz.make_scene(name, band, date, colors), t, over))
+
+    row = []
+    for name, stencil, sprite in over_scenes:
+        over = overlay.Overlay(art, name, band, date)
+        if sprite is None:
+            over.stencils = [art.stencils[stencil]]
+        else:
+            over.sprites = [art.sprites[sprite]]
+        row.append(tile(name, over, 24.0 if sprite is None else 62.0))
+    for name in bare:
+        at = viz.make_scene(name, band, date, colors).hits[0][0] + 0.45 if name == "dvd" else 5.0
+        row.append(tile(name, None, at))
+    return row
+
+
+def test_r28_todays_sheet_is_the_tiles_of_todays_drawing(tool, tmp_path):
+    named = [{"file": f"s{i}.png", **({"scenes": list(names)} if names else {})}
+             for i, names in enumerate(TODAY_STENCILS)]
+    sprites = [{"file": f"a{i}.png", **({"scenes": list(names)} if names else {})}
+               for i, names in enumerate(TODAY_SPRITES)]
+    files = {f"a{i}.png": png_bytes((40, 24), (40 + 180 * i, 200, 60, 255)) for i in range(len(TODAY_SPRITES))}
+    for i in range(len(TODAY_STENCILS)):
+        shape = Image.new("RGBA", (80, 80), (0, 0, 0, 0))
+        ImageDraw.Draw(shape).ellipse((5, 5 + 12 * i, 75, 75 - 8 * i), fill=(0, 0, 0, 255))
+        out = BytesIO()
+        shape.save(out, "PNG")
+        files[f"s{i}.png"] = out.getvalue()
+    root = tmp_path / "mine"
+    for band in SHEET_BANDS:
+        put_pack(root, band, {"pack": 1, "replace": True, "stencils": named, "sprites": sprites}, files)
+    with artpack.preview(str(root)):
+        expected = sheet_png(tool, [todays_row(band) for band in SHEET_BANDS], tmp_path / "expected.png")
+    assert tool.sheet(str(root), str(tmp_path / "sheet.png"), look="now") == 0
+    assert (tmp_path / "sheet.png").read_bytes() == expected
 
 
 def test_r28_another_folder_drawn_before_does_not_show(tool, tmp_path):
@@ -2720,6 +3012,48 @@ def change_to(box, moment):
         draw_after(box)
     assert part.since != opened and part.moving
     draw_until(box, moment)
+
+
+def turn_the_switch(box):
+    """Settings, the art scenes row, and the command it leaves for the menu's own thread; then out of the menu."""
+    open_row(box, "visuals")
+    while not box.app.menu_work.empty():
+        box.app.execute(box.app.menu_work.get_nowait())
+    for _ in range(2):
+        if box.app.controller.state not in ("menu", "settings"):
+            break
+        box.press("month")
+        box.run(0.1)
+    answered(box)
+    assert box.app.controller.state in ("playing", "ambient")
+
+
+def left_alone(box, seconds):
+    """A button let go, then nothing: the states and the screens of the box meanwhile."""
+    give(box.app, "hold_cancel", "day")
+    seen = []
+    for _ in range(int(seconds / 0.5)):
+        box.g.clock.advance(0.45)
+        box.run(0.05)
+        seen.append((box.app.controller.state, box.scene.part.kind))
+    return set(seen)
+
+
+def test_r21_the_switch_turned_in_the_menu_over_the_art_ends_it_until_it_is_on_again(unslept):  # noqa: F811
+    """The menu is opened over an opening, a change and the art at rest, and the switch is turned off there: the art
+    does not come back. Turned on again it opens as it did."""
+    box = art_box()
+    for move in (lambda box: open_to(box, 0.4), lambda box: change_to(box, 0.4), lambda box: open_to(box, 3.0)):
+        back_to_playing(box)
+        move(box)
+        turn_the_switch(box)
+        assert not box.app.settings.visuals
+        assert left_alone(box, 15.0) == {("playing", "playing")}
+        turn_the_switch(box)
+        assert box.app.settings.visuals
+        back_to_playing(box)
+        open_to(box, 0.4)  # asserts the art is there, with a scene
+    assert not box.g.problems
 
 
 def used(box, kind, control):
