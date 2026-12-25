@@ -298,6 +298,13 @@ noted(app.App, "__init__", "app")
 FAULTS = {
     "import": ("import sys\nsys.modules['timemachine.ui.paper_art'] = None\n", "ModuleNotFoundError"),
     "font": ("from timemachine.ui.papermoon import core\ncore.FONTS = '/nonexistent'\n", "OSError"),
+    "drawing": ("from timemachine.ui.papermoon import motion\n"
+                "def broken(*args):\n    raise ValueError('/home/pi/secret')\n"
+                "motion.Dialer.frame = broken\n", "ValueError"),
+    # what a box short of memory gives: no error of the drawing code's own
+    "packing": ("from timemachine.ui.papermoon import core\n"
+                "def broken(*args):\n    raise MemoryError('/home/pi/secret')\n"
+                "core.to565 = broken\n", "MemoryError"),
 }
 
 
@@ -366,18 +373,91 @@ def stop(renderer, *args):
 push.PaperRenderer.stop = stop
 """
 
+# A start whose trial failed, then used as a box is. `main` stops today's renderer last, so all of it happens there,
+# with the renderer still up. The player's and the menu's threads never started: what they would run is run here.
+CARRIED_ON = """
+import datetime
+import json
+import os
+import threading
+from timemachine.ui import render
+from timemachine.ui.input import InputEvent
+
+real_stop = render.Renderer.stop
+
+
+def stop(renderer, *args):
+    running, = kept
+    controller = running.controller
+    shown, there = [], threading.Event()
+    report = running.on_shown
+
+    def on_shown(request):
+        report(request)
+        if request.name == "Dial":
+            shown.append([type(request).__module__, request.name])
+            there.set()
+
+    def act(kind, control, **more):
+        running.handle(InputEvent(kind, control, running.clock(), controller.screen, **more))
+
+    def choose(row):
+        for _ in range(20):  # the knob steps over muted rows, so turns are not counted; bounded, to fail and not hang
+            if controller.menus.at("menu") < row:
+                act("turn", "month", direction=1, steps=1)
+        assert controller.menus.at("menu") == row
+        act("press", "select")
+
+    def read(*path):
+        with open(os.path.join(os.path.expanduser("~"), ".gizzstream", *path)) as f:
+            return f.read()
+
+    running.on_shown = on_shown
+    running.tick()  # what the loader posted
+    ui_app.open_dial(running)
+    running.inbox.put(("favorites", ()))  # a box with favorites, so the menu has its row
+    running.tick()
+    there.wait(10)
+    running.tick()  # the healthy mark is asked for once a Dial is on the panel
+    for item in [item for item in running.work.queue if item == ("health",)]:
+        running.execute(item)
+    seen_then = dict(dial=shown[:1], rate=renderer._fps_cap, trials=len(asked), file_before=read("ui.json"),
+                     todays=[controller.art_for is None, controller.pre_for is not None, running._front is None])
+
+    act("press", "month")
+    menu = [controller.state, len(controller._level_rows("menu"))]
+    choose(7)  # VISUALS
+    for item in [item for item in running.menu_work.queue if item[0] == "visuals"]:
+        running.execute(item)
+    choose(14)  # BACK
+    controller.model.set_date(datetime.date(1971, 6, 1))
+    act("turn", "year", direction=1, steps=1)
+    dialled = [controller.state, controller.model.fmtdate()]
+    act("press", "select")
+    print(json.dumps(dict(seen_then, menu=menu, dialled=dialled, selected=controller.state,
+                          file_after=read("ui.json"), healthy=read("healthy"))))
+    return real_stop(renderer, *args)
+
+
+render.Renderer.stop = stop
+"""
+
 NOW_FILE = '{"look": "now",\n "fps_cap": 17}'
+PAPER_FILE = '{"look": "paper",\n "fps_cap": 17}'
 # A file of a box from before the paper look: no `look`, today's scene names and today's frame rate
 OLD_FILE = json.dumps({"fps_cap": 20, "bands": {"GratefulDead": {"scenes": list(scenes.SCENES)[:2]}}})
+# What is on disk when a trial fails: with the look written out, and without it
+FAULT_FILES = {"import": PAPER_FILE, "font": OLD_FILE, "drawing": PAPER_FILE, "packing": OLD_FILE}
 
 
 @pytest.fixture(scope="module")
 def starts(tmp_path_factory):
-    """Real starts of the program side by side: with `"look": "paper"` on disk a good one and one per fault, one
-    with `"look": "now"` and two with a file from before the paper look."""
-    paper_file = '{"look": "paper",\n "fps_cap": 17}'
-    codes = {"good": (ORDER + START_PROBE + "print(json.dumps(order))\n", paper_file)}
-    codes.update({name: (fault + START_PROBE, paper_file) for name, (fault, _) in FAULTS.items()})
+    """Real starts of the program side by side: a good one with `"look": "paper"` on disk, one per fault (used on as a
+    box is), one with `"look": "now"` and two with a file from before the paper look. Then one more where a start had
+    failed, with the fault gone."""
+    codes = {"good": (ORDER + START_PROBE + "print(json.dumps(order))\n", PAPER_FILE)}
+    codes.update({name: (fault + KEPT + CARRIED_ON + START_PROBE, FAULT_FILES[name])
+                  for name, (fault, _) in FAULTS.items()})
     codes.update({name: (KEPT + START_PROBE + MENU, text) for name, text in (("now", NOW_FILE), ("old", OLD_FILE))})
     codes["old dial"] = KEPT + FIRST_SHOWN + START_PROBE, OLD_FILE
     started, seen = {}, {}
@@ -388,6 +468,10 @@ def starts(tmp_path_factory):
     for name, (process, path, before) in started.items():
         lines, err = finished(process)
         seen[name] = lines, err, path.read_bytes() == before
+    # the home whose file has no `look` line and has since been saved from the menu
+    _, path, _ = started["font"]
+    lines, err = finished(fresh(START_PROBE, path.parent.parent))
+    seen["second"] = lines, err, None
     return seen
 
 
@@ -398,15 +482,33 @@ def test_r6_the_trial_comes_after_the_board_and_before_the_display(starts):
 
 
 @pytest.mark.parametrize("fault", FAULTS)
-def test_r7_a_module_or_a_font_that_is_broken_gives_todays_look(starts, fault):
-    (result,), err, untouched = starts[fault]
+def test_r7_a_trial_that_fails_in_any_way_gives_todays_look(starts, fault):
+    (_, result), err, _ = starts[fault]
     line, = [line for line in err.splitlines() if "paper:" in line]  # after the time and the logger's name
     assert line.endswith(" ERROR: timemachine.ui.app " + REFUSED + FAULTS[fault][1])
-    assert "Traceback" not in err and "nonexistent" not in err
+    assert "Traceback" not in err and "nonexistent" not in err and "secret" not in err
     assert result["renderer"] == "Renderer" and result["loaded"] and result["threads"] == ["ui-renderer"]
     assert result["interval"] == result["interval_at_start"] == pytest.approx(0.005)
     assert result["frozen"] == 0 and result["frozen_on"] == []
-    assert untouched
+
+
+@pytest.mark.parametrize("fault", FAULTS)
+def test_r7_after_a_failed_trial_the_box_is_todays_to_its_controls(starts, fault):
+    (box, _), _, _ = starts[fault]
+    on_disk = json.loads(FAULT_FILES[fault])
+    assert box["dial"] == [["timemachine.ui.anim", "Dial"]]  # on the panel
+    assert box["todays"] == [True, True, True] and box["trials"] == 1 and box["rate"] == on_disk["fps_cap"]
+    assert box["menu"] == ["menu", 15]
+    assert box["dialled"] == ["dial", "1972-05-08"] and box["selected"] == "travel"
+    assert re.fullmatch("[0-9a-f]{40}|unknown", box["healthy"])
+    assert box["file_before"] == FAULT_FILES[fault]
+    # the save from the menu keeps the look line as it was, or keeps it out
+    assert json.loads(box["file_after"]) == {**on_disk, "visuals": False}
+
+
+def test_r7_the_next_start_without_the_fault_is_paper_again(starts):
+    (result,), err, _ = starts["second"]
+    assert result["renderer"] == "PaperRenderer" and result["loaded"] and REFUSED not in err
 
 
 # --- the trial: what it draws and leaves -----------------------------------------------------------------
