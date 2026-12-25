@@ -27,7 +27,7 @@ from timemachine.wifi.web import layout
 from .test_paper_engine import (ROOT, START_PROBE, FakeRestart, MainRun, loaded_with_log, look_tool,  # noqa: F401
                                 no_ui_thread_left, process_state, ui_json)
 from .test_paper_stage import FAR, asked, look, on, playing_desk, same, trip_of, unslept  # noqa: F401
-from .test_show_end import FIRST, GdJack, Rig, slow_rig
+from .test_show_end import FIRST, SECOND, GdJack, Rig, Room, open_menu, slow_rig
 from .test_this_day import rig_playing, to_dial_running
 from .test_wifi_web import NETWORKS, ask, bound, served  # noqa: F401
 from .ui_fakes import MENU_TWO, AppClock, MenuRig
@@ -1141,6 +1141,7 @@ LAG = 0.1  # how long the file before stays open, with its length, after a write
 STALE = 999.0  # the length of what was open before a load
 ASKED = 42.0  # the position that comes with the switch
 NOT_RESTORED = "position not restored"
+OPENS_IN_THE_SECOND_STEP = 0.25  # after the write's step of 0.25 s no length yet, after the wait's first one
 
 
 def length_of(index):
@@ -1151,6 +1152,8 @@ class PlaceJack(GdJack):
     """mpv as a restore meets it, with GDPlayer's own play, seek_to, jump_to and fseek on it. A new entry is open
     `LAG` after the write and has its length `opens_after` later; until `LAG` the old file answers. `refusals`
     seeks are refused. `events` are the writes, seeks and plays of the app, not those of a load or a stop."""
+
+    closes_after = LAG  # a test may hold the file before open for longer
 
     def __init__(self, clock, opens_after=0.0, refusals=0, track=0):
         super().__init__(clock)
@@ -1163,12 +1166,16 @@ class PlaceJack(GdJack):
         return self.clock() - self.since
 
     def _playing(self):
-        return self.before[0] if self._age() < LAG else self.props["playlist-pos"]
+        return self.before[0] if self._age() < self.closes_after else self.props["playlist-pos"]
 
     def _length(self):
-        if self._age() < LAG:
+        if self._age() < self.closes_after:
             return self.before[1]
-        return None if self._age() < LAG + self.opens_after else length_of(self.props["playlist-pos"])
+        opening = self._age() < self.closes_after + self.opens_after
+        return None if opening else self._length_of(self.props["playlist-pos"])
+
+    def _length_of(self, index):
+        return length_of(index)
 
     def _open(self, index, before=None):
         self.before, self.since = before or (self._playing(), self._length()), self.clock()
@@ -1202,13 +1209,18 @@ class PlaceJack(GdJack):
             self._open(0)
         self.props["pause"] = True
 
+    def open_length_now(self):
+        """The length the app would read now, without counting as a read of it."""
+        return self._length()
+
     def seek(self, destination, reference):
         assert reference == "absolute"
         if self.refusals:
             self.refusals -= 1
             raise SystemError("refused")
         self.events.append(("seek", destination))
-        self.seeks.append((destination, self._age() >= LAG + self.opens_after))  # the second: on the wanted file
+        on_wanted = self._age() >= self.closes_after + self.opens_after
+        self.seeks.append((destination, on_wanted))
         self.props["time-pos"] = destination
 
 
@@ -1438,6 +1450,120 @@ def test_r16_a_stop_of_the_app_ends_the_wait_at_the_next_read(tmp_path, monkeypa
     w.switch()
     assert len(w.sleeps) == 3 and w.jack.seeks == [] and ("pause", False) not in w.jack.events
     assert not_restored(caplog) == []
+
+
+@SITES
+def test_r16_a_stop_in_the_step_in_which_the_file_opens_is_not_followed_by_a_seek(tmp_path, monkeypatch, caplog, site):
+    w = place_rig(tmp_path, monkeypatch, site, opens_after=OPENS_IN_THE_SECOND_STEP)
+
+    def sleep(seconds):
+        w.sleeps.append(seconds)
+        w.clock.sleep(seconds)
+        if len(w.sleeps) == 2:
+            w.rig.app._stop.set()
+
+    w.rig.app._sleep = sleep
+    w.switch()
+    assert w.jack.open_length_now() == length_of(2)  # the next read would have had it
+    assert len(w.sleeps) == 2 and w.jack.seeks == [] and ("pause", False) not in w.jack.events
+    assert not_restored(caplog) == []
+
+
+class TwoShows(PlaceJack):
+    """The one jack of the program over two shows, each with its own length for every track. The show before stays
+    open, with its length, for some seconds after the next one is loaded, and `playlist-playing-pos` is -1 then:
+    its entry is no longer in the playlist."""
+
+    closes_after = 2.0
+
+    def __init__(self, clock, lengths):
+        super().__init__(clock)
+        self.lengths = lengths
+
+    def _length_of(self, index):
+        return self.lengths[self.tape.identifier]
+
+    def insert_tape(self, tape):
+        closing = None if self.tape is None else self._length()
+        self.tape = tape
+        self._open(0, before=(-1, closing))
+        self.props["pause"] = True
+
+
+class Upstairs(Room):
+    room_name, tape = "Kitchen", None
+
+
+def jack_and_room(tmp_path, monkeypatch, make_jack):
+    """A rig that plays the first show on a jack of `make_jack(clock)`, with a room it can move to."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    def make(clock):
+        monkeypatch.setattr(GD, "time", types.SimpleNamespace(sleep=clock.sleep))
+        return make_jack(clock)
+
+    rig = Rig(tmp_path, tracks=5, make_jack=make)
+    room = Upstairs()
+    rig.app._sleep, rig.app._save_speaker, rig.app._jack = rig.app.clock.sleep, lambda target: None, rig.jack
+    rig.app._make_room, rig.app._rooms = lambda found: room, {"Kitchen": "spk"}
+    return rig
+
+
+@pytest.mark.parametrize("track", (0, 2))
+@pytest.mark.parametrize("before, chosen", ((20.0, 300.0), (999.0, 30.0)), ids=("shorter before", "longer before"))
+def test_r13_the_length_of_the_show_the_jack_had_before_is_not_taken_for_the_next(tmp_path, monkeypatch, caplog, track,
+                                                                                  before, chosen):
+    lengths = {f"gd{FIRST}": before, f"gd{SECOND}": chosen}
+    rig = jack_and_room(tmp_path, monkeypatch, lambda clock: TwoShows(clock, lengths))
+    rig.app.clock.advance(10.0)  # the first show is open
+    rig.app.execute(("switch", "Kitchen", 0, 5.0, "play"))
+    rig.pump()
+    rig.select(SECOND)
+    rig.jack.events.clear()
+    rig.app.execute(("switch", "", track, ASKED, "play"))
+    rig.pump()
+    assert rig.jack.tape.identifier == f"gd{SECOND}" and rig.jack.props["playlist-pos"] == track
+    played = [("pause", False)]
+    if ASKED <= chosen:  # past the end of the show before, inside this one
+        assert rig.jack.seeks == [(ASKED, True)] and not_restored(caplog) == []
+        assert rig.jack.events == wrote(track, track != 0) + [("seek", ASKED)] + played
+    else:  # inside the show before, past the end of this one
+        assert rig.jack.seeks == [] and not_restored(caplog) == [f"{NOT_RESTORED}: ValueError (code None)"]
+        assert rig.jack.events == wrote(track, track != 0) + played
+
+
+def move_to(rig, output):
+    """Pick `output` on the speaker list, as the owner does, and wait for the screen to come back."""
+    open_menu(rig)
+    rig.ctl._row_speaker(None, rig.app.clock())
+    rig.ctl._speaker_switch(types.SimpleNamespace(text=output))
+    with rig.app._ctl:
+        rig.app._dispatch()
+    rig.pump()
+    rig.app.clock.advance(states.SWITCHED_SECONDS)
+    rig.app.tick()
+
+
+@pytest.mark.parametrize("past", (-0.5, 0.5), ids=("just inside", "just past"))
+def test_r15_play_after_an_ended_show_came_from_a_room_stays_on_its_last_track(tmp_path, monkeypatch, caplog, past):
+    rig = jack_and_room(tmp_path, monkeypatch, PlaceJack)
+    rig.position(4, 1.0)
+    rig.jack.props["playlist-pos"] = -1
+    rig.idle()
+    assert rig.ended
+    move_to(rig, "Kitchen")
+    pos = length_of(4) + past  # what the room last read; its file may be a little longer than the jack's
+    rig.position(4, pos)
+    rig.jack.events.clear()
+    move_to(rig, "THIS BOX")
+    at = pos if past < 0 else 0.0
+    assert rig.jack.events == wrote(4, True) + ([("seek", pos)] if past < 0 else [])
+    assert rig.ended and len(not_restored(caplog)) == (past > 0)
+    rig.press("play_pause")
+    rig.pump()
+    assert rig.jack.events[-1] == ("pause", False)  # and no write of the track: not the show from its start
+    assert (rig.jack.props["playlist-pos"], rig.jack.props["time-pos"]) == (4, at)
+    assert rig.ctl.play_state == "play"
 
 
 # --- the phone page -------------------------------------------------------------------------------------
