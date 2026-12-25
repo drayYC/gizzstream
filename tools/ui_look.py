@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Choose the look of the new screen: the paper one, or the one of now.
+"""Choose the look of the screen. A box shows the paper look by itself; `now` brings the earlier look back.
 
-    python tools/ui_look.py paper              set "look" in ~/.gizzstream/ui.json, restart the service
+    python tools/ui_look.py now                set "look": "now" in ~/.gizzstream/ui.json, take out "paper_fps",
+                                               restart the service
+    python tools/ui_look.py paper              take "look" out again, restart the service
     python tools/ui_look.py paper --fps 24     also set "paper_fps", the most pictures a second (1 to 30)
-    python tools/ui_look.py now                remove both lines, restart the service
     python tools/ui_look.py --no-restart now   only write the file; the look changes at the next start
 
 Every other key of the file is kept, in its order. A file that is not a JSON object is left as it is. The restart
@@ -76,8 +77,9 @@ def fps(text):
 
 def main(argv=None, run=subprocess.run):
     """Returns the exit code: 0 done, 1 the file is written but the restart failed, 2 nothing was written."""
-    parser = argparse.ArgumentParser(description="Choose the paper look or the look of now.")
-    parser.add_argument("look", choices=["paper", "now"])
+    parser = argparse.ArgumentParser(description="Choose the paper look or the earlier look (now).")
+    parser.add_argument("look", choices=["paper", "now"],
+                        help='paper: what a box shows by itself, takes the "look" line out; now: writes "look": "now"')
     parser.add_argument("--fps", type=fps, help=f"with paper: the most pictures a second, 1 to {MAX_FPS}")
     parser.add_argument("--no-restart", action="store_true", help="only write the file")
     try:
@@ -90,15 +92,15 @@ def main(argv=None, run=subprocess.run):
     try:
         found = read_settings(path)
         data = dict(found or {})
-        old = "paper" if data.get("look") == "paper" else "now"
+        old = "now" if data.get("look") == "now" else "paper"  # as `load` reads it: only that text is now
         if args.look == "paper":
-            data["look"] = "paper"
+            data.pop("look", None)
             if args.fps is not None:
                 data["paper_fps"] = args.fps
         else:
-            data.pop("look", None)
+            data["look"] = "now"
             data.pop("paper_fps", None)
-        if found is not None or data:  # with no file there is nothing to take out of one
+        if found is not None or data:  # no file is made to say paper: without one the box shows it already
             write_settings(path, data)
     except ValueError as err:
         print(f"{err}; nothing was changed", file=sys.stderr)

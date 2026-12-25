@@ -3,6 +3,7 @@
 A test is named `test_r<n>_...`. The clock is made up. What an import or a font does at the start of the program is
 seen in a fresh interpreter only, because a module once loaded stays; those starts are shared.
 """
+import dataclasses
 import json
 import logging
 import subprocess
@@ -16,8 +17,8 @@ from timemachine.ui import paper, scenes
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.papermoon import core, motion
 
-from .test_paper_engine import (ROOT, START_PROBE, MainRun, loaded_with_log, no_ui_thread_left,  # noqa: F401
-                                process_state, ui_json)
+from .test_paper_engine import (ROOT, START_PROBE, FakeRestart, MainRun, loaded_with_log, look_tool,  # noqa: F401
+                                no_ui_thread_left, process_state, ui_json)
 
 REFUSED = "paper: cannot start, today's look instead: "
 PICTURE_BYTES = 160 * 128 * 2
@@ -122,6 +123,99 @@ def test_r4_a_file_from_before_the_paper_look_comes_up_in_paper(starts, tmp_path
     loaded, logged = loaded_with_log(ui_json(tmp_path, OLD_FILE), caplog)
     assert (loaded.look, loaded.fps_cap, loaded.paper_fps, logged) == ("paper", 20, 30, [])
     assert loaded.bands == {"GratefulDead": {"scenes": list(scenes.SCENES)[:2]}}
+
+
+# --- tools/ui_look.py ------------------------------------------------------------------------------------
+
+
+def with_look(look, **more):
+    """A file with `look` between two other keys, so that its place is seen."""
+    return {"visuals": False, "look": look, **more, "brightness": 0.5}
+
+
+# state -> (the file, or None for none; the look a box in that state shows)
+TOOL_STATES = {
+    "no file": (None, "paper"),
+    "empty": ({}, "paper"),
+    "empty, a rate": ({"paper_fps": 12}, "paper"),
+    "no look": ({"visuals": False, "brightness": 0.5}, "paper"),
+    "paper": (with_look("paper"), "paper"),
+    "paper, a rate": (with_look("paper", paper_fps=12), "paper"),
+    "now": (with_look("now"), "now"),
+    "now, a rate": (with_look("now", paper_fps=12), "now"),
+    "Now": (with_look("Now"), "paper"),
+    "Now, a rate": (with_look("Now", paper_fps=12), "paper"),
+}
+TOOL_CALLS = {"now": ["now"], "paper": ["paper"], "paper --fps": ["paper", "--fps", "24"]}
+
+
+def after_call(data, call):
+    """What the file holds after the call, or None for no file."""
+    left = dict(data or {})
+    if call == "now":
+        left["look"] = "now"  # in its old place, else last
+        left.pop("paper_fps", None)
+        return left
+    left.pop("look", None)
+    if call == "paper --fps":
+        left["paper_fps"] = 24
+    return None if data is None and not left else left
+
+
+@pytest.mark.parametrize("call", TOOL_CALLS)
+@pytest.mark.parametrize("state", TOOL_STATES)
+def test_r5_each_call_writes_prints_and_loads_the_same_look(tmp_path, look_tool, capsys, state, call):
+    data, old = TOOL_STATES[state]
+    path = ui_json(tmp_path, data)
+    run = FakeRestart()
+    new = TOOL_CALLS[call][0]
+    assert look_tool.main(TOOL_CALLS[call], run=run) == 0
+    assert capsys.readouterr().out == f"look: {old} -> {new}\nrestarted\n"
+    assert run.calls == [look_tool.RESTART]
+    left = after_call(data, call)
+    if left is None:
+        assert not path.exists()
+    else:
+        assert list(json.loads(path.read_text()).items()) == list(left.items())
+    assert ui_settings.load(path).look == new
+
+
+@pytest.mark.parametrize("state", TOOL_STATES)
+def test_r5_there_and_back_loads_as_at_first(tmp_path, look_tool, state):
+    data, old = TOOL_STATES[state]
+    path = ui_json(tmp_path, data)
+    first = ui_settings.load(path)
+    for look in ("now" if old == "paper" else "paper", old):
+        assert look_tool.main([look, "--no-restart"]) == 0
+        assert ui_settings.load(path).look == look
+    # the way over `now` takes the rate out
+    assert ui_settings.load(path) == dataclasses.replace(first, paper_fps=ui_settings.MAX_PAPER_FPS)
+
+
+@pytest.mark.parametrize("call", TOOL_CALLS)
+def test_r5_a_linked_file_is_written_through_the_link(tmp_path, look_tool, capsys, call):
+    data = with_look("Now", paper_fps=12)
+    real = tmp_path / "mine.json"
+    real.write_text(json.dumps(data))
+    path = ui_json(tmp_path)
+    path.symlink_to(real)
+    new = TOOL_CALLS[call][0]
+    assert look_tool.main(TOOL_CALLS[call] + ["--no-restart"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f"look: paper -> {new}"
+    assert path.is_symlink() and path.resolve() == real.resolve()
+    assert list(json.loads(real.read_text()).items()) == list(after_call(data, call).items())
+    assert ui_settings.load(path).look == new
+
+
+@pytest.mark.parametrize("call", TOOL_CALLS)
+def test_r5_a_broken_file_stays_and_no_look_is_printed(tmp_path, look_tool, capsys, call):
+    path = ui_json(tmp_path, '{"look": "now",')
+    run = FakeRestart()
+    assert look_tool.main(TOOL_CALLS[call], run=run) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and err == "ui.json is not JSON; nothing was changed\n" and run.calls == []
+    assert path.read_text() == '{"look": "now",'
+    assert ui_settings.load(path).look == "paper"
 
 
 # --- the trial: its place in the start ------------------------------------------------------------------
