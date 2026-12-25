@@ -2,8 +2,11 @@
 
 ## What it is
 
-The new UI is a redesign of the Time Machine's screen. It is black, each band gets its own colors, and every show gets
-a generated "record" picture. The picture can also fill the screen as moving art.
+The new UI is a redesign of the Time Machine's screen. A box shows it as "Paper Moon": a cut-paper stage with one lamp
+behind it (see "The paper look"). The look it had before is "The earlier look": black, each band gets its own colors,
+and every show gets a generated "record" picture, which can also fill the screen as moving art. `"look": "now"` in
+`ui.json` brings it back (see "The earlier look"). What both looks share, such as the input, the menus, favorites and
+the settings, is described once.
 
 **The box runs it by default: when the option `UI` is `gizz` or the key is missing.** A file that says `classic` keeps
 the classic screen. The classic screen uses only the press guard from `input.py`, which ignores a second press of one
@@ -14,8 +17,8 @@ the board, the archive and the players, and the menus. Two classic files changed
 In `timemachine/controls.py`, `_getfontsize` can now measure text that has a line break, where a newer `raqm` text
 layout refused to, and the panel flags come from `screen_flags` in `display.py`. Fonts, sizes and drawing are the same.
 The new UI landed as six builds (GZ-D-021); the sixth added the menus and made `gizz` the default. A later build added
-19 scenes, colors by era and a smarter choice of the next ambient scene. A new look, "Paper Moon", stands beside
-this one and is off by default; see "The paper look".
+19 scenes, colors by era and a smarter choice of the next ambient scene. A later build made "Paper Moon" the look a box
+shows (GZ-D-055).
 
 Everything is a pixel-exact port of the design package in `plans/ui-engine/design/` (`gizz_viz.py` and part of
 `gizz_ui.py`). Where code and the design differ on a pixel, the design wins (GZ-D-025). The 19 later scenes are a port
@@ -352,8 +355,8 @@ Draw random numbers only in `setup()`. Their order fixes every later value, so m
 
 ## Input model
 
-`input.py` turns raw presses and turns of the knobs into a few clear events. The screens will read those events. It uses
-the standard library only, so the classic screen can load it without delay.
+Both looks read the input the same way. `input.py` turns raw presses and turns of the knobs into a few clear events.
+The screens will read those events. It uses the standard library only, so the classic screen can load it without delay.
 
 It handles eight controls that can be pressed: Select, Play/Pause, Stop, FFwd, Rewind, and the Month, Day and Year
 knobs (they press in). It also handles the turning of the three knobs.
@@ -413,12 +416,27 @@ first, or `GpioInput` raises an error and changes nothing. It sets `when_pressed
 the classic ones. The classic `when_held` lines must not be connected beside it, or a hold would act twice. Events wait
 in a queue, which the app's main loop reads. Callbacks never wait and never call the player.
 
+## The earlier look
+
+This is what a box showed before "Paper Moon": a black screen, one accent color per band, record art and 28 art scenes.
+`"look": "now"` in `~/.gizzstream/ui.json` switches it on: run `~/tm-env/bin/python tools/ui_look.py now` on the box
+(see "Switching it on"). Where this file says "today's look", it means this one. These sections describe it:
+
+- [The scenes](#the-scenes)
+- [Adding a scene](#adding-a-scene) and [What the scenes build decided](#what-the-scenes-build-decided)
+- [Screens](#screens)
+- [Which scene ambient shows next](#which-scene-ambient-shows-next)
+- [Pre-built transitions](#pre-built-transitions)
+- [Timing the engine](#timing-the-engine-with-toolspi_benchpy) and [The parity fixture](#the-parity-fixture)
+
+Bands, the input, the app, the settings, the menus, favorites, the phone page and art packs belong to both looks.
+
 ## Screens
 
-`timemachine/ui/screens.py` holds every screen as a pure function. The same arguments give the same 160x128 RGB
-picture. A screen never reads the archive, the player or the clock. Time and turn of the record are arguments. The
-caller runs `viz.to_panel` on the finished picture. Only `render.py`, `anim.py`, `prebuild.py` and `states.py` import
-`screens.py`; the classic screen does not.
+`timemachine/ui/screens.py` holds every screen of the earlier look as a pure function. The same arguments give the
+same 160x128 RGB picture. A screen never reads the archive, the player or the clock. Time and turn of the record are
+arguments. The caller runs `viz.to_panel` on the finished picture. Only `render.py`, `anim.py`, `prebuild.py` and
+`states.py` import `screens.py`; the classic screen does not.
 
 Every state of the design has a reference picture in `test/reference/ui/`. Each docstring in `screens.py` names its
 states and its reference pictures.
@@ -606,9 +624,9 @@ is on the panel before it reboots.
 
 The setting `look` chooses one at start.
 
-- `now` (the default): `render.Renderer`, one thread, as above.
-- `paper`: `push.PaperRenderer`, a `Renderer` with the same methods (GZ-D-049). `ui-renderer` draws each picture into
-  a canvas in memory. A second thread, `ui-push`, sends it to the panel as one whole picture.
+- `now`: `render.Renderer`, one thread, as above. This is the earlier look.
+- `paper` (the default): `push.PaperRenderer`, a `Renderer` with the same methods (GZ-D-049). `ui-renderer` draws
+  each picture into a canvas in memory. A second thread, `ui-push`, sends it to the panel as one whole picture.
 
 In the paper look:
 
@@ -847,9 +865,9 @@ The owner checks these on the Pi before the renderer is used:
 
 ## The app
 
-`app.py` is the program for `UI: gizz`. `states.py` holds its screens as one pure `Controller`: no thread, no sleep, no
-clock of its own, and nothing imported from outside `timemachine.ui`. A test drives it with a fake clock and a fake
-renderer. The menus are in "The menus" below.
+Both looks run in this app. `app.py` is the program for `UI: gizz`. `states.py` holds its screens as one pure
+`Controller`: no thread, no sleep, no clock of its own, and nothing imported from outside `timemachine.ui`. A test
+drives it with a fake clock and a fake renderer. The menus are in "The menus" below.
 
 ### Choosing the screen
 
@@ -877,7 +895,7 @@ token is old is dropped.
 | Collecting | `Collecting`: the collections in a row of records, one turning, with the count read. Up to 8 bands all show; from 9 a window of 7 slides along, the bands out of view counted by `+N` at the left and right of "First time only" (S03b, S03c). Steps not yet shown are dropped when the Dial opens | the Dial, when the saved date's facts are read or after 3 s (see the Dial note below) |
 | Dial | `Dial`: the reels, venue, year bars or the now-playing footer | Travel (Select), Bands (Select on a date with two or more bands), Tapes, Random, Sleep, a notice |
 | Bands | `Static` band list (S24): a row per band with its tape count, then BACK | Travel (a band row), or the Dial unchanged (BACK, Stop, Month, 30 s idle) |
-| Travel | `Travel`, then `Landing` once the player reports playback | Playing; the Dial on a knob (the load goes on) or Stop (it is cancelled); Couldn't play after 20 s with no audio |
+| Travel | `Travel`, then `Landing` once the player reports playback | Playing; the Dial on a knob (the load goes on) or Stop (it is cancelled); Couldn't play after 60 s with no audio |
 | Playing | `Spin`, with `seek` while FFwd or Rewind is held | Paused or Stopped, the Dial, Ambient, Sleep |
 | Paused, Stopped, Ended | `Spin` with that state | Playing, the Dial, Sleep after 60 min |
 | Tapes | `Static` tape list | Travel (choose), or back where it came from |
@@ -898,8 +916,9 @@ token is old is dropped.
   still opens the tape list. A refresh during the startup wait can show `Venue unknown` until the venue is read again. The first-run hint shows until the first Select that starts a
   show (`seen_dial_hint`). Select on a date with no show blinks the date twice. A Year press shows `TODAY IN HISTORY`
   for 3 s; a second press on that date goes to the next year with a show. A Day press moves to the next show and does
-  not play it. After 30 s idle with a show playing the Dial goes back to Playing and resets to the playing date. Stop
-  stops the player and stays on the Dial.
+  not play it. After 30 s idle with a show playing the Dial goes back to Playing and resets to the playing date. It
+  does not go back while a chosen show loads: the Dial stays until that show plays or is given up at 60 s (GZ-D-065).
+  Stop stops the player and stays on the Dial.
 - **Year knob (D-641).** One detent moves to the next year with a recording, not the next year of the list; the month
   lands on the first show at or after it, else the last. A turn with too few such years left stops at the last. From a
   year with no recording the next one in the direction turned is one step. At either end nothing moves, and the date
@@ -1054,16 +1073,16 @@ frame byte for byte.
 
 ### Settings
 
-`~/.gizzstream/ui.json` is one JSON object. A missing or broken file means the defaults and one log line. A key of the
-wrong type gets its default.
+Both looks read this file. `~/.gizzstream/ui.json` is one JSON object. A missing or broken file means the defaults and
+one log line. A key of the wrong type gets its default.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `visuals` | `true` | Ambient on or off |
 | `tour` | `false` | Tour mode: when a show ends, the next show of the band plays |
 | `ambient_delay_s` | `45` | Idle seconds on Playing before Ambient |
-| `fps_cap` | `20` | Highest frame rate of today's look, 1 to 20. The paper look does not read it |
-| `look` | `"now"` | `"paper"` chooses the paper look (see "The paper look") |
+| `fps_cap` | `20` | Highest frame rate of the earlier look, 1 to 20. The paper look does not read it |
+| `look` | `"paper"` | Only exactly `"now"` chooses the earlier look (see "The earlier look") |
 | `paper_fps` | `30` | Highest frame rate of the paper look, 1 to 30 |
 | `seen_dial_hint` | `false` | Set to `true` after the first Select that starts a show |
 | `brightness` | `0.65` | The backlight, 0.1 to 1.0 |
@@ -1083,8 +1102,9 @@ exists but cannot be read (for example, no permission) is left as it is: the sav
 defaults run until it can be read.
 
 `look` and `paper_fps` belong to you and to `tools/ui_look.py`. The app never changes them: a save takes their lines
-from the file as it is then, so a change made while the app runs stays. A `look` that is not `now` or `paper`, or a
-`paper_fps` outside 1 to 30, gets the default and one log line.
+from the file as it is then, so a change made while the app runs stays. A `look` that is not `"paper"` or `"now"` gets
+the paper look and one log line: `ui.json: look is not "paper" or "now"; using the paper look`. A `paper_fps` outside
+1 to 30 gets the default and one log line.
 
 The app reads the file once at start, so restart after an edit.
 
@@ -1097,19 +1117,21 @@ new version fails to start, the box rolls back and shows `Rolled back` once.
 
 ## The paper look
 
-"Paper Moon" is the new look of the screen: a cut-paper stage with one lamp behind it. Its design is
+"Paper Moon" is the look a box shows: a cut-paper stage with one lamp behind it. Its design is
 `plans/paper-engine/design/SPEC-OVERHAUL.md`, whose rulings are `OV-1` to `OV-54`.
 
-**Where it stands.** With `look` set to `paper`, the Dial, the flight to a show, the landing, Playing and the
+**Where it stands.** It is the default (GZ-D-055). The Dial, the flight to a show, the landing, Playing and the
 full-screen art with its sixteen scenes are drawn in the paper look, and so are the lists, the questions, the messages
 (with the boot screen and the words of Wi-Fi setup), Volume and Info, the Wi-Fi code and Collecting shows, and the two
-screens for Shut down and Restart. The default stays `now`. The owner has not checked the paper look on a real box.
+screens for Shut down and Restart. The owner's checks on a real box, H1 to H4 in `plans/paper-release/`, are still to
+do.
 
 - `timemachine/ui/paper.py` decides what each post of the app shows. `timemachine/ui/paper_art.py` says which scenes
   the art may show. `timemachine/ui/papermoon/`, 29 modules, draws both. `gel`, `palette` and `eras` from `ui.json`
   choose its colors; `accent` is read and not used there (OV-16).
 - At start, in the paper look, the app sets the interpreter's switch interval to 0.5 ms. After the archive has loaded
-  it collects garbage once and freezes what lives (`push.freeze_memory`).
+  it collects garbage once and freezes what lives (`push.freeze_memory`). The start tries the look first; see
+  "Switching it on".
 
 ### Who does what
 
@@ -1206,7 +1228,8 @@ picture that will not change any more ends its run, and nothing is drawn or sent
   another show plays.
 - **Flight and landing.** The street falls away from the Dial that was on. The landing starts when the sound is ready
   and the stage of the show is made, 5 s later at the latest. It hands over to Playing without a cut. If the show is
-  paused, stopped, over or being sought, Playing comes on at once.
+  paused, stopped, over or being sought, Playing comes on at once. From the 15th second of a flight with no sound, the
+  line with the band's name says `Still loading`.
 - **Playing.** Pause lowers the lamp, stop and the end put it out, and a sign says which. When nothing moves any more,
   nothing is drawn. A new stage (another show, speaker, "saved" or recording kind) is made aside; the old picture stays
   for 1 s at most.
@@ -1283,17 +1306,23 @@ while sleep 60; do journalctl -u timemachine --since=-70s -o cat --no-pager | gr
 
 ### Switching it on
 
-Run on the box. It writes `look` (and `paper_fps` with `--fps`) into `~/.gizzstream/ui.json`, keeps every other key,
-and restarts the program:
+A box shows the paper look by itself. Run the tool on the box to change that. It works on `~/.gizzstream/ui.json`,
+keeps every other key, and restarts the program:
 
 ```text
+~/tm-env/bin/python tools/ui_look.py now
 ~/tm-env/bin/python tools/ui_look.py paper
 ~/tm-env/bin/python tools/ui_look.py paper --fps 20
-~/tm-env/bin/python tools/ui_look.py now
 ```
 
-`now` removes both keys. `--no-restart` only writes the file. It prints `look: old -> new`. It exits 0 when done, 1
-when the file is written but the restart was refused (run `install_service.sh`), and 2 when nothing was written.
+`now` writes `"look": "now"` and removes `paper_fps`. `paper` removes `look`, and writes `paper_fps` with `--fps`. With
+no file and no `--fps`, `paper` makes none. `--no-restart` only writes the file. It prints `look: old -> new`, where
+`old` is the look the file gave before. It exits 0 when done, 1 when the file is written but the restart was refused (run
+`install_service.sh`), and 2 when nothing was written.
+
+**The trial at start (GZ-D-067).** Before the panel is touched, the app loads the paper look and draws one Dial with it
+(`paper.trial`). If that raises, this run shows the earlier look and the log has one line,
+`paper: cannot start, today's look instead: <error type>`. `ui.json` is not changed, so the next start tries again.
 
 ### Tools for the drawing code
 
@@ -1313,8 +1342,8 @@ In `tools/papermoon/`:
 - **GZ-D-047.** Paper Moon is the new look, and `OV-1` to `OV-54` are adopted. Code and docs cite them as `OV-n`.
   Where they differ from an earlier decision, the earlier one holds for today's look and the ruling holds for the paper
   look (`plans/paper-engine/design/KEEP-CHANGE-DROP.md`, "Your rulings").
-- **GZ-D-048.** The switch is `look` in `ui.json`, `now` (the default) or `paper`, read at start. `tools/ui_look.py`
-  writes it.
+- **GZ-D-048.** The switch is `look` in `ui.json`, `now` (the default until GZ-D-055) or `paper`, read at start.
+  `tools/ui_look.py` writes it.
 - **GZ-D-049.** The second thread, `ui-push`, runs only with `look` `paper`. The design's build order had it for both;
   today's look keeps its one thread.
 - **GZ-D-050.** The paper look has its own highest rate, `paper_fps`, and `fps_cap` does not touch it. This replaces
@@ -1346,6 +1375,13 @@ In `tools/papermoon/`:
   drawing never leaves the box without a menu.
 - **GZ-D-061.** In the paper look Restart goes dark as Shut down does: the moon sets and the light goes out. The reboot
   waits as before.
+- **GZ-D-055.** A box shows the paper look. `"look": "now"` in `ui.json` brings the earlier look back.
+- **GZ-D-065.** A chosen show has 60 s to start, because archive.org can be slow to begin a song. The flight says
+  `Still loading` from its 15th second, and the Dial does not go back to Playing while that show loads.
+- **GZ-D-066.** A switch from a room to the jack keeps the song and the place in it.
+- **GZ-D-067.** The app tries the paper look at start. If it cannot draw, that run shows the earlier look.
+- **GZ-D-068.** The phone page takes the fixed colors of the paper look. Every text on it stands 4.5 to 1 or more
+  against what is behind it.
 
 ## The menus
 
@@ -1396,6 +1432,8 @@ Settings in the paper look.
   opened from the Dial, else the playing show's date, and is muted with one tape or none; a tape from another band's row
   shows that band on Travel. VISUALS flips at once and saves `visuals` in `ui.json`, keeping its other keys: off means no
   Opening after the delay.
+- **Back to the box's jack.** A switch from a room to the jack waits up to 30 s for the jack to open the file, then
+  seeks to the old place (GZ-D-066). If the place cannot be set, the track starts at 0:00 and the log has one line.
 - **Artist.** The menu opens on the current row. The rows are ALL BANDS, then every artist of the shipped list
   (`artists.json`) sorted by name, then BACK; a folder on the card that is not in the list is not shown. ALL BANDS is
   current when the chosen bands are all the listed ones, and picking it saves the list's ids. A chosen name outside the
@@ -1446,14 +1484,15 @@ Settings in the paper look.
   -1 as the end only when the last track of a show that is Playing or Paused was the one playing and nothing is loading,
   jumping or switching. The screen then shows Ended (S07c), or Travel with Tour mode on, as on a Sonos room. Play
   after the end restarts the show from track 1; Rewind and FFwd do nothing. The jack waits at most 10 s for each start
-  of sound; a slower load shows Playing only once sound starts and gives up at 20 s as before. The saved track after
-  the end is `null`.
+  of sound; a slower load shows Playing only once sound starts and is given up at 60 s (GZ-D-065). The saved track
+  after the end is `null`.
 
 The speaker switch, the skip rule and the pre-built frames are also described in `docs/ARCHITECTURE.md`.
 
 ## Favorites
 
-A favorite is a show you saved. The box keeps a copy of it, so it can still play when archive.org cannot be reached.
+Both looks have favorites. A favorite is a show you saved. The box keeps a copy of it, so it can still play when
+archive.org cannot be reached.
 The box still needs its network to start. A heart marks a favorite on the Dial and on the playing screen. The classic
 screen has no favorites.
 
@@ -1533,9 +1572,13 @@ With no `index.json` both do nothing. Start the program again with `sudo systemc
 ## The phone page: adding a page
 
 The Wi-Fi setup hotspot serves small web pages from `timemachine/wifi/web/`. The box's own screen stays the main
-control; a page exists only while setup runs. Plain HTML and inline CSS (colours equal to `theme.py`'s, a test holds
-them equal), no framework, no outside address, touch targets of 44 px or more. Playback controls on a page are out of
-scope.
+control; a page exists only while setup runs. Plain HTML and inline CSS, no framework, no outside address, touch targets
+of 44 px or more. Playback controls on a page are out of scope.
+
+**Colors.** `layout.py` holds the fixed colors of the paper look, equal to what `papermoon` uses (the gel `canyon` and
+the ink and amber of the letters); a test holds them equal. `BLACK` (12, 8, 30) is the ground, `INK` (255, 243, 222)
+the text, `AMBER` (255, 190, 40) and `MUTE` (255, 198, 130) the accents and hints, `OFF` (40, 20, 76) the fields and
+`FAINT` (172, 60, 72) the field borders. A new page keeps every text at 4.5 to 1 or more against what is behind it.
 
 **Files to add.** One module `timemachine/wifi/web/<name>.py` with `register(router, machine)`, and its name in
 `PAGES` in `timemachine/wifi/web/__init__.py`. Build the HTML with `layout.page(title, body_html)`. List the module
@@ -1565,11 +1608,11 @@ Host on any `POST`. Keep a body under 4096 bytes. `join` runs on `POST` only. Th
 
 ## Art packs
 
-A pack is a band's own pictures: `<root>/<Collection>/pack.json` and the PNG files it names. The box reads two roots,
-in this order: `~/.gizzstream/art` (the owner's), then `timemachine/ui/art` (built in). `artpack.py` reads them once,
-under one lock, and keeps the result. It writes nothing, and an update never touches the owner's folder. The repo ships
-only original drawings. A band's logo, mascot or album art is never committed, and the owner's images stay on the
-owner's box (GZ-D-036).
+Both looks read art packs. A pack is a band's own pictures: `<root>/<Collection>/pack.json` and the PNG files it
+names. The box reads two roots, in this order: `~/.gizzstream/art` (the owner's), then `timemachine/ui/art` (built in).
+`artpack.py` reads them once, under one lock, and keeps the result. It writes nothing, and an update never touches the
+owner's folder. The repo ships only original drawings. A band's logo, mascot or album art is never committed, and the
+owner's images stay on the owner's box (GZ-D-036).
 
 `pack.json` is format 1 and is at most 64 KB. The fields, with their limits:
 

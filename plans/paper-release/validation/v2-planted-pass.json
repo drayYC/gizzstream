@@ -1,0 +1,217 @@
+{
+ "about": "Planted pass of V2, laid over the files of the merge base: the new test file, and in the older files the kind of change that sections 3 and 4 of the spec ask for, two tests with a new name among them. It shows that V2 lets them through; the build's real text will differ.",
+ "files": {
+  "test/test_paper_release.py": "\"\"\"The tests of the paper look as what a box shows.\"\"\"\n",
+  "plans/paper-release/REPORT.md": "# Report: paper-release\n",
+  "timemachine/ui/settings.py": [
+   [
+    "    look: str = \"now\"  # or \"paper\"\n",
+    "    look: str = \"now\"  # `load` gives \"paper\" unless the file says \"now\"\n"
+   ],
+   [
+    "    result = Settings()\n",
+    "    result = Settings(look=\"paper\")\n"
+   ],
+   [
+    "    if data.get(\"look\") == \"paper\":\n        result.look = \"paper\"\n    elif \"look\" in data and data[\"look\"] != \"now\":\n        logger.warning(\"ui.json: look is not \\\"paper\\\" or \\\"now\\\"; using today's look\")",
+    "    if data.get(\"look\") == \"now\":\n        result.look = \"now\"\n    elif \"look\" in data and data[\"look\"] != \"paper\":\n        logger.warning(\"ui.json: look is not \\\"paper\\\" or \\\"now\\\"; using the paper look\")"
+   ]
+  ],
+  "timemachine/ui/app.py": [
+   [
+    "NET_POLL = 0.5  #",
+    "PLACE_WAIT = 30.0  # seconds a switch to the jack waits for the length of the track\nPLACE_STEP = 0.25  # seconds between two looks at it\nNET_POLL = 0.5  #"
+   ],
+   [
+    "            self._try_seek(lambda: adapter.player.seek_to(track, pos))\n",
+    "            self._place(adapter, track, pos)\n"
+   ],
+   [
+    "def main(parms):\n    \"\"\"Run the gizz screen until the process ends.\"\"\"\n",
+    "def _paper_starts(settings):\n    \"\"\"Try the paper look once; False, and today's look, if it cannot start.\"\"\"\n    try:\n        from timemachine.ui import paper, paper_art, push  # noqa: F401\n        push.prepare(settings)\n        paper.trial()\n        return True\n    except Exception as e:\n        logger.error(\"paper: cannot start, today's look instead: %s\", type(e).__name__)\n        settings.look = \"now\"\n        return False\n\n\ndef main(parms):\n    \"\"\"Run the gizz screen until the process ends.\"\"\"\n"
+   ]
+  ],
+  "timemachine/ui/states.py": [
+   [
+    "NO_AUDIO = 20.0  #",
+    "NO_AUDIO = 60.0  #"
+   ],
+   [
+    "        if self._playing() and now - self._touched >= IDLE_RESET:",
+    "        if (self.loading is None or self.loading.quiet) and self._playing() and now - self._touched >= IDLE_RESET:"
+   ]
+  ],
+  "timemachine/ui/paper.py": [
+   [
+    "RATE = 30  #",
+    "STILL_AFTER = 15.0  # seconds of a flight before it says so\nSTILL_LOADING = \"Still loading\"\nRATE = 30  #"
+   ],
+   [
+    "        i = self._frames(now)\n        if self._job is None and now - self.start >= FLIGHT_ALONE:\n",
+    "        if self.landed is None and now - self.start >= STILL_AFTER:\n            self.trip.label = STILL_LOADING\n        i = self._frames(now)\n        if self._job is None and now - self.start >= FLIGHT_ALONE:\n"
+   ]
+  ],
+  "timemachine/ui/adapters.py": [
+   [
+    "    def _prop(self, name):\n",
+    "    def set_track(self, index):\n        \"\"\"Open track `index` of the jack; True when it was another one.\"\"\"\n        if self._prop(\"playlist-pos\") == index:\n            return False\n        self.player._set_property(\"playlist-pos\", index)\n        return True\n\n    def _prop(self, name):\n"
+   ]
+  ],
+  "timemachine/wifi/web/layout.py": [
+   [
+    "The colours are the box's screen colours.",
+    "The colours are fixed ones of the paper look."
+   ],
+   [
+    "BLACK = (0, 0, 0)\nINK = (255, 255, 255)\nMUTE = (178, 178, 192)\nFAINT = (92, 92, 108)\nOFF = (46, 46, 58)\n",
+    "BLACK = (12, 8, 30)\nINK = (255, 243, 222)\nMUTE = (255, 198, 130)\nFAINT = (172, 60, 72)\nOFF = (40, 20, 76)\n"
+   ],
+   [
+    "button{{min-height:44px;",
+    "input::placeholder{{color:{hexcolor(MUTE)};opacity:1}}\nbutton{{min-height:44px;"
+   ]
+  ],
+  "tools/ui_look.py": [
+   [
+    "        old = \"paper\" if data.get(\"look\") == \"paper\" else \"now\"\n        if args.look == \"paper\":\n            data[\"look\"] = \"paper\"\n",
+    "        old = \"now\" if data.get(\"look\") == \"now\" else \"paper\"\n        if args.look == \"paper\":\n            data.pop(\"look\", None)\n"
+   ],
+   [
+    "            data.pop(\"look\", None)\n            data.pop(\"paper_fps\", None)\n",
+    "            data[\"look\"] = \"now\"\n            data.pop(\"paper_fps\", None)\n"
+   ]
+  ],
+  "docs/UI.md": [
+   [
+    "this one and is off by default; see \"The paper look\".",
+    "this one and is what a box shows; see \"The paper look\"."
+   ]
+  ],
+  "docs/ARCHITECTURE.md": [
+   [
+    "- `tools/ui_look.py` sets `look` (and `paper_fps`) in `ui.json`",
+    "- `tools/ui_look.py` writes or removes `look` (and `paper_fps`) in `ui.json`"
+   ]
+  ],
+  "docs/CONTEXT.md": [
+   [
+    "The points above describe today's look.",
+    "The points above describe the earlier look."
+   ]
+  ],
+  "docs/CODEMAP.md": [
+   [
+    "- `test_paper_scenes.py`:",
+    "- `test_paper_release.py`: the paper look as what a box shows.\n- `test_paper_scenes.py`:"
+   ]
+  ],
+  "README.md": [
+   [
+    "This fork runs a new screen with menus by default; the classic screen is one command away.",
+    "This fork runs a new screen with menus by default; the classic screen is one command away. It looks like cut paper."
+   ]
+  ],
+  "agents/IMPLEMENTATION.md": [
+   [
+    "## Baseline (2026-12-12, before Mason)",
+    "### 2026-12-24 paper-release\n\nSee plans/paper-release/REPORT.md.\n\n## Baseline (2026-12-12, before Mason)"
+   ]
+  ],
+  "test/test_paper_engine.py": [
+   [
+    "    ({\"look\": \"paper\"}, \"paper\", 0), ({\"look\": \"now\"}, \"now\", 0), ({}, \"now\", 0),\n    ({\"look\": \"Paper\"}, \"now\", 1), ({\"look\": \"paper \"}, \"now\", 1), ({\"look\": True}, \"now\", 1),\n    ({\"look\": None}, \"now\", 1),\n",
+    "    ({\"look\": \"paper\"}, \"paper\", 0), ({\"look\": \"now\"}, \"now\", 0), ({}, \"paper\", 0),\n    ({\"look\": \"Now\"}, \"paper\", 1), ({\"look\": \"now \"}, \"paper\", 1), ({\"look\": True}, \"paper\", 1),\n    ({\"look\": None}, \"paper\", 1),\n"
+   ],
+   [
+    "def test_r17_the_look_is_paper_only_for_that_exact_text(",
+    "def test_r17_the_look_is_now_only_for_that_exact_text("
+   ],
+   [
+    "    assert capsys.readouterr().out == \"look: now -> paper\\nrestarted\\n\"\n",
+    "    assert capsys.readouterr().out == \"look: paper -> paper\\nrestarted\\n\"\n"
+   ],
+   [
+    "    assert path.is_symlink() and json.loads(real.read_text()) == {\"look\": \"paper\"}\n",
+    "    assert path.is_symlink() and json.loads(real.read_text()) == {}\n"
+   ]
+  ],
+  "test/test_ui_app.py": [
+   [
+    "def test_flow__20_s_with_no_audio_shows_couldnt_play_and_select_tries_again():",
+    "def test_flow__60_s_with_no_audio_shows_couldnt_play_and_select_tries_again():"
+   ],
+   [
+    "    assert got == ui_settings.Settings()\n",
+    "    assert got == ui_settings.Settings(look=\"paper\")\n"
+   ]
+  ],
+  "test/test_show_end.py": [
+   [
+    "def test_a_load_that_never_starts_gives_couldnt_play_at_20_seconds_and_the_queue_runs(",
+    "def test_a_load_that_never_starts_gives_couldnt_play_at_60_seconds_and_the_queue_runs("
+   ],
+   [
+    "\"playlist-pos\": 2, \"duration\": 200.0,",
+    "\"playlist-pos\": 2, \"playlist-playing-pos\": 2, \"duration\": 200.0,"
+   ]
+  ],
+  "test/test_paper_stage.py": [
+   [
+    "def test_r12_with_no_sound_the_controller_gives_up_after_twenty_seconds_and_select_tries_again(",
+    "def test_r12_with_no_sound_the_controller_gives_up_after_sixty_seconds_and_select_tries_again("
+   ]
+  ],
+  "test/test_paper_lists.py": [
+   [
+    "    box.run(21.0)\n    assert box.app.controller.state == \"cantplay\"",
+    "    box.run(61.0)\n    assert box.app.controller.state == \"cantplay\""
+   ]
+  ],
+  "test/test_this_day.py": [
+   [
+    "assert rig.ctl.loading is None and rig.ctl.state == \"menu\" and rig.ctl.play_state == \"ended\"\n        # the 20 s of the timeout case",
+    "assert rig.ctl.loading is None and rig.ctl.state == \"menu\" and rig.ctl.play_state == \"ended\"\n        # the 60 s of the timeout case"
+   ]
+  ],
+  "test/test_wifi_web.py": [
+   [
+    "from timemachine.ui import theme\n",
+    "from timemachine.ui.papermoon import letters, looks\n"
+   ],
+   [
+    "        assert getattr(layout, name) == getattr(theme, name), name\n",
+    "        assert getattr(layout, name) in (letters.INK, letters.AMBER, *looks.POOL[\"canyon\"]), name\n"
+   ],
+   [
+    "        assert layout.hexcolor(getattr(theme, name)) in page, name\n",
+    "        assert layout.hexcolor(getattr(layout, name)) in page, name\n"
+   ]
+  ],
+  "test/test_ui_menus.py": [
+   [
+    "        raise SpMissing(f\"SpJack has no {name}\")\n",
+    "        raise SpMissing(f\"SpJack has no {name}\")\n\n    def get_prop(self, name):\n        return {\"playlist-pos\": 0, \"playlist-playing-pos\": 0, \"duration\": 300.0}[name]\n"
+   ],
+   [
+    "[(\"insert\", w.source), (\"seek_to\", 2, 42.0), (\"play\",)]",
+    "[(\"insert\", w.source), (\"track\", 2), (\"seek\", 42.0), (\"play\",)]"
+   ],
+   [
+    "{\"visuals\": True, \"brightness\": 0.5, \"keep_me\": [1, 2]}",
+    "{\"visuals\": True, \"brightness\": 0.5, \"keep_me\": [1, 2], \"look\": \"now\"}"
+   ]
+  ],
+  "test/test_fix_pack.py": [
+   [
+    "    assert (\"seek_to\", 4, 42.0) in sp_calls(w, \"jack\")\n",
+    "    assert sp_calls(w, \"jack\")[-3:] == [(\"track\", 4), (\"seek\", 42.0), (\"play\",)]\n"
+   ]
+  ],
+  "test/test_favorites.py": [
+   [
+    "{\"pause\": True, \"playlist-pos\": 0, \"volume\": 50, \"audio-device\": \"alsa\"}",
+    "{\"pause\": True, \"playlist-pos\": 0, \"playlist-playing-pos\": 0, \"duration\": 300.0, \"volume\": 50, \"audio-device\": \"alsa\"}"
+   ]
+  ]
+ }
+}

@@ -505,11 +505,11 @@ def loaded_with_log(path, caplog):
 
 
 @pytest.mark.parametrize("data, look, lines", (
-    ({"look": "paper"}, "paper", 0), ({"look": "now"}, "now", 0), ({}, "now", 0),
-    ({"look": "Paper"}, "now", 1), ({"look": "paper "}, "now", 1), ({"look": True}, "now", 1),
-    ({"look": None}, "now", 1),
+    ({"look": "paper"}, "paper", 0), ({"look": "now"}, "now", 0), ({}, "paper", 0),
+    ({"look": "Paper"}, "paper", 1), ({"look": "paper "}, "paper", 1), ({"look": True}, "paper", 1),
+    ({"look": None}, "paper", 1),
 ))
-def test_r17_the_look_is_paper_only_for_that_exact_text(tmp_path, caplog, data, look, lines):
+def test_r17_the_look_is_now_only_for_that_exact_text(tmp_path, caplog, data, look, lines):
     loaded, logged = loaded_with_log(ui_json(tmp_path, data), caplog)
     assert loaded.look == look
     assert len(logged) == lines and all("look" in line for line in logged)
@@ -634,27 +634,29 @@ def test_r24_paper_and_back_keeps_every_other_key_in_its_order(tmp_path, look_to
     path.chmod(0o640)
     run = FakeRestart()
     assert look_tool.main(["paper"], run=run) == 0
-    assert list(json.loads(path.read_text()).items()) == list({**other, "look": "paper"}.items())
-    assert capsys.readouterr().out == "look: now -> paper\nrestarted\n"
+    assert list(json.loads(path.read_text()).items()) == [kept for kept in other.items() if kept[0] != "look"]
+    assert capsys.readouterr().out == "look: paper -> paper\nrestarted\n"
     assert look_tool.main(["paper", "--fps", "24"], run=run) == 0
-    assert json.loads(path.read_text()) == {**other, "look": "paper", "paper_fps": 24}
+    assert json.loads(path.read_text()) == {"visuals": False, "zz": [1, {"a": "b"}], "brightness": "x", "paper_fps": 24}
     assert look_tool.main(["paper"], run=run) == 0  # without --fps the rate that is there stays
     assert json.loads(path.read_text())["paper_fps"] == 24
     capsys.readouterr()
     assert look_tool.main(["now"], run=run) == 0
-    assert list(json.loads(path.read_text())) == ["visuals", "zz", "brightness"]
+    assert list(json.loads(path.read_text())) == ["visuals", "zz", "brightness", "look"]
     assert capsys.readouterr().out == "look: paper -> now\nrestarted\n"
     assert run.calls == [look_tool.RESTART] * 4
     assert path.stat().st_mode & 0o777 == 0o640
     assert [p.name for p in path.parent.iterdir()] == ["ui.json"]
 
 
-def test_r24_with_no_file_paper_makes_one_and_now_does_not(tmp_path, look_tool, capsys):
+def test_r24_with_no_file_now_makes_one_and_paper_does_not(tmp_path, look_tool, capsys):
     path = tmp_path / ".gizzstream" / "ui.json"
-    assert look_tool.main(["now", "--no-restart"], run=FakeRestart()) == 0
+    assert look_tool.main(["paper", "--no-restart"], run=FakeRestart()) == 0
     assert not path.parent.exists()
+    assert look_tool.main(["now", "--no-restart"], run=FakeRestart()) == 0
+    assert json.loads(path.read_text()) == {"look": "now"}
     assert look_tool.main(["paper", "--fps", "1", "--no-restart"], run=FakeRestart()) == 0
-    assert json.loads(path.read_text()) == {"look": "paper", "paper_fps": 1}
+    assert json.loads(path.read_text()) == {"paper_fps": 1}
     assert capsys.readouterr().out.splitlines()[-2:] == [
         "look: now -> paper", "not restarted; the new look starts at the next restart"]
 
@@ -665,7 +667,7 @@ def test_r24_a_linked_file_stays_a_link(tmp_path, look_tool):
     path = ui_json(tmp_path)
     path.symlink_to(real)
     assert look_tool.main(["paper", "--no-restart"]) == 0
-    assert path.is_symlink() and json.loads(real.read_text()) == {"look": "paper"}
+    assert path.is_symlink() and json.loads(real.read_text()) == {}
 
 
 @pytest.mark.parametrize("text", ("{not json", "[1, 2]", "", "null", b"\xff\xfe\x00"))
@@ -706,8 +708,9 @@ def test_r24_a_file_it_cannot_read_or_write_is_left_as_it_is(tmp_path, monkeypat
 
 @pytest.mark.parametrize("run", (FakeRestart(code=1), FakeRestart(error=FileNotFoundError())))
 def test_r24_a_refused_restart_exits_1_with_the_file_written(tmp_path, look_tool, capsys, run):
+    ui_json(tmp_path, {"look": "paper"})  # `paper` makes no file, so one is there for it to write
     assert look_tool.main(["paper"], run=run) == 1
-    assert json.loads(ui_json(tmp_path).read_text()) == {"look": "paper"}
+    assert json.loads(ui_json(tmp_path).read_text()) == {}
     assert "install_service.sh" in capsys.readouterr().err
 
 

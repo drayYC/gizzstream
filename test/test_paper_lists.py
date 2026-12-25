@@ -2017,7 +2017,8 @@ def test_r14_boot_and_cant_play_reach_the_panel_as_messages_from_the_controller(
                                  lines("Connecting to Wi-Fi", "This can take a minute"), "work", 2.0))
     box = box_on_dial(visuals=False)
     pick(box, FIRST)
-    box.run(21.0)
+    box.g.clock.advance(60.0)
+    box.run(1.0)
     assert box.app.controller.state == "cantplay" and box.scene.part.kind == "message"
     box.run(7.0)
     assert box.scene.part.still

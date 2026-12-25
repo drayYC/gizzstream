@@ -3107,11 +3107,11 @@ def test_r12_a_landing_after_sixty_seconds_lands_the_same_trip(unslept):
     assert flight.st.v == paper.view_of(FAR) and not stage.g.problems
 
 
-def test_r12_with_no_sound_the_controller_gives_up_after_twenty_seconds_and_select_tries_again(unslept):
+def test_r12_with_no_sound_the_controller_gives_up_after_sixty_seconds_and_select_tries_again(unslept):
     box = box_on_dial()
     pick(box, NEXT)
     job = next(job for job in box.builder.jobs if job.kind == "stage")
-    box.g.clock.advance(19.0)
+    box.g.clock.advance(59.0)
     box.run(0.2)
     assert box.app.controller.state == "travel" and box.scene.part.kind == "flight"
     box.run(1.0)

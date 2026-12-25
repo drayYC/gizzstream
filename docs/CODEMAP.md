@@ -3,13 +3,13 @@
 Purpose: where every folder and file is, with a few words on each.
 Style: one header per folder: path, number of tracked files below it, description. Subfolders are one header level deeper. Immediate files only. Rebuild it from `git ls-files` when files move.
 
-## . (1307) root
+## . (1333) root
 
 - `setup.py`: package, dependencies, console commands
 - `requirements.txt`: development dependencies
 - `requirements.lock.txt`: upstream lock file, stale
 - `tox.ini`, `.pre-commit-config.yaml`, `.style.yapf`, `.gitignore`: tool settings
-- `README.md`: upstream readme, partly stale
+- `README.md`: upstream readme, partly stale, with three pictures of the new screen
 - `DEVELOP.md`: development setup and how to run tests
 - `LICENSE`: GPL-3.0
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
@@ -88,7 +88,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 #### timemachine/wifi/web/ (5) the phone pages served over the setup hotspot
 
 - `router.py`: paths to handlers; anything else redirects to the box
-- `layout.py`: one HTML document with inline CSS; the screen's colours
+- `layout.py`: one HTML document with inline CSS; the fixed colors of the paper look
 - `server.py`: `PageServer`, a threaded HTTP server with a size cap and a socket timeout
 - `setup.py`: the Wi-Fi setup page (`register(router, machine)`); `PAGES` in `__init__.py` lists the pages
 - `__init__.py`: `PAGES` and `make_server`
@@ -125,7 +125,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (274)
+## test/ (275)
 
 - `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -148,6 +148,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_paper_lists.py`: the paper look's lists, questions and messages: the request data, its menu and Settings, the kept screen, failures and the tables in `docs/UI.md`
 - `test_paper_scenes.py`: the paper look's art scenes: the drawings, who chooses and when, the jobs, the change between scenes, the slow ones, the owner's names, the art sheet and the docs
 - `test_paper_scenes_long.py`: a long run of each art scene: what it holds does not grow
+- `test_paper_release.py`: the paper look as the look a box shows: the default and the switch, the trial at start, the 60 s bound on a chosen show, the move to the jack, the phone page's colors and the docs
 - `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix, long titles and empty bars
 - `test_favorites.py`: favorites: store, copier, tapes, server, players, screens, menu, app and docs; every address is on `127.0.0.1`
 - `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share
@@ -172,7 +173,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `render_screens.py`: renders every new screen, compares it with its reference, writes a contact sheet and difference pictures
 - `ui_demo.py`: plays a tour of the new screen on the panel through the renderer and prints the timings of each animation, the frames skipped and how many were built ahead
 - `ui_switch.py`: sets `UI` to `gizz` or `classic` in the options file, keeping every other key through `optionsfile.py`, and restarts the service
-- `ui_look.py`: sets `look` and `paper_fps` in `ui.json`, keeping every other key, and restarts the service
+- `ui_look.py`: chooses the look in `ui.json` (`now` writes `look`, `paper` removes it) and sets `paper_fps`, keeping every other key, and restarts the service
 
 ### tools/papermoon/ (12) tools for the paper look's drawing code
 
@@ -198,9 +199,9 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `MEMORY.md`: lessons from agent sessions
 - `init-workspace-flow-state.md`: working notes of the workspace setup
 
-## plans/ (788) Mason build records, one folder per feature
+## plans/ (838) Mason build records, one folder per feature
 
-- `test-harness/` (10), `sonos/` (19), `sonos-length/` (12), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20), `ui-render/` (19), `ui-app/` (22), `ui-menus/` (24), `ui-polish/` (13), `wifi-setup/` (20), `best-tape/` (23), `this-day/` (19), `show-end/` (11), `viz-scenes/` (82), `art-packs/` (20), `fix-pack/` (21), `artists/` (27), `artists-fixes/` (46), `favorites/` (30), `paper-engine/` (208), `paper-stage/` (24): brief, spec, amendments, reviews, report, `validation/`
+- `test-harness/` (10), `sonos/` (19), `sonos-length/` (12), `ui-engine/` (79), `ui-input/` (18), `updater/` (20), `ui-screens/` (20), `ui-render/` (19), `ui-app/` (22), `ui-menus/` (24), `ui-polish/` (13), `wifi-setup/` (20), `best-tape/` (23), `this-day/` (19), `show-end/` (11), `viz-scenes/` (82), `art-packs/` (20), `fix-pack/` (21), `artists/` (27), `artists-fixes/` (46), `favorites/` (30), `paper-engine/` (208), `paper-stage/` (24), `paper-lists/` (25), `paper-scenes/` (25): brief, spec, amendments, reviews, report, `validation/`
 - `init-workspace/` (1): the spec for these context docs
 - `ui-engine/design/` (63): the design package for all six UI builds; `SPEC.md`, reference code and pictures. Do not edit.
 - `paper-engine/design/` (184): the design package of the paper look; `SPEC-OVERHAUL.md` holds `OV-1` to `OV-54`

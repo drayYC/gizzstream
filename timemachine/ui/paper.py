@@ -22,6 +22,7 @@ from timemachine.ui.papermoon import adapter, core, favorites, messages, motion,
 from timemachine.ui.papermoon.night import layer, Night
 from timemachine.ui.papermoon.playing import playing
 from timemachine.ui.papermoon.rose import Rose  # noqa: F401  (still looked up here, as `paper.Rose`)
+from timemachine.ui.screens import ShowView
 from timemachine.ui.text import KIND_NAMES, clean_track
 from timemachine.ui.theme import band
 
@@ -69,6 +70,8 @@ SETTLED = -math.inf  # since when a lamp or a sign that did not have to move has
 # Seconds of flight before the stage of the show is made: the street falls away in them, a move that gets the box to itself
 FLIGHT_ALONE = 0.45
 LANDING_LATE = 5.0  # seconds the flight waits at most for that stage, once the sound is ready
+STILL_AFTER = 15.0  # seconds of flight without sound before the band line says so
+STILL_LOADING = "Still loading"
 # Seconds of Playing before the Dial and the art are made ahead: a box that is being worked leaves Playing again before
 AHEAD = 1.2
 ART_FROM = 6.0  # a scene's own time when it comes on: at 0 the art has hardly begun
@@ -127,6 +130,18 @@ def _first_dial(make):
     dialer = make()
     dialer.frame(0.0)
     return dialer
+
+
+def trial():
+    """Draw one Dial of a fixed show down to the bytes the panel takes, and return them.
+
+    For the start of the program: a module, a font, a drawing or a packing that is broken raises here, while the box
+    can still come up in today's look. It takes the same calls as the app's first Dial, on the caller's thread.
+    """
+    venue = "Barton Hall, Cornell University"
+    view = _dial_view(ShowView("GratefulDead", (5, 8, 1977), venue), venue, None)
+    dialer = _new_dialer(view, (7, 8, 9), {1976: 41, 1977: 60, 1978: 81})
+    return core.to565(dialer.frame(0.0)).astype(">u2").tobytes()
 
 
 def _bloom(name, view, stops=None):
@@ -546,6 +561,9 @@ class FlightPart(Part):
                 self.land = max(trip.SHORT, i)
         if not self._down and self.land is not None and i >= self.land:
             self._come_down()
+        # By the flight's own clock, which a second post of the show and a cover over it leave alone
+        if self.landed is None and now - self.start >= STILL_AFTER:
+            self.trip.label = STILL_LOADING
         return self.trip.frame(i, self.land)
 
 

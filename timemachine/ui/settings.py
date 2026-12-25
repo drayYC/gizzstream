@@ -5,7 +5,8 @@ hand-edited file never stops the box. The band overrides are checked field by fi
 code, because a bad scene name or colour would otherwise fail inside a frame.
 
 Two more keys, `look` and `paper_fps`, belong to the owner and to `tools/ui_look.py`: they are read once at
-start and the app never writes them by itself.
+start and the app never writes them by itself. A loaded file is in the paper look unless it says `"look": "now"`,
+which is today's look.
 
 Imports only `scenes` (for the scene names), `theme`, `overlay` (for the `art` switch) and the standard library.
 """
@@ -49,7 +50,7 @@ class Settings:
     tour: bool = False
     art: bool = True  # the band's stencils and sprite parades over ambient scenes
     bands: dict = dataclasses.field(default_factory=dict)
-    look: str = "now"  # or "paper"
+    look: str = "now"  # or "paper", which is what `load` gives unless the file says "now"
     paper_fps: int = MAX_PAPER_FPS
     # The file as loaded, and the checked values it gave: `save` keeps whatever the owner wrote and writes only a
     # key that is new or that the app has changed since.
@@ -180,9 +181,10 @@ def validate_bands(bands, known=None):
 
 def load(path=None, known=None):
     """Settings from `path` (default `~/.gizzstream/ui.json`). Defaults, and one log line, for a file that is
-    missing or not a JSON object; a key of the wrong type keeps its default."""
+    missing or not a JSON object; a key of the wrong type keeps its default. The look is paper in all of these
+    cases, and in every file that does not say `"look": "now"`."""
     path = path or default_path()
-    result = Settings()
+    result = Settings(look="paper")  # before the early returns: a box with no usable file shows the paper look too
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -206,10 +208,10 @@ def load(path=None, known=None):
             setattr(result, key, data[key])
         else:
             logger.warning("ui.json: %s has the wrong type; using the default", key)
-    if data.get("look") == "paper":
-        result.look = "paper"
-    elif "look" in data and data["look"] != "now":
-        logger.warning("ui.json: look is not \"paper\" or \"now\"; using today's look")
+    if data.get("look") == "now":
+        result.look = "now"
+    elif "look" in data and data["look"] != "paper":
+        logger.warning("ui.json: look is not \"paper\" or \"now\"; using the paper look")
     if "paper_fps" in data:
         if _is_int(data["paper_fps"]) and 1 <= data["paper_fps"] <= MAX_PAPER_FPS:
             result.paper_fps = data["paper_fps"]

@@ -472,12 +472,12 @@ def test_flow__stop_in_travel_cancels_the_load_and_returns_to_the_dial():
     assert len(rig.renderer.posts) == posts and rig.ctl.state == "dial"  # the cancelled show does not come back
 
 
-def test_flow__20_s_with_no_audio_shows_couldnt_play_and_select_tries_again():
+def test_flow__60_s_with_no_audio_shows_couldnt_play_and_select_tries_again():
     rig = FlowRig().dial()
     rig.go_to("1977-05-08")
     rig.press("select")
     rig.ctl.take_commands()
-    rig.after(19)
+    rig.after(59)
     assert rig.ctl.state == "travel"
     rig.after(1.5)
     assert rig.ctl.state == "cantplay" and rig.last.name == "CantPlay" and rig.last.draw() is not None
@@ -703,7 +703,7 @@ def test_flow__a_cancelled_load_stops_the_player_only_if_it_was_in_flight_and_ke
     rig.ctl.on_player_error()
     rig.ctl.call_done("play")
     rig.ctl.take_commands()
-    rig.after(25)
+    rig.after(65)
     rig.turn("year")
     rig.after(0.1)
     # Earlier show A still plays: its play state and now-playing info stand.
@@ -716,7 +716,7 @@ def test_flow__a_cancelled_load_stops_the_player_only_if_it_was_in_flight_and_ke
     rig.press("select")
     rig.ctl.on_player_error()
     rig.ctl.call_done("play")
-    rig.after(25)
+    rig.after(65)
     rig.turn("year")
     rig.after(0.1)
     assert rig.ctl.state == "dial" and rig.ctl.play_state == "stop" and rig.ctl.loading is None
@@ -747,7 +747,7 @@ def test_flow__a_failed_load_that_never_reached_the_player_keeps_a_paused_earlie
     rig.ctl.on_player_error()  # the play came back with an error: it never started anything
     rig.ctl.call_done("play")
     rig.ctl.take_commands()
-    rig.after(25)  # S18 times out into the Dial
+    rig.after(65)  # S18 times out into the Dial
     rig.turn("year")
     rig.after(0.1)
     assert rig.ctl.state == "dial" and rig.ctl.loading is None and rig.ctl.tape is not None
@@ -2522,7 +2522,7 @@ def test_notices__couldnt_play_is_never_timed_select_retries_stop_and_month_leav
     rig.go_to("1971-06-01")
     rig.press("select")
     rig.ctl.take_commands()
-    rig.after(20.5)
+    rig.after(60.5)
     assert rig.ctl.state == "cantplay"
     assert nt_shows(rig, ("COULDN'T PLAY", "JUN 1, 1971", "SELECT tries again \u00b7 STOP goes back"))
     rig.after(600)
@@ -2606,7 +2606,7 @@ def test_settings__defaults_for_a_missing_file(tmp_path, monkeypatch, caplog):
     with caplog.at_level(settings_logging.INFO):
         got = ui_settings.load()
     assert got == ui_settings.Settings(visuals=True, ambient_delay_s=45, fps_cap=20, seen_dial_hint=False,
-                                       brightness=0.65, bands={})
+                                       brightness=0.65, bands={}, look="paper")
     assert ui_settings.default_path() == str(tmp_path / ".gizzstream" / "ui.json")
     assert len(caplog.records) == 1
 
@@ -2616,7 +2616,7 @@ def test_settings__a_broken_file_gives_the_defaults_and_one_log_line(tmp_path, c
     path = write_settings(tmp_path, text)
     with caplog.at_level(settings_logging.INFO):
         got = ui_settings.load(path)
-    assert got == ui_settings.Settings()
+    assert got == ui_settings.Settings(look="paper")
     assert len(caplog.records) == 1
 
 
@@ -2626,7 +2626,7 @@ def test_settings__a_wrong_typed_key_gets_its_default_and_the_rest_is_kept(tmp_p
         "bands": [1]}))
     with caplog.at_level(settings_logging.INFO):
         got = ui_settings.load(path)
-    assert got == ui_settings.Settings(seen_dial_hint=True, brightness=0.5)
+    assert got == ui_settings.Settings(seen_dial_hint=True, brightness=0.5, look="paper")
     assert len(caplog.records) == 4  # the three wrong keys and the bands
 
 
@@ -2783,7 +2783,7 @@ def test_settings__a_file_that_cannot_be_read_gives_the_defaults_and_one_log_lin
     with caplog.at_level(settings_logging.INFO):
         loaded = ui_settings.load(path)
     monkeypatch.undo()
-    assert loaded == ui_settings.Settings()  # the defaults, not the 7 that is in the file
+    assert loaded == ui_settings.Settings(look="paper")  # the defaults, not the 7 that is in the file
     assert [r.getMessage() for r in caplog.records] == [
         "ui.json could not be read (PermissionError); using the defaults"]
     assert "secret detail" not in caplog.text and str(path) not in caplog.text

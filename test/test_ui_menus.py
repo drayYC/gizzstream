@@ -1157,10 +1157,20 @@ class SpJack:
 
     def __init__(self, log, stop_error=None):
         self.log, self.stop_error, self.observers, self.tape = log, stop_error, {}, None
+        self.props = {"playlist-pos": 0, "duration": 200.0}
 
     def insert_tape(self, tape):
         self.log.append(("jack", "insert", tape))
         self.tape = tape
+        self.props["playlist-pos"] = 0
+
+    def get_prop(self, name):
+        return self.props.get("playlist-pos" if name == "playlist-playing-pos" else name)  # mpv acts at once
+
+    def _set_property(self, name, value):
+        self.props[name] = value
+        if name == "playlist-pos":
+            self.log.append(("jack", "track", value))
 
     def play(self, wait=True):
         self.log.append(("jack", "play"))
@@ -1172,9 +1182,10 @@ class SpJack:
         self.log.append(("jack", "stop"))
         if self.stop_error:
             raise self.stop_error
+        self.props["playlist-pos"] = 0
 
-    def seek_to(self, track, pos):
-        self.log.append(("jack", "seek_to", track, pos))
+    def seek(self, destination, reference):
+        self.log.append(("jack", "seek", destination))
 
     def set_audio_device(self, device):
         self.log.append(("jack", "audio", device))
@@ -1270,7 +1281,9 @@ def sp_world(tmp_path, monkeypatch, start="", play=None, make_error=None, jack_s
         made.append(1)
         return SpJack(log, jack_stop_error)
 
-    app = th_make_app(ThRenderer(), ThClock(), find_rooms=find or disc, make_room=make_room, make_jack=make_jack)
+    clock = ThClock()
+    app = th_make_app(ThRenderer(), clock, find_rooms=find or disc, make_room=make_room, make_jack=make_jack,
+                      sleep=clock.sleep)
     th_open_dial(app)
     source = SpSource()
     if start:
@@ -1454,7 +1467,7 @@ def test_speaker__jack_to_a_room_and_back_keeps_the_tape_the_track_and_the_place
     sp_open(w)
     sp_go(w, "THIS BOX")
     assert sp_calls(w, "Kitchen") == [("stop",), ("close",)]
-    assert sp_calls(w, "jack") == [("insert", w.source), ("seek_to", 2, 42.0), ("play",)]
+    assert sp_calls(w, "jack") == [("insert", w.source), ("track", 2), ("seek", 42.0), ("play",)]
     assert sp_saved(w) == "" and w.app.controller.speaker == "This box"
 
 
@@ -1493,7 +1506,7 @@ def test_speaker__a_room_that_cannot_be_reached_says_so_saves_nothing_and_the_ol
     sp_open(w)
     sp_go(w, "Kitchen")
     assert sp_saved(w) == "" and w.app.controller.speaker == "This box"
-    assert sp_calls(w, "jack") == [("stop",), ("seek_to", 2, 42.0), ("play",)]  # restored where it was
+    assert sp_calls(w, "jack") == [("stop",), ("track", 2), ("seek", 42.0), ("play",)]  # restored where it was
     assert w.app._adapter.player is w.player and w.app.controller.state == "notice"
     assert "10.0.0.9" not in caplog.text and "ConnectionError" in caplog.text
     w.app.clock.advance(4.0)
@@ -1506,7 +1519,7 @@ def test_speaker__a_room_that_fails_to_load_the_show_is_closed_and_the_old_one_p
     sp_open(w)
     sp_go(w, "Kitchen")
     assert sp_saved(w) == "" and ("Kitchen", "close") in w.log
-    assert sp_calls(w, "jack")[-2:] == [("seek_to", 1, 7.0), ("play",)]
+    assert sp_calls(w, "jack")[-3:] == [("track", 1), ("seek", 7.0), ("play",)]
 
 
 @pytest.mark.parametrize("broken", ["restore", "close_new", "both"])
@@ -1814,7 +1827,7 @@ def test_visuals__on_again_the_opening_comes_after_the_delay():
 
 def test_visuals__the_choice_is_saved_and_the_other_keys_of_the_file_stay(tmp_path):
     path = tmp_path / "ui.json"
-    path.write_text(json.dumps({"visuals": True, "brightness": 0.5, "keep_me": [1, 2]}))
+    path.write_text(json.dumps({"visuals": True, "brightness": 0.5, "keep_me": [1, 2], "look": "now"}))
     app = th_make_app(ThRenderer(), ThClock(), settings=vi_settings.load(str(path)), settings_path=str(path))
     app._do_visuals(False)
     saved = json.loads(path.read_text())
