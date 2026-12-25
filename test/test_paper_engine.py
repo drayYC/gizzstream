@@ -505,11 +505,11 @@ def loaded_with_log(path, caplog):
 
 
 @pytest.mark.parametrize("data, look, lines", (
-    ({"look": "paper"}, "paper", 0), ({"look": "now"}, "now", 0), ({}, "now", 0),
-    ({"look": "Paper"}, "now", 1), ({"look": "paper "}, "now", 1), ({"look": True}, "now", 1),
-    ({"look": None}, "now", 1),
+    ({"look": "paper"}, "paper", 0), ({"look": "now"}, "now", 0), ({}, "paper", 0),
+    ({"look": "Paper"}, "paper", 1), ({"look": "paper "}, "paper", 1), ({"look": True}, "paper", 1),
+    ({"look": None}, "paper", 1),
 ))
-def test_r17_the_look_is_paper_only_for_that_exact_text(tmp_path, caplog, data, look, lines):
+def test_r17_the_look_is_now_only_for_that_exact_text(tmp_path, caplog, data, look, lines):
     loaded, logged = loaded_with_log(ui_json(tmp_path, data), caplog)
     assert loaded.look == look
     assert len(logged) == lines and all("look" in line for line in logged)

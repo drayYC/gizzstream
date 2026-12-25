@@ -1814,7 +1814,7 @@ def test_visuals__on_again_the_opening_comes_after_the_delay():
 
 def test_visuals__the_choice_is_saved_and_the_other_keys_of_the_file_stay(tmp_path):
     path = tmp_path / "ui.json"
-    path.write_text(json.dumps({"visuals": True, "brightness": 0.5, "keep_me": [1, 2]}))
+    path.write_text(json.dumps({"visuals": True, "brightness": 0.5, "keep_me": [1, 2], "look": "now"}))
     app = th_make_app(ThRenderer(), ThClock(), settings=vi_settings.load(str(path)), settings_path=str(path))
     app._do_visuals(False)
     saved = json.loads(path.read_text())

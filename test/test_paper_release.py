@@ -12,12 +12,12 @@ import threading
 import pytest
 
 from timemachine.ui import app as app_mod
-from timemachine.ui import paper
+from timemachine.ui import paper, scenes
 from timemachine.ui import settings as ui_settings
 from timemachine.ui.papermoon import core, motion
 
-from .test_paper_engine import (ROOT, START_PROBE, MainRun, no_ui_thread_left, process_state,  # noqa: F401
-                                ui_json)
+from .test_paper_engine import (ROOT, START_PROBE, MainRun, loaded_with_log, no_ui_thread_left,  # noqa: F401
+                                process_state, ui_json)
 
 REFUSED = "paper: cannot start, today's look instead: "
 PICTURE_BYTES = 160 * 128 * 2
@@ -39,6 +39,89 @@ def finished(process):
             process.wait()
     assert process.returncode == 0, err[-1500:]
     return [json.loads(line) for line in out.splitlines()], err
+
+
+# --- which look a file gives ----------------------------------------------------------------------------
+
+WRONG_LOOK = "ui.json: look is not \"paper\" or \"now\"; using the paper look"
+UNREADABLE = "ui.json could not be read (%s); using the defaults"
+NOT_AN_OBJECT = "ui.json is not a JSON object; using the defaults"
+# The states that are no JSON object: state -> (what is written, the one line that is logged)
+NO_OBJECT = {
+    "no file": (None, "No ui.json; using the defaults"),
+    "a folder": (None, UNREADABLE % "IsADirectoryError"),
+    "not json": ("{not json", UNREADABLE % "JSONDecodeError"),
+    "a list": ("[1]", NOT_AN_OBJECT),
+    "null": ("null", NOT_AN_OBJECT),
+}
+# The states that are one: state -> (the object, the look, the lines that are logged)
+OBJECTS = {
+    "no key": ({}, "paper", []),
+    "paper": ({"look": "paper"}, "paper", []),
+    "now": ({"look": "now"}, "now", []),
+    "Now": ({"look": "Now", "paper_fps": 12}, "paper", [WRONG_LOOK]),
+    "now and a space": ({"look": "now "}, "paper", [WRONG_LOOK]),
+    "a number": ({"look": 5, "paper_fps": 30}, "paper", [WRONG_LOOK]),
+    "look null": ({"look": None}, "paper", [WRONG_LOOK]),
+    "true": ({"look": True}, "paper", [WRONG_LOOK]),
+    "a list in it": ({"look": ["now"]}, "paper", [WRONG_LOOK]),
+    "a word": ({"look": "Zanzibar"}, "paper", [WRONG_LOOK]),
+}
+
+
+@pytest.mark.parametrize("state", NO_OBJECT)
+def test_r1_a_file_that_is_missing_or_no_object_gives_paper(tmp_path, caplog, state):
+    text, line = NO_OBJECT[state]
+    path = ui_json(tmp_path, text)
+    if state == "a folder":
+        path.mkdir()
+    loaded, logged = loaded_with_log(path, caplog)
+    assert loaded.look == "paper" and logged == [line]
+
+
+@pytest.mark.parametrize("state", OBJECTS)
+def test_r1_the_look_is_now_for_that_exact_text_only(tmp_path, caplog, state):
+    data, look, lines = OBJECTS[state]
+    loaded, logged = loaded_with_log(ui_json(tmp_path, data), caplog)
+    assert loaded.look == look and logged == lines  # the lines are fixed texts: the value is in none
+    assert ui_settings.Settings().look == "now"  # the class is not the file
+
+
+@pytest.mark.parametrize("state", OBJECTS)
+def test_r2_a_save_leaves_the_look_lines_as_they_are_on_disk(tmp_path, state):
+    path = ui_json(tmp_path, OBJECTS[state][0])
+    before = {key: value for key, value in json.loads(path.read_text()).items() if key in ui_settings.LOOK_KEYS}
+    loaded = ui_settings.load(path)
+    loaded.visuals = False
+    assert ui_settings.save(loaded, path)
+    after = json.loads(path.read_text())
+    assert after["visuals"] is False
+    assert {key: value for key, value in after.items() if key in ui_settings.LOOK_KEYS} == before
+
+
+@pytest.mark.parametrize("state", ("no file", "not json", "a list", "null"))
+def test_r2_a_save_with_no_object_on_disk_writes_no_look_line(tmp_path, state):
+    path = ui_json(tmp_path, NO_OBJECT[state][0])
+    loaded = ui_settings.load(path)
+    assert ui_settings.save(loaded, path)
+    assert not set(ui_settings.LOOK_KEYS) & set(json.loads(path.read_text()))
+
+
+def test_r3_a_file_with_now_is_todays_look_in_full(starts):
+    (_, seen), err, untouched = starts["now"]
+    assert seen == {"renderer": "Renderer", "rate": 17, "trials": 0, "menu": ["menu", 15],
+                    "todays": [True, True, True, True], "paper": []}
+    assert "ui.json" not in err and untouched
+
+
+def test_r4_a_file_from_before_the_paper_look_comes_up_in_paper(starts, tmp_path, caplog):
+    (_, seen), err, untouched = starts["old"]
+    assert seen["renderer"] == "PaperRenderer" and seen["rate"] == 30 and seen["trials"] == 1
+    assert seen["menu"] == ["menu", 10] and seen["todays"] == [False, False, False, False]
+    assert "ui.json" not in err and REFUSED not in err and untouched
+    loaded, logged = loaded_with_log(ui_json(tmp_path, OLD_FILE), caplog)
+    assert (loaded.look, loaded.fps_cap, loaded.paper_fps, logged) == ("paper", 20, 30, [])
+    assert loaded.bands == {"GratefulDead": {"scenes": list(scenes.SCENES)[:2]}}
 
 
 # --- the trial: its place in the start ------------------------------------------------------------------
@@ -78,15 +161,55 @@ FAULTS = {
 }
 
 
+# Keeps the App that a real `app.main` makes, and notes a call of the trial, without loading anything of its own
+KEPT = """
+from test import test_ui_app as ui_app
+from timemachine.ui import app
+
+kept, asked = [], []
+real_init, real_trial = app.App.__init__, app._paper_starts
+app.App.__init__ = lambda self, *args, **kwargs: kept.append(self) or real_init(self, *args, **kwargs)
+app._paper_starts = lambda settings: asked.append(True) or real_trial(settings)
+"""
+
+# Then takes what the loader posted, presses Month and says what stands there
+MENU = """
+from timemachine.ui.input import InputEvent
+
+running, = kept
+controller = running.controller
+running.tick()  # what the loader posted: the address, the archive
+ui_app.open_dial(running)  # with no saved date, so it does not wait for the player's thread, which never started
+running.inbox.put(("favorites", ()))  # a box with favorites, so the menu has its row
+running.tick()
+running.handle(InputEvent("press", "month", running.clock(), controller.screen))
+print(json.dumps(dict(
+    renderer=seen["renderer"], rate=running.renderer._fps_cap, trials=len(asked),
+    menu=[controller.state, len(controller._level_rows("menu"))],
+    todays=[controller.art_for is None, controller.pre_for is not None, controller.warm_for is not None,
+            running._front is None],
+    paper=sorted(n for n in sys.modules
+                 if n == "timemachine.ui.push" or n.startswith(("timemachine.ui.paper", "timemachine.ui.papermoon"))),
+)))
+"""
+
+NOW_FILE = '{"look": "now",\n "fps_cap": 17}'
+# A file of a box from before the paper look: no `look`, today's scene names and today's frame rate
+OLD_FILE = json.dumps({"fps_cap": 20, "bands": {"GratefulDead": {"scenes": list(scenes.SCENES)[:2]}}})
+
+
 @pytest.fixture(scope="module")
 def starts(tmp_path_factory):
-    """Real starts of the program with `"look": "paper"` on disk, side by side: a good one and one per fault."""
-    codes = {"good": ORDER + START_PROBE + "print(json.dumps(order))\n"}
-    codes.update({name: fault + START_PROBE for name, (fault, _) in FAULTS.items()})
+    """Real starts of the program side by side: with `"look": "paper"` on disk a good one and one per fault, one
+    with `"look": "now"` and one with a file from before the paper look."""
+    paper_file = '{"look": "paper",\n "fps_cap": 17}'
+    codes = {"good": (ORDER + START_PROBE + "print(json.dumps(order))\n", paper_file)}
+    codes.update({name: (fault + START_PROBE, paper_file) for name, (fault, _) in FAULTS.items()})
+    codes.update({name: (KEPT + START_PROBE + MENU, text) for name, text in (("now", NOW_FILE), ("old", OLD_FILE))})
     started, seen = {}, {}
-    for name, code in codes.items():
+    for name, (code, text) in codes.items():
         home = tmp_path_factory.mktemp(name)
-        path = ui_json(home, '{"look": "paper",\n "fps_cap": 17}')
+        path = ui_json(home, text)
         started[name] = fresh(code, home), path, path.read_bytes()
     for name, (process, path, before) in started.items():
         lines, err = finished(process)

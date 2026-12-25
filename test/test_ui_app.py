@@ -2606,7 +2606,7 @@ def test_settings__defaults_for_a_missing_file(tmp_path, monkeypatch, caplog):
     with caplog.at_level(settings_logging.INFO):
         got = ui_settings.load()
     assert got == ui_settings.Settings(visuals=True, ambient_delay_s=45, fps_cap=20, seen_dial_hint=False,
-                                       brightness=0.65, bands={})
+                                       brightness=0.65, bands={}, look="paper")
     assert ui_settings.default_path() == str(tmp_path / ".gizzstream" / "ui.json")
     assert len(caplog.records) == 1
 
@@ -2616,7 +2616,7 @@ def test_settings__a_broken_file_gives_the_defaults_and_one_log_line(tmp_path, c
     path = write_settings(tmp_path, text)
     with caplog.at_level(settings_logging.INFO):
         got = ui_settings.load(path)
-    assert got == ui_settings.Settings()
+    assert got == ui_settings.Settings(look="paper")
     assert len(caplog.records) == 1
 
 
@@ -2626,7 +2626,7 @@ def test_settings__a_wrong_typed_key_gets_its_default_and_the_rest_is_kept(tmp_p
         "bands": [1]}))
     with caplog.at_level(settings_logging.INFO):
         got = ui_settings.load(path)
-    assert got == ui_settings.Settings(seen_dial_hint=True, brightness=0.5)
+    assert got == ui_settings.Settings(seen_dial_hint=True, brightness=0.5, look="paper")
     assert len(caplog.records) == 4  # the three wrong keys and the bands
 
 
@@ -2783,7 +2783,7 @@ def test_settings__a_file_that_cannot_be_read_gives_the_defaults_and_one_log_lin
     with caplog.at_level(settings_logging.INFO):
         loaded = ui_settings.load(path)
     monkeypatch.undo()
-    assert loaded == ui_settings.Settings()  # the defaults, not the 7 that is in the file
+    assert loaded == ui_settings.Settings(look="paper")  # the defaults, not the 7 that is in the file
     assert [r.getMessage() for r in caplog.records] == [
         "ui.json could not be read (PermissionError); using the defaults"]
     assert "secret detail" not in caplog.text and str(path) not in caplog.text
