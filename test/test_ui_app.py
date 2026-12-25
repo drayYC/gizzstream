@@ -703,7 +703,7 @@ def test_flow__a_cancelled_load_stops_the_player_only_if_it_was_in_flight_and_ke
     rig.ctl.on_player_error()
     rig.ctl.call_done("play")
     rig.ctl.take_commands()
-    rig.after(25)
+    rig.after(65)
     rig.turn("year")
     rig.after(0.1)
     # Earlier show A still plays: its play state and now-playing info stand.
@@ -716,7 +716,7 @@ def test_flow__a_cancelled_load_stops_the_player_only_if_it_was_in_flight_and_ke
     rig.press("select")
     rig.ctl.on_player_error()
     rig.ctl.call_done("play")
-    rig.after(25)
+    rig.after(65)
     rig.turn("year")
     rig.after(0.1)
     assert rig.ctl.state == "dial" and rig.ctl.play_state == "stop" and rig.ctl.loading is None
@@ -747,7 +747,7 @@ def test_flow__a_failed_load_that_never_reached_the_player_keeps_a_paused_earlie
     rig.ctl.on_player_error()  # the play came back with an error: it never started anything
     rig.ctl.call_done("play")
     rig.ctl.take_commands()
-    rig.after(25)  # S18 times out into the Dial
+    rig.after(65)  # S18 times out into the Dial
     rig.turn("year")
     rig.after(0.1)
     assert rig.ctl.state == "dial" and rig.ctl.loading is None and rig.ctl.tape is not None

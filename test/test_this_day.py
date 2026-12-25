@@ -916,10 +916,12 @@ class TestQuietTour:
             rig.ctl.call_done("play")
         rig.commands()
         posted = len(rig.renderer.posts)
+        if how == "timeout":  # the load is made that old at once: a clock that ran so long would close the menu
+            rig.ctl.loading = rig.ctl.loading._replace(started=rig.clock() - states.NO_AUDIO)
         {"error": rig.ctl.on_player_error, "no_wifi": rig.ctl.on_no_wifi,
-         "timeout": lambda: rig.after(states.NO_AUDIO)}[how]()
+         "timeout": lambda: rig.after(0)}[how]()
         assert rig.ctl.loading is None and rig.ctl.state == "menu" and rig.ctl.play_state == "ended"
-        # the 60 s of the timeout case also run the periodic autosave, which is not the give-up's
+        # the periodic autosave is not the give-up's
         assert [c for c in rig.commands() if c != ("save",)] == [("cancel_play",)] + ([("stop",)] if inflight else [])
         assert len(rig.renderer.posts) == posted
         land(rig, "1969-03-12")  # a late start of the dropped load
