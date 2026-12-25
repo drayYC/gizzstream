@@ -649,7 +649,7 @@ def pick_tape(rig):
 @LOOKS
 @pytest.mark.parametrize("pick", (pick_show, pick_random, pick_tape))
 def test_r9_a_chosen_show_has_60_s_and_sound_after_the_message_still_plays(in_paper, pick):
-    for seconds in (14, 16, 25, 59, 61):
+    for seconds in (14, 15, 16, 25, 59, 61):
         rig = screen_on(in_paper)
         pick(rig)
         want = rig.ctl.loading
@@ -668,7 +668,7 @@ def test_r9_a_chosen_show_has_60_s_and_sound_after_the_message_still_plays(in_pa
 
 @LOOKS
 def test_r9_the_next_show_of_tour_mode_has_60_s_too(in_paper):
-    for seconds in (14, 16, 25, 59, 61):
+    for seconds in (14, 15, 16, 25, 59, 61):
         rig = rig_playing(extra={"paper": in_paper})
         rig.press("month")  # a menu is up when the show ends: the next one loads quietly
         rig.ctl.on_ended()
@@ -800,6 +800,155 @@ def test_r10_with_a_quiet_load_the_dial_returns_after_30_s():
     assert rig.ctl.state == "playing" and rig.ctl.loading is not None
 
 
+# --- a slow show: the other ways it outlives 30 s ---------------------------------------------------------
+
+TWO_BANDS = "1971-06-01"  # given a second band, so that SELECT on it opens the band list
+
+
+def pick_back(rig):
+    """The last row of a list, which leaves it."""
+    rig.turn("day", 1, steps=9)
+    rig.press("select")
+
+
+def open_band_list(rig):
+    dates = rig.ctl.model.dates
+    artists = {iso: ("Grateful Dead", "Phish") if iso == TWO_BANDS else ("Grateful Dead",) for iso in dates}
+    tapes = {iso: 2 if iso == MENU_TWO else 1 for iso in dates}
+    rig.ctl.on_snapshot(adapters.Snapshot(dates, artists, tapes, tuple(sorted({int(iso[:4]) for iso in dates}))))
+    rig.go_to(TWO_BANDS)
+    rig.press("select")
+
+
+def open_tape_list(rig):
+    rig.go_to(MENU_TWO)
+    rig.hold("select")
+
+
+def show_a_timed_notice(rig):
+    rig.ctl.on_rolled_back()
+    rig.after(0)
+
+
+# screen over the Dial -> how it comes up, how it is closed, and when: both sides of the 60 s
+OVER_THE_DIAL = {
+    "menu": (lambda rig: rig.press("month"), lambda rig: rig.press("month"), 55, 65),
+    "tapes": (open_tape_list, pick_back, 55, 65),
+    "bandpick": (open_band_list, pick_back, 55, 65),
+    "notice": (show_a_timed_notice, lambda rig: rig.press("select"), 58, 62),  # it lasts 5 s by itself
+    "sleep": (lambda rig: rig.hold("day"), lambda rig: rig.press("select"), 55, 65),
+}
+
+
+@LOOKS
+@pytest.mark.parametrize("over", OVER_THE_DIAL)
+def test_r10_a_screen_left_up_past_60_s_drops_the_load_at_once_when_it_closes(in_paper, over):
+    come_up, close, opened, closed = OVER_THE_DIAL[over]
+    rig = dial_during_a_load(in_paper)
+    want = rig.ctl.loading
+    rig.after(opened - 5)
+    come_up(rig)
+    assert rig.ctl.state == over
+    rig.commands()
+    rig.after(closed - opened)
+    assert rig.ctl.state == over and rig.ctl.loading == want and sent(rig) == []
+    close(rig)
+    rig.after(0)
+    assert rig.ctl.state == "dial" and rig.ctl.loading is None and rig.ctl.play_state == "stop"
+    assert sent(rig) == [("cancel_play",), ("stop",)]
+    sound(rig, want)
+    rig.after(40)
+    assert rig.ctl.state == "dial" and rig.ctl.play_state == "stop" and rig.ctl.tape.date.isoformat() == MENU_TWO
+    assert sent(rig) == []
+
+
+@LOOKS
+@pytest.mark.parametrize("way", ("dial", "tapes"))
+def test_r10_select_on_the_show_playing_leaves_the_load_with_no_limit_until_the_dial(in_paper, way):
+    for end in ("its sound", "a knob"):
+        rig = dial_during_a_load(in_paper)
+        want = rig.ctl.loading
+        rig.after(35)  # 40 s
+        rig.go_to(MENU_TWO)
+        if way == "tapes":
+            rig.hold("select")
+        rig.press("select")
+        assert rig.ctl.state == "playing" and rig.ctl.tape.date.isoformat() == MENU_TWO
+        rig.commands()
+        rig.after(60)
+        assert rig.ctl.loading == want and not message_up(rig) and sent(rig) == []
+        if end == "its sound":
+            sound(rig, want)
+            assert rig.ctl.tape.date.isoformat() == OTHER and rig.ctl.play_state == "play"
+        else:
+            rig.ctl.on_player_error()  # nothing of it is shown here
+            assert rig.ctl.loading == want and not message_up(rig)
+            rig.turn("day", 1)
+            rig.after(0)
+            assert rig.ctl.state == "dial" and rig.ctl.loading is None and rig.ctl.play_state == "stop"
+            assert sent(rig) == [("cancel_play",), ("stop",)]
+
+
+def choose_another(rig):
+    rig.turn("day", 1)
+    rig.go_to(OTHER)
+    rig.press("select")
+
+
+def choose_the_same(rig):
+    rig.turn("day", 1)
+    rig.go_to(MENU_TWO)
+    rig.press("select")
+
+
+@LOOKS
+@pytest.mark.parametrize("choose", (choose_another, choose_the_same))
+def test_r9_a_show_chosen_during_a_slow_load_has_its_own_60_s(in_paper, choose):
+    rig = screen_on(in_paper)
+    pick_show(rig)
+    rig.after(40)
+    choose(rig)
+    rig.after(59)
+    assert rig.ctl.state == "travel" and not message_up(rig)
+    rig.after(1)
+    assert rig.ctl.state == "cantplay" and message_up(rig)
+
+
+@LOOKS
+def test_r9_the_show_tour_mode_is_loading_has_60_s_from_when_it_is_chosen(in_paper):
+    rig = rig_playing(extra={"paper": in_paper})
+    rig.press("month")
+    rig.ctl.on_ended()
+    want = rig.ctl.loading
+    rig.after(40)
+    rig.turn("day", 1)  # the menu has closed by itself: the knob opens the Dial
+    rig.ctl.model.set_date(datetime.date.fromisoformat(want.iso), want.shownum)
+    rig.press("select")
+    assert rig.ctl.state == "travel" and not rig.ctl.loading.quiet
+    rig.after(59)
+    assert rig.ctl.state == "travel" and not message_up(rig)
+    rig.after(1)
+    assert rig.ctl.state == "cantplay"
+
+
+@LOOKS
+def test_r9_the_no_wifi_notice_outlasts_the_60_s_and_the_late_sound_plays(in_paper):
+    rig = screen_on(in_paper)
+    pick_show(rig)
+    want = rig.ctl.loading
+    rig.after(5)
+    rig.ctl.on_no_wifi()
+    rig.ctl.call_done("play")
+    rig.commands()
+    for _ in range(9):  # to 95 s
+        rig.after(10)
+        assert rig.ctl.state == "notice" and rig.ctl.loading == want
+        assert [command[0] for command in sent(rig)] == ["play"]
+        rig.ctl.call_done("play")
+    sound(rig, want)
+    assert rig.ctl.state == "playing" and rig.ctl.tape.date.isoformat() == want.iso
+
+
 # --- a slow show: the flight says so ----------------------------------------------------------------------
 
 BAND_ROWS = 22  # the rows the band line and its paper strip are drawn in
@@ -849,6 +998,23 @@ def test_r11_it_is_said_until_the_landing_begins(unslept):
     desk.scene.builder.step()
     look(desk, 0.1)
     for later in (0, 33):  # the first frame of the landing, and one with its words on
+        desk.now = start + (part.land + later) / 20
+        picture = look(desk)
+        same(picture, trip_of(FAR, part).frame((desk.now - start) * 20, part.land))
+
+
+def test_r11_a_stage_ready_only_after_15_s_leaves_the_words_to_the_sound(unslept):
+    desk, part, start = in_flight()
+    said_at(desk, part, start, 14.9, None)
+    desk.now = start + 15.5
+    desk.scene.builder.step()  # the stage is ready, the sound is not
+    said_at(desk, part, start, 16.0, STILL)
+    said_at(desk, part, start, 30.0, STILL)
+    desk.post(Landing(FAR))
+    desk.scene.builder.step()
+    look(desk, 0.1)
+    assert part.land is not None
+    for later in (0, 33):
         desk.now = start + (part.land + later) / 20
         picture = look(desk)
         same(picture, trip_of(FAR, part).frame((desk.now - start) * 20, part.land))
