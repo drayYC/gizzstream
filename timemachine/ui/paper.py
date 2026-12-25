@@ -70,6 +70,8 @@ SETTLED = -math.inf  # since when a lamp or a sign that did not have to move has
 # Seconds of flight before the stage of the show is made: the street falls away in them, a move that gets the box to itself
 FLIGHT_ALONE = 0.45
 LANDING_LATE = 5.0  # seconds the flight waits at most for that stage, once the sound is ready
+STILL_AFTER = 15.0  # seconds of flight without sound before the band line says so
+STILL_LOADING = "Still loading"
 # Seconds of Playing before the Dial and the art are made ahead: a box that is being worked leaves Playing again before
 AHEAD = 1.2
 ART_FROM = 6.0  # a scene's own time when it comes on: at 0 the art has hardly begun
@@ -559,6 +561,9 @@ class FlightPart(Part):
                 self.land = max(trip.SHORT, i)
         if not self._down and self.land is not None and i >= self.land:
             self._come_down()
+        # By the flight's own clock, which a second post of the show and a cover over it leave alone
+        if self.landed is None and now - self.start >= STILL_AFTER:
+            self.trip.label = STILL_LOADING
         return self.trip.frame(i, self.land)
 
 

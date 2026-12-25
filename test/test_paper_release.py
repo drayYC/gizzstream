@@ -13,13 +13,15 @@ import threading
 
 import pytest
 
+from timemachine.ui import anim, paper, scenes, states
 from timemachine.ui import app as app_mod
-from timemachine.ui import paper, scenes, states
 from timemachine.ui import settings as ui_settings
+from timemachine.ui.anim import Landing, RandomTrip, Spin, Static, Travel
 from timemachine.ui.papermoon import core, motion
 
 from .test_paper_engine import (ROOT, START_PROBE, FakeRestart, MainRun, loaded_with_log, look_tool,  # noqa: F401
                                 no_ui_thread_left, process_state, ui_json)
+from .test_paper_stage import FAR, asked, look, on, playing_desk, same, trip_of, unslept  # noqa: F401
 from .test_show_end import FIRST, slow_rig
 from .test_this_day import rig_playing, to_dial_running
 from .ui_fakes import MENU_TWO, MenuRig
@@ -620,3 +622,172 @@ def test_r10_with_a_quiet_load_the_dial_returns_after_30_s():
     assert rig.ctl.loading.quiet
     rig.after(30)
     assert rig.ctl.state == "playing" and rig.ctl.loading is not None
+
+
+# --- a slow show: the flight says so ----------------------------------------------------------------------
+
+BAND_ROWS = 22  # the rows the band line and its paper strip are drawn in
+TRIPS = {  # what is posted for a flight -> the words its band line has until the 15th second
+    "a chosen show": (lambda: Travel(asked(), 1977), None),  # None: the band's name
+    "a random show": (lambda: RandomTrip(asked(), (1968, 1969)), "Random show"),
+    "a random favorite": (lambda: RandomTrip(asked(), (1968, 1969), favorite=True), "Random favorite"),
+}
+STILL = "Still loading"
+
+
+def in_flight(request=None):
+    """A paper scene with the flight of `request` just begun: (the desk, the flight, when it began)."""
+    desk = playing_desk()
+    desk.post(request or Travel(asked(), 1977))
+    look(desk)
+    return desk, desk.scene.part, desk.now
+
+
+def said_at(desk, part, start, seconds, label):
+    """The picture `seconds` into the flight is that of a flight whose band line says `label`."""
+    desk.now = start + seconds
+    picture = look(desk)
+    assert desk.scene.part is part
+    same(picture, trip_of(asked(), part, label=label).frame((desk.now - start) * 20))
+    return picture.copy()
+
+
+@pytest.mark.parametrize("trip_name", TRIPS)
+def test_r11_from_its_15th_second_a_flight_says_still_loading(trip_name, unslept):
+    request, label = TRIPS[trip_name]
+    desk, part, start = in_flight(request())
+    said_at(desk, part, start, 14.9, label)
+    for seconds in (15.0, 40.0):
+        picture = said_at(desk, part, start, seconds, STILL)
+        without = trip_of(asked(), part, label=label).frame((desk.now - start) * 20)
+        rows = (picture != without).any(axis=2).nonzero()[0]
+        assert rows.size and rows.max() < BAND_ROWS
+
+
+def test_r11_it_is_said_until_the_landing_begins(unslept):
+    desk, part, start = in_flight()
+    said_at(desk, part, start, 16.0, STILL)
+    desk.post(Landing(FAR))
+    said_at(desk, part, start, 18.0, STILL)  # the sound is ready, the stage is not: still in flight
+    assert part.land is None
+    desk.scene.builder.step()
+    look(desk, 0.1)
+    for later in (0, 33):  # the first frame of the landing, and one with its words on
+        desk.now = start + (part.land + later) / 20
+        picture = look(desk)
+        same(picture, trip_of(FAR, part).frame((desk.now - start) * 20, part.land))
+
+
+def test_r11_it_is_not_said_when_the_sound_came_before_15_s(unslept):
+    desk, part, start = in_flight()
+    desk.now = start + 14.0
+    desk.post(Landing(FAR))
+    said_at(desk, part, start, 16.0, None)  # past 15 s and waiting for the stage
+    assert part.land is None
+
+
+COVERING = {
+    "a notice": ("message", anim.Said("no-wifi")),
+    "a volume bar": ("volume", anim.Said("volume", (80,))),
+    "a menu": ("list", anim.ListData("menu", (anim.Row(("back",), "Back"),), 0)),
+}
+
+
+def cover(desk, name):
+    kind, data = COVERING[name]
+    message = paper.Message(kind, Static(kind, lambda: None, data=data), kind, desk.now)
+    desk.scene.put(message)
+    desk.scene.take(message)
+
+
+def test_r11_a_second_post_of_the_show_does_not_start_the_15_s_again(unslept):
+    desk, part, start = in_flight()
+    desk.now = start + 10.0
+    desk.post(Travel(asked(), 1977))
+    said_at(desk, part, start, 14.9, None)
+    said_at(desk, part, start, 15.0, STILL)
+
+
+@pytest.mark.parametrize("name", COVERING)
+def test_r11_a_cover_over_the_flight_does_not_stop_its_15_s(name, unslept):
+    desk, part, start = in_flight()
+    desk.now = start + 10.0
+    cover(desk, name)
+    look(desk, 0.1)
+    assert desk.scene.part.covers and desk.scene.under is part
+    desk.now = start + 16.0
+    look(desk)
+    desk.post(Travel(asked(), 1977))  # the cover is gone
+    said_at(desk, part, start, 16.1, STILL)
+    cover(desk, name)
+    look(desk, 1.0)
+    desk.post(Travel(asked(), 1977))
+    said_at(desk, part, start, 18.0, STILL)
+
+
+@pytest.mark.parametrize("how", ("to another show", "to the same after it was left"))
+def test_r11_a_new_flight_starts_its_15_s_at_0(how, unslept):
+    desk, first, start = in_flight()
+    said_at(desk, first, start, 20.0, STILL)
+    show = on((2, 3, 1978)) if how == "to another show" else FAR
+    if how != "to another show":
+        desk.post(Spin(FAR))
+        look(desk, 0.1)
+    desk.now = 2000.0  # a whole number, so that 15 s after it is not a hair short of 15
+    desk.post(Travel(asked(show), 1977))
+    part, start = desk.scene.part, desk.now
+    assert part is not first
+    for seconds, label in ((14.9, None), (15.0, STILL)):
+        desk.now = start + seconds
+        picture = look(desk)
+        same(picture, trip_of(asked(show), part, label=label).frame((desk.now - start) * 20))
+
+
+def test_r11_todays_look_says_nothing_new():
+    rig = screen_on(False)
+    pick_show(rig)
+    posted = list(rig.renderer.requests())
+    for _ in range(120):  # 30 s
+        rig.after(0.25)
+    assert rig.ctl.state == "travel" and rig.last.name == "Travel" and rig.renderer.requests() == posted
+
+
+# --- a slow show: controls and errors late in the flight ----------------------------------------------------
+
+ACTS = [("press", control) for control in states.CONTROLS]
+ACTS += [("hold", control) for control in states.CONTROLS]
+ACTS += [("turn", control) for control in ("month", "day", "year")]
+
+
+def outcome(in_paper, seconds, act):
+    """What `act` does and shows `seconds` into a flight."""
+    rig = screen_on(in_paper)
+    pick_show(rig)
+    rig.after(seconds)
+    rig.commands()
+    before = len(rig.renderer.requests())
+    act(rig)
+    shown = [(r.name, getattr(r, "show", None), getattr(r, "data", None)) for r in rig.renderer.requests()[before:]]
+    return rig.ctl.state, rig.ctl.loading is None, rig.ctl.play_state, sent(rig), shown
+
+
+@LOOKS
+@pytest.mark.parametrize("kind, control", ACTS)
+def test_r12_a_control_does_at_30_s_what_it_does_at_5_s(in_paper, kind, control):
+    def act(rig):
+        getattr(rig, kind)(control)
+
+    late = outcome(in_paper, 30, act)
+    assert late == outcome(in_paper, 5, act)
+    assert late[0] == ("dial" if kind == "turn" or (kind, control) == ("press", "stop") else "travel")
+
+
+@LOOKS
+@pytest.mark.parametrize("fault, state", (("on_player_error", "cantplay"), ("on_no_wifi", "notice")))
+def test_r12_an_error_at_30_s_is_shown_at_once_as_at_5_s(in_paper, fault, state):
+    def act(rig):
+        getattr(rig.ctl, fault)()
+
+    late = outcome(in_paper, 30, act)
+    assert late == outcome(in_paper, 5, act)
+    assert late[0] == state and late[-1]
