@@ -1386,11 +1386,12 @@ def test_r14_a_track_that_cannot_be_set_says_so_once_and_plays(tmp_path, monkeyp
 
 
 @SITES
+@pytest.mark.parametrize("look", ("now", "paper"))
 @pytest.mark.parametrize("state", ("pause", "stop", "ended"))
 @pytest.mark.parametrize("opens_after", (3.0, 40.0), ids=("found", "lost"))
-def test_r15_a_show_that_was_not_playing_is_put_in_its_place_and_stays_silent(tmp_path, monkeypatch, site, state,
-                                                                              opens_after):
-    w = place_rig(tmp_path, monkeypatch, site, opens_after=opens_after)
+def test_r15_a_show_that_was_not_playing_is_put_in_its_place_and_stays_silent(tmp_path, monkeypatch, site, look,
+                                                                              state, opens_after):
+    w = place_rig(tmp_path, monkeypatch, site, look=look, opens_after=opens_after)
     w.switch(state=state)
     at = ASKED if opens_after == 3.0 else 0.0
     assert (w.jack.props["playlist-pos"], w.jack.props["time-pos"], w.jack.props["pause"]) == (2, at, True)
@@ -1401,10 +1402,12 @@ def test_r15_a_show_that_was_not_playing_is_put_in_its_place_and_stays_silent(tm
 
 
 @SITES
+@pytest.mark.parametrize("look", ("now", "paper"))
 @pytest.mark.parametrize("state", ("play", "pause", "stop", "ended"))
 @pytest.mark.parametrize("pos", (0.0, None))
-def test_r15_a_show_at_the_start_of_a_track_gets_the_track_and_no_wait(tmp_path, monkeypatch, caplog, site, state, pos):
-    w = place_rig(tmp_path, monkeypatch, site, opens_after=40.0)
+def test_r15_a_show_at_the_start_of_a_track_gets_the_track_and_no_wait(tmp_path, monkeypatch, caplog, site, look, state,
+                                                                       pos):
+    w = place_rig(tmp_path, monkeypatch, site, look=look, opens_after=40.0)
     took = w.switch(pos, state)
     assert w.jack.events == wrote(2, True) + ([("pause", False)] if state == "play" else [])
     assert w.sleeps == [app_mod.PLACE_STEP] and w.jack.seeks == [] and not_restored(caplog) == []
