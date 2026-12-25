@@ -1,0 +1,98 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "paper-scenes",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_paper_scenes.py has a passing test for each of R1 to R29 but R24, which is in test/test_paper_scenes_long.py; alone they take at most 60 s and 90 s (R31); none fail, none is skipped, none tries the network, and the older files report no fewer tests than the 9368 of the base, the six of spec 4.10 judged apart",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/paper-scenes/validation/v1-paper-scenes-tests-pass.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V1: no test passed from test/test_paper_scenes.py"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/paper-scenes/validation/v1-paper-scenes-tests-pass.py",
+          "--cases",
+          "plans/paper-scenes/validation/v1-base-cases.json",
+          "--add",
+          "plans/paper-scenes/validation/v1-planted-additions.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 1380
+    },
+    {
+      "id": "V2",
+      "title": "Only what the spec allows changed since the merge base (R30): papermoon/, overlay.py, ui/art/, viz.py, render.py, push.py, prebuild.py, the reference pictures, the other tools and documents, the older tests but those of 4.10 and the other plans are untouched; today's scenes, steps, timers and texts are still there; nothing outside plans/ changed outside the release lines",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/paper-scenes/validation/v2-only-allowed-files-change.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V2: 3 of 3 new files are missing"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/paper-scenes/validation/v2-only-allowed-files-change.py",
+          "--planted",
+          "plans/paper-scenes/validation/v2-planted-pass.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 30
+    },
+    {
+      "id": "H1",
+      "title": "H1 (speed)",
+      "kind": "human",
+      "human": {
+        "look_at": "After the merge, on unit 1 only (Wi-Fi \"This One\"). Do H1, H2, H3, H4 in this order. H1 takes about 3 minutes. You need: the login, with sudo. You need not be at the box, and there is no sound. First, once for all four, put the merged program on the box. On the Mac run `caffeinate -i ssh drayensor@tm1.local`. Then on the box run `[ \"$(hostname)\" = tm1 ] && cd ~/gizzstream && git fetch origin && git checkout --detach origin/main && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"main\";json.dump(d,open(p,\"w\"),indent=1)' && sync && ~/tm-env/bin/python tools/ui_look.py paper`. It turns the paper look on and restarts the program. If a command reports an error, or nothing seems to happen, stop and say what you see. If you ever need to restart the box, use Settings > Restart; never pull the power. Then measure, with the program stopped, on the box: `sudo systemctl stop timemachine; cd ~/gizzstream && ~/tm-env/bin/python tools/papermoon/bench.py; sudo systemctl start timemachine`. The last command starts the program again. Paste the block between the two lines `--- paste this back ---` and `--- to here ---` into the build session. The sixteen rows that begin with `Art:` are the scenes; the first of the three numbers is the middle. How to record, in the build session: first `record paper-scenes Hn fail` for each check that failed (H1, H2, H3 or H4), then the ones that passed in one line; if all four passed that is `record paper-scenes H1 H2 H3 H4 pass`.",
+        "pass_when": "Every scene 25 ms or less in the middle."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "H2 (your art)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H1. You need: to be at the box, and headphones or a speaker on the jack. No login. Play a Grateful Dead show and then a King Gizzard show, and let the art open by itself each time, until Band art and the bouncing icon have both come. plans/paper-scenes/REPORT.md names a song and a show for each, so you need not wait for them. Record with `record paper-scenes H2 pass` or `record paper-scenes H2 fail`, or together with the others as H1 says.",
+        "pass_when": "Your own pictures, cut through the paper, and your icon."
+      }
+    },
+    {
+      "id": "H3",
+      "title": "H3 (Gizz colors)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H2. You need: to be at the box, and headphones or a speaker on the jack. No login. Play a King Gizzard show of 2017 and let the art open, then one of 2022. Look at the album colors in the scenes; you have not seen them there yet. Record with `record paper-scenes H3 pass` or `record paper-scenes H3 fail`, or together with the others as H1 says.",
+        "pass_when": "You like them."
+      }
+    },
+    {
+      "id": "H4",
+      "title": "H4 (a night)",
+      "kind": "human",
+      "human": {
+        "look_at": "On unit 1, after H3, overnight. You need: headphones or a speaker on the jack, and the login, with sudo. In the menu choose the jack as the speaker, set Tour mode to On and Visuals to On, play a show, and wait until the art has opened. On the Mac run `caffeinate -i ssh drayensor@tm1.local`. On the box run `sudo -v` first, and then `nohup sudo bash -c 'for i in $(seq 600); do date \"+at %F %H:%M\"; journalctl -u timemachine --since=-70s -o cat --no-pager | grep \" paper: \"; vcgencmd measure_temp; grep VmRSS /proc/$(systemctl show -p MainPID --value timemachine)/status; sleep 60; done' > ~/paper-scenes-night.txt 2>&1 &`. It writes the numbers of each minute to the file ~/paper-scenes-night.txt for about ten hours and then ends by itself. After three minutes run `tail -n 8 ~/paper-scenes-night.txt`: there must be a `paper: Ambient` line, a `temp=` line and a `VmRSS` line. If one is missing, stop and say what you see. Then type `exit`, and leave the box alone for the night. In the morning log in again and run these five. The number of minutes written: `grep -c '^at ' ~/paper-scenes-night.txt`. The five slowest minutes of the art, in pictures a second: `grep 'paper: Ambient' ~/paper-scenes-night.txt | grep -o '[0-9.]* a second' | sort -n | head -n 5`. The hottest: `grep -o 'temp=[0-9.]*' ~/paper-scenes-night.txt | sort -t= -k2 -n | tail -n 1`. The memory, one line for each half hour, in kB: `grep VmRSS ~/paper-scenes-night.txt | awk 'NR % 30 == 1'`. What else the paper look wrote, with a scene that the guard left out among it: `grep ' paper: ' ~/paper-scenes-night.txt | grep -v ' late, ' | sort | uniq -c`; no output is good. Paste all five into the build session. Record with `record paper-scenes H4 pass` or `record paper-scenes H4 fail`, or together with the others as H1 says. Only when all four are recorded as passed, the way back to `stable`: on the Mac run `cd ~/dev/gizzstream && git fetch origin && git push origin origin/main:stable`. Then on the box run the long command of H1 once more with `origin/stable` in place of `origin/main` and `\"stable\"` in place of `\"main\"`; it keeps the paper look. If one failed, `stable` stays where it is and a fix build follows.",
+        "pass_when": "29 pictures a second or more, under 80 C, no scene left out by the guard, and memory that levels off."
+      }
+    }
+  ]
+}

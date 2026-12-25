@@ -1,0 +1,145 @@
+{
+ "about": "Planted pass of V2, laid over the files of the merge base: the three new files, and in the older ones the kind of change that sections 3 and 4 of the spec ask for. It shows that V2 lets them through; the build's real text will differ.",
+ "files": {
+  "timemachine/ui/paper_art.py": "\"\"\"The paper look's art: which scene, and the stops of the drive.\"\"\"\n",
+  "test/test_paper_scenes.py": "\"\"\"The tests of the paper look's sixteen scenes.\"\"\"\n",
+  "test/test_paper_scenes_long.py": "\"\"\"The memory of the sixteen scenes over 2,000 pictures each.\"\"\"\n",
+  "timemachine/ui/anim.py": [
+   [
+    "    seek: object = None\n    name = \"Spin\"\n",
+    "    seek: object = None\n    data: object = field(default=None, compare=False, repr=False)\n    name = \"Spin\"\n"
+   ],
+   [
+    "    name = \"Landing\"\n",
+    "    data: object = field(default=None, compare=False, repr=False)\n    name = \"Landing\"\n"
+   ],
+   [
+    "    align: object = None\n    name = \"Opening\"\n",
+    "    align: object = None\n    data: object = field(default=None, compare=False, repr=False)\n    name = \"Opening\"\n"
+   ],
+   [
+    "    name = \"Ambient\"\n",
+    "    data: object = field(default=None, compare=False, repr=False)\n    name = \"Ambient\"\n"
+   ]
+  ],
+  "timemachine/ui/states.py": [
+   [
+    "                 paper=False):\n",
+    "                 paper=False, art_for=None):\n"
+   ],
+   [
+    "        self._paper = paper  #",
+    "        self._art_for = art_for\n        self._paper = paper  #"
+   ]
+  ],
+  "timemachine/ui/app.py": [
+   [
+    "facts_known=lambda iso: iso in self._facts, paper=self._paper)\n",
+    "facts_known=lambda iso: iso in self._facts, paper=self._paper,\n                                     art_for=self._chooser if self._paper else None)\n"
+   ]
+  ],
+  "timemachine/ui/paper.py": [
+   [
+    "from timemachine.ui.papermoon.rose import Rose\n",
+    "from timemachine.ui.papermoon import program\n"
+   ]
+  ],
+  "timemachine/ui/scenes.py": [
+   [
+    "def band_scenes(collection, overrides=None):\n",
+    "PAPER_ONLY = (\"rose\", \"art\", \"dish\", \"drive\", \"sea\", \"works\", \"feathers\", \"rays\", \"donuts\", \"bounce\")\n\n\ndef band_scenes(collection, overrides=None):\n"
+   ],
+   [
+    "    return list(chosen)\n",
+    "    return [n for n in chosen if n not in PAPER_ONLY] or list(BAND_SCENES.get(collection, GENERAL))\n"
+   ],
+   [
+    "        for words, scene in rows:\n",
+    "        for words, scene in rows:\n            if scene in PAPER_ONLY:\n                continue\n"
+   ]
+  ],
+  "timemachine/ui/settings.py": [
+   [
+    "isinstance(n, str) and n in scenes.SCENES for n in value)",
+    "isinstance(n, str) and (n in scenes.SCENES or n in scenes.PAPER_ONLY) for n in value)"
+   ],
+   [
+    "and isinstance(row[1], str) and row[1] in scenes.SCENES):",
+    "and isinstance(row[1], str) and (row[1] in scenes.SCENES or row[1] in scenes.PAPER_ONLY)):"
+   ]
+  ],
+  "tools/art_pack.py": [
+   [
+    "def sheet(root, out_path):\n",
+    "def sheet(root, out_path, look=\"paper\"):\n"
+   ],
+   [
+    "    pusher = commands.add_parser(\"push\"",
+    "    sheeter.add_argument(\"--look\", choices=(\"now\", \"paper\"), default=\"paper\")\n    pusher = commands.add_parser(\"push\""
+   ],
+   [
+    "            return sheet(args.root, args.out)\n",
+    "            return sheet(args.root, args.out, args.look)\n"
+   ]
+  ],
+  "test/test_paper_stage.py": [
+   [
+    "    return paper.Rose(part.under.night).draw(6.0 + seconds)\n",
+    "    return part.rose.draw(6.0 + seconds)\n"
+   ],
+   [
+    "    same(picture, paper.Rose(part.night).draw(6.0 + desk.now - since - paper.motion.OPEN))\n",
+    "    same(picture, part.rose.draw(6.0 + desk.now - since - paper.motion.OPEN))\n"
+   ],
+   [
+    "def test_r20_a_rose_too_slow_is_turned_off_by_the_guard_and_playing_stays(unslept, monkeypatch):\n",
+    "def test_r20_the_third_slow_scene_turns_the_art_off_and_playing_stays(unslept, monkeypatch):\n"
+   ],
+   [
+    "    assert not scenes_made\n",
+    "    assert not scenes_made and box.scene.part.kind == \"playing\"\n"
+   ]
+  ],
+  "test/test_art_packs.py": [
+   [
+    "    assert tool.main([\"sheet\", str(root), str(out)]) == 0\n    band, date = ",
+    "    assert tool.main([\"sheet\", \"--look\", \"now\", str(root), str(out)]) == 0\n    band, date = "
+   ],
+   [
+    "    assert tool.main([\"sheet\", str(root), str(out)]) == 0\n    assert capsys.readouterr().out.strip() == f\"wrote {out}\"\n    bare = ",
+    "    assert tool.main([\"sheet\", str(root), str(out), \"--look\", \"now\"]) == 0\n    assert capsys.readouterr().out.strip() == f\"wrote {out}\"\n    bare = "
+   ]
+  ],
+  "docs/UI.md": [
+   [
+    "## Adding a scene\n",
+    "## Adding a scene\n\nA scene of the paper look depends only on the show and the second.\n"
+   ]
+  ],
+  "docs/ARCHITECTURE.md": [
+   [
+    "## Traps\n",
+    "## Traps\n\n- The paper look turns the art off at the third slow scene.\n"
+   ]
+  ],
+  "docs/CONTEXT.md": [
+   [
+    "- \"Paper Moon\" has only one full-screen picture, a rose, in place of the art scenes.\n",
+    "- \"Paper Moon\" has sixteen full-screen pictures of its own.\n"
+   ]
+  ],
+  "docs/CODEMAP.md": [
+   [
+    "- `paper_lists.py`: the paper look's lists,",
+    "- `paper_art.py`: the paper look's art: which scene comes, and the stops of the drive\n- `paper_lists.py`: the paper look's lists,"
+   ]
+  ],
+  "agents/IMPLEMENTATION.md": [
+   [
+    "## Change log\n",
+    "## Change log\n\n### paper-scenes\n\nThe sixteen scenes of the paper look.\n"
+   ]
+  ],
+  "plans/paper-scenes/REPORT.md": "# Report: paper-scenes\n"
+ }
+}
