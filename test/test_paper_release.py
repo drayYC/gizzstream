@@ -1571,6 +1571,7 @@ def test_r15_play_after_an_ended_show_came_from_a_room_stays_on_its_last_track(t
 # One part of a selector the page may use: a tag, classes and [attribute=value], and ::placeholder.
 SELECTOR_PART = re.compile(r"([a-z0-9]*)((?:\.[\w-]+|\[[\w-]+=[\w-]+\])*)(::placeholder)?")
 VOID = ("meta", "input", "br")
+PAGE_COLORS = ("BLACK", "INK", "MUTE", "FAINT", "OFF", "AMBER")
 # A browser gives these a text color and a ground of its own, so the page's do not reach them by themselves.
 OWN_COLORS = ("input", "button")
 
@@ -1717,7 +1718,22 @@ def test_r17_every_text_of_the_served_pages_stands_out_from_its_ground(served):
     assert used == {number for number, (_, _, declared) in enumerate(rules) if "color" in declared}
 
 
-HEAD = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+def test_r17_the_pages_pair_the_colors_as_decided_and_the_style_uses_no_other(served):
+    black, ink, mute, faint, off, amber = (layout.hexcolor(getattr(layout, name)) for name in PAGE_COLORS)
+    pairs = set()
+    for _, _, document in phone_pages(served).values():
+        page = Texts(document)
+        pairs |= {(color, ground) for _, color, ground in page.pairs}
+    assert pairs == {(ink, black), (ink, off), (mute, black), (mute, off), (amber, black), (black, amber)}
+    # A border carries no text, so no pair above would show a color that is not one of the six.
+    words = {black, ink, mute, faint, off, amber, "0", "1px", "2px", "solid"}
+    for _, _, declared in page.rules:
+        for name, value in declared.items():
+            if name.endswith(("color", "background", "border", "outline", "shadow")):
+                assert set(value.split()) <= words, (name, value)
+
+
+HEAD =('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Wi-Fi setup</title><style>')
 TOP = "</style></head><body><main><h1>Wi-Fi setup</h1>"
 END = "</main></body></html>"
@@ -1842,6 +1858,20 @@ def test_r19_the_five_decisions_stand_in_the_ui_doc():
     decided = doc(UI_DOC).split("\n### What was decided\n")[1].split("\n## ")[0]
     for number in (55, 65, 66, 67, 68):
         assert decided.count(f"\n- **GZ-D-{number:03d}.** ") == 1, number
+
+
+def test_r19_the_ui_doc_gives_each_color_of_the_phone_page_its_value():
+    section = doc(UI_DOC).split("\n## The phone page: adding a page\n")[1].split("\n## ")[0]
+    given = re.findall(r"`([A-Z]+)` \((\d+), (\d+), (\d+)\)", " ".join(section.split()))
+    assert sorted((name, tuple(map(int, rgb))) for name, *rgb in given) == sorted(
+        (name, getattr(layout, name)) for name in PAGE_COLORS)
+
+
+def test_r19_the_ui_doc_quotes_the_log_lines_of_the_look_as_they_are_logged():
+    # The owner searches the box's log for these words.
+    text = " ".join(doc(UI_DOC).split())
+    assert f"`{WRONG_LOOK}`" in text
+    assert f"`{REFUSED}<error type>`" in text
 
 
 def test_r19_no_doc_still_has_the_old_default_or_the_old_bound():
