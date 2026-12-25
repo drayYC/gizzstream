@@ -15,6 +15,10 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
 
+### 2026-12-25 paper-release
+
+A box now shows Paper Moon; `"look": "now"` in `ui.json` (`tools/ui_look.py now`) brings the earlier look back, and a trial at start falls back to it if the paper look cannot draw (`timemachine/ui/settings.py`, `app.py`, `paper.py`, `tools/ui_look.py`). A chosen show has 60 s to start, the flight says "Still loading" from 15 s and the Dial stays while it loads (`states.py`, `paper.py`). A switch from a room to the jack keeps the song and the place (`app.py`, `adapters.py`). The phone page takes the paper look's colors (`wifi/web/layout.py`). `docs/UI.md` describes the paper look as the look and today's under "The earlier look", and `README.md` has three pictures. New tests in `test/test_paper_release.py`. The owner's checks on a real box are still to do. Details: `plans/paper-release/REPORT.md` (decisions GZ-D-055, GZ-D-065 to GZ-D-068, D-652).
+
 ### 2026-12-24 paper-scenes
 
 With `"look": "paper"` the full-screen art is now sixteen scenes of its own, not only the rose. `ui/paper_art.py` chooses them for a show and a song, `ui-prebuild` makes them behind what the controls need, and the record opens onto the next one. A scene that runs too slowly is left out until the next start, and the third turns the art off. A band's `scenes` and `cues` in `ui.json` take the names of either look, and `tools/art_pack.py sheet` draws the paper look unless given `--look now`. Today's look is unchanged, and the default stays `now`.

@@ -4,6 +4,12 @@ A raspberry pi controller with year, month, date knobs to stream shows from audi
 
 This fork runs a new screen with menus by default; the classic screen is one command away. See `docs/Trixie Setup.md`.
 
+The new screen looks like a cut-paper stage with one lamp behind it: the date you turn to, the show that plays and the menu.
+
+![The date screen: May 8 1977, with the venue](test/reference/papermoon/screens/S04b-dial.png)
+![The playing screen: the date, the venue and the song](test/reference/papermoon/screens/S06a-playing.png)
+![The menu: Random show, This day, Favorites and more](test/reference/papermoon/screens/S10a-menu.png)
+
 The artists the box offers are listed in `timemachine/metadata/artists.json`. `python tools/artists.py list` shows them and `python tools/artists.py check <id>` shows what an entry finds on archive.org. See `docs/AddingArchives.md`.
 
 It also contains a simple, command-line-interface to the collections on archive.org, which can be used to see what's available and play a given tape.

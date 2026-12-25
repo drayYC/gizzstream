@@ -1314,3 +1314,95 @@ def test_r18_the_style_fetches_no_address_font_file_or_script(served):
         assert re.findall(r"font(?:-family)?:[^;}]*sans-serif", style) == [
             "font:18px/1.4 -apple-system,Helvetica,Arial,sans-serif"], name
         assert "font-family" not in style, name
+
+
+# --- the docs --------------------------------------------------------------------------------------------
+
+UI_DOC = "docs/UI.md"
+PICTURES = [f"test/reference/papermoon/screens/{name}.png" for name in ("S04b-dial", "S06a-playing", "S10a-menu")]
+# What a doc would say if it were still the one of before: today's look as the default
+OLD_DEFAULT = (r"today's look (?:stays|is|remains) the default", r"`now` \(the default\)", r"`now`, the default",
+               r"default (?:stays |is )?`now`", r"\| `look` \| `\"now\"`", r"off by default",
+               r"only when its owner switches it on")
+# or a load that ends at 20 s. A sentence or a table cell is the reach: the classic screen keeps its own 20 s.
+OLD_BOUND = (r"(?:gives? up|given up|couldn't play|no audio|\bload\w*)[^.|]{0,60}\b20 ?s(?:econds)?\b",
+             r"\b20 ?s(?:econds)?\b[^.|]{0,40}(?:no audio|\bload|\bgive)")
+
+
+def doc(name):
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+def said_now(name):
+    """A doc as one line, without what tells of an earlier time or of a tool's own option.
+
+    Left out: the entries of the change log in agents/IMPLEMENTATION.md below the top one, the decisions numbered
+    before GZ-D-055, and a line about a `--look` option, whose own default is not the box's.
+    """
+    text = doc(name)
+    if name == "agents/IMPLEMENTATION.md":
+        before, log = text.split("\n## Change log\n")
+        text = before + "\n" + log.split("\n### ")[1]
+    kept, old = [], False
+    for line in text.splitlines():
+        number = re.match(r"- \*\*GZ-D-(\d+)", line)
+        if number:
+            old = int(number[1]) < 55
+        elif not line.startswith("  "):
+            old = False
+        if not old and "`--look" not in line:
+            kept.append(line)
+    return " ".join(" ".join(kept).split())
+
+
+def headings(text):
+    """The anchors of a Markdown text's headings, as GitHub makes them."""
+    plain = re.sub(r"^```.*?^```", "", text, flags=re.M | re.S)
+    return {re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+            for title in re.findall(r"^#{1,6} +(.+?) *$", plain, flags=re.M)}
+
+
+def test_r19_the_settings_table_says_the_paper_look_is_the_default():
+    table = doc(UI_DOC).split("\n### Settings\n")[1].split("\n### ")[0]
+    rows = [line.split("|") for line in table.splitlines() if line.startswith("| `look` |")]
+    assert [row[2].strip() for row in rows] == ['`"paper"`']
+
+
+def test_r19_the_earlier_look_is_a_frame_of_links_to_headings_that_exist():
+    text = doc(UI_DOC)
+    assert text.count("\n## The earlier look\n") == 1
+    frame = text.split("\n## The earlier look\n")[1].split("\n## ")[0]
+    links = re.findall(r"\]\(([^)]*)\)", frame)
+    assert len(links) >= 5
+    assert [link for link in links if not (link.startswith("#") and link[1:] in headings(text))] == []
+
+
+def test_r19_the_five_decisions_stand_in_the_ui_doc():
+    decided = doc(UI_DOC).split("\n### What was decided\n")[1].split("\n## ")[0]
+    for number in (55, 65, 66, 67, 68):
+        assert decided.count(f"\n- **GZ-D-{number:03d}.** ") == 1, number
+
+
+def test_r19_no_doc_still_has_the_old_default_or_the_old_bound():
+    names = ["README.md", "agents/IMPLEMENTATION.md"] + sorted(f"docs/{p.name}" for p in (ROOT / "docs").glob("*.md"))
+    found = [(name, hit[0]) for name in names for pattern in OLD_DEFAULT + OLD_BOUND
+             for hit in re.finditer(pattern, said_now(name), flags=re.I)]
+    assert found == []
+
+
+def test_r19_no_file_of_the_program_the_services_or_the_docs_names_the_malloc_setting():
+    files = [ROOT / "setup.py", ROOT / "README.md", ROOT / "agents/IMPLEMENTATION.md"]
+    for folder in ("timemachine", "tools", "docs"):
+        files += [p for p in (ROOT / folder).rglob("*") if p.is_file() and "__pycache__" not in p.parts]
+    assert ROOT / "timemachine/bin/trixie/timemachine.service" in files
+    assert [str(p.relative_to(ROOT)) for p in files if b"MALLOC_ARENA_MAX" in p.read_bytes()] == []
+
+
+def test_r20_the_readme_shows_the_three_pictures_and_no_other():
+    text = doc("README.md")
+    images = re.findall(r"!\[([^\]]*)\]\(([^)]*)\)", text)
+    assert [path for _, path in images] == PICTURES
+    assert all(alt.strip() for alt, _ in images)
+    assert all((ROOT / path).is_file() for path in PICTURES)
+    assert "<img" not in text
+    assert "S12-info" not in text

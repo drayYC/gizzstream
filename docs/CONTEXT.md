@@ -33,7 +33,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - **Artist list**: the list shipped with the program (`timemachine/metadata/artists.json`) of the artists every box offers. An artist is found on archive.org by collection, by phish.in, or by the performer's name (Jerry Garcia Band, Osees, Gov't Mule).
 - **Set break**: the pause between sets. The box plays silence there. On Sonos it is skipped. Encore, location and record-flip breaks work the same way.
 - **Staged date**: the date the knobs are set to. Select loads and plays it.
-- **Playing date** (or selected date): the date of the loaded show. After 30 s without a turn, the screen shows it again in place of the staged date (20 s on the classic screen).
+- **Playing date** (or selected date): the date of the loaded show. After 30 s without a turn, the screen shows it again in place of the staged date (20 s on the classic screen). The new screen waits while a show you chose is still loading.
 - **Today in history**: pressing the Year knob moves to today's month and day, then to the next year with a show.
 - **78 rpm mode**: upstream's second app, which plays old 78 rpm records by decade. Not maintained here.
 - **This day**: the shows any band gave on today's month and day, in any year.
@@ -45,7 +45,7 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 
 - Choosing a date, playing, skipping, seeking, and a random show (hold Play/Pause).
 - Dates with no show are skipped while turning.
-- The menu (press the Month knob). Classic: Artist, Speaker, Update code, Shutdown, Restart, Info. New screen: Artist, Speaker, Random show, Favorites, This day, Tour mode, Tapes, Visuals, Volume, Info, Wi-Fi, Update, Restart, Shut down (in the "Paper Moon" look: see the design intent below).
+- The menu (press the Month knob). Classic: Artist, Speaker, Update code, Shutdown, Restart, Info. New screen: Artist, Speaker, Random show, Favorites, This day, Tour mode, Tapes, Visuals, Volume, Info, Wi-Fi, Update, Restart, Shut down (this is the earlier look's menu; "Paper Moon" has a shorter one: see the design intent below).
 - This day (new screen): lists the shows from today's date across the years and plays the one you pick. Tour mode keeps the music going from show to show. Volume sets the box's own output from a menu; for a Sonos room it is still set in the Sonos app.
 - Favorites (new screen): hold Year to save or remove a show; Menu > Favorites lists them. Each is copied to the card, except a recording that may only be streamed, for which another of the same date is copied if there is one. Plex shows and shows stored on the box cannot be saved. The owner has not yet checked this on a real box.
 - "Update code" (in the menu, or hold Stop). The box follows the `stable` branch, which the owner moves forward by hand. If the new version does not start and stay up, the box goes back by itself and shows "Rolled back" once.
@@ -72,5 +72,5 @@ Style: business and domain only, short sentences. How it works is in `docs/ARCHI
 - Band names appear as text only. No logos or borrowed artwork ship with the program. The owner can put their own art for a band on the box's card (`~/.gizzstream/art`); the box only reads it, and a program update never touches it. The built-in drawings are original.
 - The new screen is the default. The classic screen stays as a choice, for at least one release. The option `UI` chooses between them.
 - Full design: `plans/ui-engine/design/`. The design code decides pixels; the written spec decides behaviour.
-- "Paper Moon" is the chosen new look: a cut-paper stage with one lamp behind it. Its design is `plans/paper-engine/design/`. The points above describe today's look.
-- A box shows "Paper Moon" only when its owner switches it on (`tools/ui_look.py`); today's look stays the default. Switched on, it draws the date knobs' screen, the way to a show, the playing screen, sixteen art scenes of its own, the menus and the messages. A scene that runs too slowly is left out until the next start, and the third such scene turns the art off. Its menu is shorter: ten rows, with Visuals, Wi-Fi, Info, Update, Restart and Shut down under Settings. The owner has not yet checked this on a real box.
+- "Paper Moon" is the chosen new look: a cut-paper stage with one lamp behind it. Its design is `plans/paper-engine/design/`. The points above describe the earlier look.
+- A box shows "Paper Moon" unless its owner switched the earlier look on (`tools/ui_look.py now`). If "Paper Moon" cannot start, the box shows the earlier look. "Paper Moon" draws the date knobs' screen, the way to a show, the playing screen, sixteen art scenes of its own, the menus and the messages. A scene that runs too slowly is left out until the next start, and the third such scene turns the art off. Its menu is shorter: ten rows, with Visuals, Wi-Fi, Info, Update, Restart and Shut down under Settings. The owner has not yet checked this on a real box.
