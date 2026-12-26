@@ -15,9 +15,10 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `update_cloud_meta.py`, `update_cloud_meta.sh`: upload show lists to Google Cloud Storage
 - `setbreaks.q`: upstream kdb+/q script that builds `set_breaks.csv`
 
-## timemachine/ (156) the device program
+## timemachine/ (157) the device program
 
-- `main.py`: command entry; loads options, picks the app module and, for `livemusic`, the screen (`config.pick_ui`)
+- `main.py`: command entry; limits the memory pools first, loads options, picks the app module and, for `livemusic`, the screen (`config.pick_ui`)
+- `memory.py`: limits the C library's memory pools to two as the program starts; standard library only
 - `livemusic.py`: the main app; buttons, menus, event loop
 - `m78rpm.py`: the 78 rpm records version of the app
 - `Archivary.py`: shows, tapes, tracks; archive.org, phish.in, local, Plex; the tape pick and the id refresh
@@ -125,7 +126,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `timezones.txt`: time zone list; no code reads it
 - Downloaded show lists (`<collection>_ids/`) also land here; git ignores them.
 
-## test/ (275)
+## test/ (276)
 
 - `conftest.py`: hardware and mpv fakes (a block-pushing panel and a hand-moved clock among them), fixtures, opt-in rules
 - `test_harness.py`: imports, screen, knobs, player on the fakes
@@ -151,6 +152,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_paper_release.py`: the paper look as the look a box shows: the default and the switch, the trial at start, the 60 s bound on a chosen show, the move to the jack, the phone page's colors and the docs
 - `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix, long titles and empty bars
 - `test_favorites.py`: favorites: store, copier, tapes, server, players, screens, menu, app and docs; every address is on `127.0.0.1`
+- `test_box_memory.py`: the memory pools at start, the jack's stream cache, late sound, a speaker change during a load, and the docs
 - `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share
 - `test_ui_app.py`: the app, the switch, the Sonos skip window, settings, pre-built frames and the import bound
 - `test_ui_menus.py`: the menus (navigation, speaker switch, artist, info, update, power), saving, the default, skips, pre-built transitions and the classic menu
