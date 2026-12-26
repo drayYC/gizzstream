@@ -1061,3 +1061,85 @@ def test_r12_a_change_that_fails_without_the_new_show_in_the_player_leaves_the_e
         expected = [("stop",), ("_set_property", "playlist-pos", 2), ("seek", A_AT), ("play",)]
     assert move.to_old() == expected and move.saved == [] and move.on_screen() == FIRST
     move.counted()
+
+
+# --- the docs ---------------------------------------------------------------------------------------------
+
+RULINGS = ["GZ-D-069", "GZ-D-070", "GZ-D-071", "GZ-D-072"]
+WORDS = {2: "two"}  # the docs write the number of pools as a word where no code is quoted
+
+
+def doc(name):
+    """A doc as one line."""
+    return " ".join((ROOT / name).read_text(encoding="utf-8").split())
+
+
+def sizes_in_mib():
+    return {name: size // (1024 * 1024) for name, size in th_app.STREAM_LIMITS}
+
+
+def newest_entry():
+    log = (ROOT / "agents/IMPLEMENTATION.md").read_text(encoding="utf-8").split("\n## Change log\n")[1]
+    return " ".join(log.split("\n### ")[1].split())
+
+
+@pytest.mark.parametrize("ruling", RULINGS)
+def test_r13_each_ruling_stands_in_the_ui_decisions_and_the_architecture(ruling):
+    text = (ROOT / "docs/UI.md").read_text(encoding="utf-8")
+    decided = text.split("\n### What was decided\n")[1].split("\n## ")[0]
+    assert decided.count(f"\n- **{ruling}.** ") == 1
+    assert ruling in doc("docs/ARCHITECTURE.md")
+
+
+def test_r13_the_change_log_and_the_code_map_tell_of_the_build():
+    entry = newest_entry()
+    assert entry.startswith("2026-12-26 box-memory ") and "GZ-D-069 to GZ-D-072" in entry
+    listed = (ROOT / "docs/CODEMAP.md").read_text(encoding="utf-8")
+    for name in ("memory.py", "test_box_memory.py"):
+        assert listed.count(f"\n- `{name}`: ") == 1, name
+
+
+def test_r13_no_doc_names_the_environment_setting():
+    files = [p for p in (ROOT / "docs").rglob("*") if p.is_file()] + [ROOT / "agents/IMPLEMENTATION.md"]
+    assert [p.name for p in files if b"MALLOC_ARENA_MAX" in p.read_bytes()] == []
+
+
+def test_r13_the_docs_give_the_number_of_pools_and_the_cache_sizes_the_code_has():
+    built, about, entry = doc("docs/ARCHITECTURE.md"), doc("docs/UI.md"), newest_entry()
+    pools = WORDS[memory.POOLS]
+    assert f"`mallopt(M_ARENA_MAX, {memory.POOLS})`" in built
+    assert f"pools are limited to {pools}" in about and f"pools to {pools}" in entry
+    assert f"pools to {pools}" in doc("docs/CODEMAP.md")
+    for name, mib in sizes_in_mib().items():
+        assert f"`{name}` to {mib} MiB" in built, name
+    ahead, back = sizes_in_mib().values()
+    for text in (about, entry):
+        assert f"{ahead} MiB ahead and {back}" in text and f"{back} MiB behind" in text
+
+
+def test_r13_the_log_lines_are_quoted_as_they_are_logged(monkeypatch, caplog):
+    built = doc("docs/ARCHITECTURE.md")
+
+    class Refusing:
+        def _set_property(self, name, value):
+            raise AttributeError("planted")
+
+    th_app.limit_stream(Refusing())
+    (first, _), _ = th_app.STREAM_LIMITS
+    assert f"`{warnings(caplog)[0].replace(first, '<name>').replace('AttributeError', '<error type>')}`" in built
+
+    def said_with(mallopt, setting=""):
+        monkeypatch.setenv("MALLOC_ARENA_MAX", setting)
+        library = types.SimpleNamespace() if mallopt is None else types.SimpleNamespace(mallopt=mallopt)
+        monkeypatch.setattr(memory, "ctypes", types.SimpleNamespace(CDLL=lambda name: library))
+        return memory.limit_pools()
+
+    def raises(param, value):
+        raise OSError("planted")
+
+    texts = [said_with(lambda *a: 1), said_with(lambda *a: 1, "4"), said_with(None), said_with(lambda *a: 0),
+             said_with(raises).replace("OSError", "<exception type>")]
+    assert len(set(texts)) == 5
+    for text in texts:
+        assert f"`{text}`" in built, text
+    assert "`memory pools: <text>`" in built

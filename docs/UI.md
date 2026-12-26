@@ -962,7 +962,7 @@ token is old is dropped.
 | Notice | Text | Ends |
 | --- | --- | --- |
 | Sonos room not found | `SONOS` / Can't find the room / Playing on this box instead. | 4 s, or any control |
-| Couldn't play | `COULDN'T PLAY` / the date / SELECT tries again · STOP goes back | Select retries; Stop goes to the Dial on that date; Month opens the menu (it returns to the Dial); a date knob goes to the Dial; other buttons do nothing. A show already playing keeps playing |
+| Couldn't play | `COULDN'T PLAY` / the date / SELECT tries again · STOP goes back | Select retries; Stop goes to the Dial on that date; Month opens the menu (it returns to the Dial); a date knob goes to the Dial; other buttons do nothing. A show already playing keeps playing. Sound that comes late for the show given up goes to Playing, as from the flight (GZ-D-070); after Stop, Month, a retry or another choice it changes nothing. After a date knob it plays on the Dial, which goes back to Playing after its 30 s |
 | No Wi-Fi | `NO WI-FI` / Can't reach the archive / Music resumes on its own | when a retry (every 10 s) works; any control closes it |
 | Rolled back | `UPDATE` / Rolled back / The last update was undone. | 5 s, or any control |
 | Favorite | `FAVORITES` / Favorite added, or Couldn't add it (see "Favorites") | 2 s, or any control |
@@ -1382,6 +1382,13 @@ In `tools/papermoon/`:
 - **GZ-D-067.** The app tries the paper look at start. If it cannot draw, that run shows the earlier look.
 - **GZ-D-068.** The phone page takes the fixed colors of the paper look. Every text on it stands 4.5 to 1 or more
   against what is behind it.
+- **GZ-D-069.** The C library's memory pools are limited to two, the first thing the program does, for either screen and
+  for classic. A limit the environment already sets wins.
+- **GZ-D-070.** Sound that comes after "This show didn't load" goes to Playing, in either look. A show that was
+  cancelled or replaced changes nothing.
+- **GZ-D-071.** A speaker change while a show loads starts that show at its first song on the new speaker. If it never
+  reached the player, the earlier show moves with its place. A show is shown as playing only once it has sound.
+- **GZ-D-072.** mpv's stream cache on the box's jack is limited to 64 MiB ahead and 16 MiB behind.
 
 ## The menus
 
@@ -1447,6 +1454,10 @@ Settings in the paper look.
   then becomes the screen's track list), keep the play state, save `SONOS_SPEAKER`, then `SPEAKER CHANGED`
   shows for 2 s. The box's own jack player is made once per process and reused. If the new output fails, the screen
   says `Couldn't switch` and `Still playing on` the old output, the old player carries on and nothing is saved.
+  While a show is loading (GZ-D-071): once it is in the player, the new output starts it at its first track, 0:00,
+  playing (silent if it was cancelled), and the screen shows it only once it has sound, with its own track list; the
+  60 s count from the start of the load. A failed switch starts it again at 0:00 on the old output. If it never
+  reached the player, the earlier show moves as above.
 - **Info.** Each value reads on `ui-menu` and shows `...` until known: Wi-Fi name (or `Not connected`), IP, version
   as `gizzstream <tag> (<short commit>)`, and the MAC. A read that fails or takes over 5 s shows `unknown`.
 - **Update.** The worker waits up to 10 s for an IP. With none, the screen says `No network` and the update unit is not

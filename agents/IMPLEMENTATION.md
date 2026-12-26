@@ -15,6 +15,10 @@ Next planned build: none recorded here. Open questions: `docs/ASSUMPTIONS.md`.
 
 ## Change log
 
+### 2026-12-26 box-memory
+
+The program limits the C library's memory pools to two before anything loads (`timemachine/memory.py`, `main.py`), and mpv's stream cache on the jack is limited to 64 MiB ahead and 16 MiB behind (`ui/app.py`). Sound that comes after "This show didn't load" goes to Playing, and a speaker change during a load starts the new show at its first track (`ui/states.py`, `app.py`). New tests in `test/test_box_memory.py`; they use fakes. Real mpv, a real Sonos room and the memory of the gift box are for the owner to check after the merge. Details: `plans/box-memory/` (decisions GZ-D-069 to GZ-D-072, D-654 to D-656).
+
 ### 2026-12-25 paper-release
 
 A box now shows Paper Moon; `"look": "now"` in `ui.json` (`tools/ui_look.py now`) brings the earlier look back, and a trial at start falls back to it if the paper look cannot draw (`timemachine/ui/settings.py`, `app.py`, `paper.py`, `tools/ui_look.py`). A chosen show has 60 s to start, the flight says "Still loading" from 15 s and the Dial stays while it loads (`states.py`, `paper.py`). A switch from a room to the jack keeps the song and the place (`app.py`, `adapters.py`). The phone page takes the paper look's colors (`wifi/web/layout.py`). `docs/UI.md` describes the paper look as the look and today's under "The earlier look", and `README.md` has three pictures. New tests in `test/test_paper_release.py`. The owner's checks on a real box are still to do. Details: `plans/paper-release/REPORT.md` (decisions GZ-D-055, GZ-D-065 to GZ-D-068, D-652).
