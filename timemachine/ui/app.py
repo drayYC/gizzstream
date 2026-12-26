@@ -61,6 +61,7 @@ FINAL_TEXTS = frozenset(release.STATUS_TEXTS[s] for s in release.FINAL_STATES if
 PLAYER_TRIES = 3  # searches for the saved room before the box falls back to the jack
 PLAYER_TRY_SECONDS = 10.0  # each search is padded to this long, so a quick miss does not use up the tries
 NET_POLL = 0.5  # seconds ui-player waits for the network before it looks at stop again
+STREAM_LIMITS = (("demuxer-max-bytes", 64 * 1024 * 1024), ("demuxer-max-back-bytes", 16 * 1024 * 1024))  # mpv's names
 SWAP_POLL = 30.0  # seconds the refresh waits for a show to stop playing before it looks again
 POWER_ARGV = {"reboot": ("sudo", "-n", "reboot"), "poweroff": ("sudo", "-n", "poweroff")}  # exactly the sudo rules
 
@@ -128,10 +129,21 @@ class _PlayerPost:
         return not app._swapping and (app._adapter is None or app._adapter.player is player)
 
 
+def limit_stream(player):
+    """Hold the jack's stream cache to a size the 1 GB box can spare (GZ-D-072): mpv's own limits let one long song
+    take 200 MB. A value the player refuses is logged and the player keeps mpv's limit for it."""
+    for name, size in STREAM_LIMITS:
+        try:
+            player._set_property(name, size)
+        except Exception as e:
+            logger.warning("stream cache: %s not set: %s", name, type(e).__name__)
+
+
 def wire_player(player, post, is_room):
     """The setup of a player that starts being used, for the program's first player and for each one a switch
-    makes: a room reports a pause from outside; the jack gets the `pulse` device when the options ask for it. Both
-    report their track. `post` may offer `is_current`; a report from a player that is not current is dropped."""
+    makes: a room reports a pause from outside; the jack gets its stream cache limited, before it has a file, and
+    the `pulse` device when the options ask for it. Both report their track. `post` may offer `is_current`; a report
+    from a player that is not current is dropped."""
     current = getattr(post, "is_current", None)
 
     def send(message):
@@ -140,8 +152,10 @@ def wire_player(player, post, is_room):
 
     if is_room:
         player.play_state_observer(lambda playing: send(("external_pause", not playing)))
-    elif config.optd.get("PULSEAUDIO_ENABLE"):
-        player.set_audio_device("pulse")
+    else:
+        limit_stream(player)
+        if config.optd.get("PULSEAUDIO_ENABLE"):
+            player.set_audio_device("pulse")
     player.property_observer("playlist-pos")(lambda _name, value: send(("track", value)))
 
 
