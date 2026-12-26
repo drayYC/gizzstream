@@ -1,0 +1,80 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "box-memory",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_box_memory.py has a passing test for each of R1 to R13 and takes at most 60 s alone (R15); none fail, none is skipped, none tries the network, and the older files report no fewer tests than the 9998 of the base, the three that the spec changes judged apart",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/box-memory/validation/v1-box-memory-tests-pass.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V1: no test passed from test/test_box_memory.py"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/box-memory/validation/v1-box-memory-tests-pass.py",
+          "--cases",
+          "plans/box-memory/validation/v1-base-cases.json",
+          "--add",
+          "plans/box-memory/validation/v1-planted-additions.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 1620
+    },
+    {
+      "id": "V2",
+      "title": "Only what the spec allows changed since the merge base (R14): GD.py, papermoon/, updater.py, sonos.py, the service files, the installer, the tools, the reference pictures, the other documents, the older tests but the three that the spec names and the other plans are untouched; every named number and every text of today is still there; nothing outside plans/ changed outside the release lines",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/box-memory/validation/v2-only-allowed-files-change.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V2: 2 of 2 new files are missing"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/box-memory/validation/v2-only-allowed-files-change.py",
+          "--planted",
+          "plans/box-memory/validation/v2-planted-pass.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 30
+    },
+    {
+      "id": "H1",
+      "title": "H1 (speaker)",
+      "kind": "human",
+      "human": {
+        "look_at": "After the merge, on unit 1 only (Wi-Fi \"This One\"). The check takes 3 minutes, plus the first command. You need: to be at the box, headphones or a speaker on the jack, the Sonos room Office, and the login, without sudo. If H1 of paper-release is not recorded yet, do that one first: it needs a box that still has the older version. The name it asks for at its end is then box-memory in place of paper-release. Now put the merged program on the box. On the Mac run `caffeinate -i ssh drayensor@tm1.local`. On the box run `[ \"$(hostname)\" = tm1 ] && cd ~/gizzstream && git fetch origin && git checkout --detach origin/main && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"main\";json.dump(d,open(p,\"w\"),indent=1)' && sync && ~/tm-env/bin/python tools/ui_look.py paper`. If a command reports an error, stop and say what you see. If you ever need to restart the box, use Settings > Restart, never pull the power. At the box choose This box as the speaker and play a show from archive.org for a minute. Choose another show on the Dial with Select. While it is still loading, turn a knob one step so that the Dial comes back (the show goes on loading), press Month for the menu, and choose Speaker and then Office. Listen and look: the new show starts in the Office at its first song. If the Dial is on the screen, wait: about 30 seconds after your last turn it goes back to the show that plays, and that must be the new one. Let it play for a minute. Then do the same back: choose another show with Select, turn a knob one step, press Month, and choose Speaker and then This box. If a show starts before you have reached the speaker list, that try does not count: choose another show and try again. Record in the build session with `record box-memory H1 pass` or `record box-memory H1 fail`.",
+        "pass_when": "The new show starts at its first song each time, and the screen shows that show."
+      }
+    },
+    {
+      "id": "H2",
+      "title": "H2 (memory of the gift box, a night)",
+      "kind": "human",
+      "human": {
+        "look_at": "This is H2 of paper-release, run once for both builds. On unit 1, after H1, overnight. You need: to be at the box in the evening and in the morning, headphones or a speaker on the jack, and the login, with sudo. The merged program is on the box since H1. On the Mac run `caffeinate -i ssh drayensor@tm1.local`. Give the box the memory of the gift box, once: `sudo cp -n /boot/firmware/config.txt /boot/firmware/config-before-h2.txt && printf '\\n[all]\\ntotal_mem=1024\\n' | sudo tee -a /boot/firmware/config.txt && sync`. At the box choose Settings > Restart; never pull the power. When it is back, log in again and run `grep MemTotal /proc/meminfo`: it must say about 1000000 kB or less. If it says more, stop and say what you see. Then run `sudo journalctl -u timemachine -b -o cat --no-pager | grep 'memory pools' | tail -n 1`: it must end in `limited to 2`. If it says something else, stop and say what you see; `left as the environment sets them` means that the setting of an earlier trial is still on the box. At the box choose This box as the speaker, set Tour mode to On and Settings > Visuals to On, play a show, and wait until the art has opened. On the box run `sudo -v` first, and then `nohup sudo bash -c 'for i in $(seq 600); do date \"+at %F %H:%M\"; journalctl -u timemachine --since=-70s -o cat --no-pager | grep \" paper: \"; systemctl show -p MainPID timemachine; grep MemAvailable /proc/meminfo; sleep 60; done' > ~/paper-release-night.txt 2>&1 &`. It writes the numbers of each minute to the file ~/paper-release-night.txt for about ten hours and then ends by itself. After three minutes run `tail -n 8 ~/paper-release-night.txt`: there must be a `paper: Ambient` line, a `MainPID=` line and a `MemAvailable` line. If one is missing, stop and say what you see. Then type `exit`, and leave the box alone for the night. In the morning log in again and run these five. The number of minutes written: `grep -c '^at ' ~/paper-release-night.txt`; after ten hours it is about 590 or more, and far fewer means that the box itself restarted. The restarts of the app: `grep -o 'MainPID=.*' ~/paper-release-night.txt | sort | uniq -c`; one line is good, more lines mean a restart. The five lowest amounts of available memory, in kB: `grep MemAvailable ~/paper-release-night.txt | sort -k2 -n | head -n 5`; 200 MB is 200000 here. The five slowest minutes of the art, in pictures a second: `grep 'paper: Ambient' ~/paper-release-night.txt | grep -o '[0-9.]* a second' | sort -n | head -n 5`. What else the paper look wrote: `grep ' paper: ' ~/paper-release-night.txt | grep -v ' late, ' | sort | uniq -c`; no output is good. Paste all five into the build session. Then take the setting out again, also if H2 failed: `sudo mv /boot/firmware/config-before-h2.txt /boot/firmware/config.txt && sync`, and at the box Settings > Restart. When it is back, `grep -c total_mem /boot/firmware/config.txt` must say 0, and `grep MemTotal /proc/meminfo` must say more than it did in the night. Record it for both builds, in the build session: `record box-memory H2 pass` and `record paper-release H2 pass`, or both with `fail`. `stable` stays where it is until the checks of both builds are recorded as passed; what paper-release H4 says about the two days and the push comes after that.",
+        "pass_when": "No restart of the app, 200 MB or more available all night, and 29 pictures a second or more."
+      }
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+ "about": "Planted pass of V2, laid over the files of the merge base: the two new files, and in the older files the kind of change that the spec asks for, one test with a new name among them. It shows that V2 lets them through; the build's real text will differ.",
+ "files": {
+  "test/test_box_memory.py": "\"\"\"The tests of the memory limits and of late sound and speaker changes during a load.\"\"\"\n",
+  "timemachine/memory.py": "\"\"\"The limit on the C library's memory pools. MALLOC_ARENA_MAX in the environment wins.\"\"\"\nimport ctypes\nimport os\n\nARENA_MAX = -8\n",
+  "plans/box-memory/REPORT.md": "# Report: box-memory\n",
+  "timemachine/main.py": [
+   [
+    "logger = logging.getLogger(__name__)\n",
+    "logger = logging.getLogger(__name__)\nlogger.info(\"memory pools: %s\", POOLS)\n"
+   ]
+  ],
+  "timemachine/ui/states.py": [
+   [
+    "        return self.state == \"travel\" or (self.state == \"notice\"",
+    "        return self.state in (\"travel\", \"cantplay\") or (self.state == \"notice\""
+   ]
+  ],
+  "timemachine/ui/app.py": [
+   [
+    "def wire_player(player, post, is_room):\n",
+    "STREAM = ((\"demuxer-max-bytes\", 64 << 20), (\"demuxer-max-back-bytes\", 16 << 20))\n\n\ndef wire_player(player, post, is_room):\n"
+   ]
+  ],
+  "docs/ARCHITECTURE.md": [
+   [
+    "- **A slow show (GZ-D-065).**",
+    "- **Memory pools (GZ-D-069).** Two.\n- **A slow show (GZ-D-065).**"
+   ]
+  ],
+  "docs/CODEMAP.md": [
+   [
+    "- `main.py`: command entry;",
+    "- `memory.py`: the limit on the C library's memory pools\n- `main.py`: command entry;"
+   ]
+  ],
+  "docs/UI.md": [
+   [
+    "- **GZ-D-066.** A switch from a room to the jack keeps",
+    "- **GZ-D-070.** Late sound clears the message.\n- **GZ-D-066.** A switch from a room to the jack keeps"
+   ]
+  ],
+  "agents/IMPLEMENTATION.md": [
+   [
+    "### 2026-12-25 paper-release\n",
+    "### 2026-12-26 box-memory\n\nThe pools are limited to two.\n\n### 2026-12-25 paper-release\n"
+   ]
+  ],
+  "test/test_paper_release.py": [
+   [
+    "def test_r9_a_chosen_show_has_60_s_and_sound_after_the_message_still_plays(in_paper, pick):",
+    "def test_r9_a_chosen_show_has_60_s_and_sound_after_the_message_clears_it(in_paper, pick):"
+   ],
+   [
+    "        assert rig.ctl.state == (\"cantplay\" if seconds > 60 else \"playing\")\n        assert message_up(rig) == (seconds > 60)\n",
+    "        assert rig.ctl.state == \"playing\" and not message_up(rig)\n"
+   ],
+   [
+    "for p in files if b\"MALLOC_ARENA_MAX\" in p.read_bytes()] == []",
+    "for p in files if b\"MALLOC_ARENA_MAX\" in p.read_bytes()] == [\"timemachine/memory.py\"]"
+   ]
+  ]
+ }
+}
