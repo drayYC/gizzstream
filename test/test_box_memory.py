@@ -460,9 +460,33 @@ def every_control_works(late):
     assert ("_set_property", "playlist-pos", 1) in jack.calls
     late.press("rewind")
     late.advance(1)
+    assert ctl.track == 0
     late.hold("ffwd")
     late.advance(1)
-    assert jack.named("fseek")
+    seeks = len(jack.named("fseek"))
+    assert seeks
+    late.hold("rewind")
+    late.advance(1)
+    assert len(jack.named("fseek")) > seeks
+    calls = list(jack.calls)
+    for control in ("select", "day", "year"):  # these presses do nothing on Playing
+        late.press(control)
+        assert ctl.state == "playing"
+    assert jack.calls == calls
+    for control in ("day", "month", "year"):  # each knob's turn opens the Dial, which goes back on its own
+        late.turn(control)
+        assert ctl.state == "dial"
+        late.advance(31)
+        assert ctl.state == "playing"
+    if ctl.favorites is None:
+        ctl.on_favorites(())  # without the list nothing can be saved
+    give(late.app, "hold", "year", label="HOLD")  # no round: what it asks of ui-player is looked at first
+    if ctl.state == "confirm":  # a saved show: the hold asks before it removes it
+        late.press("stop")
+    else:
+        assert [item[0] for item in late.app.work.queue] == ["fav_save"]
+        late.app.work.get_nowait()
+    assert ctl.state == "playing"
     late.press("month")
     assert ctl.state == "menu"
     late.press("month")
@@ -555,6 +579,30 @@ def test_r5_the_old_sound_changes_nothing_after_the_message_was_left(tmp_path, u
         late.sound()  # its own sound
         late.shows_playing()
         assert late.ctl.tape.date.isoformat() == before[1].iso
+
+
+@LOOKS
+@pytest.mark.parametrize("waiting", (False, True), ids=["comes later", "already waiting"])
+def test_r5_a_date_knob_on_the_message_gives_the_show_up_at_once(tmp_path, unslept, look, waiting):
+    late = Late(tmp_path, look)
+    chosen_show(late)
+    late.give_up()
+    if waiting:
+        late.waiting_sound()
+    give(late.app, "turn", "day", direction=1, steps=1)
+    late.app.tick()  # the program's round: the input, what was reported, then the timers; ui-player comes after
+    assert late.ctl.state == "dial" and late.ctl.loading is None
+    if waiting:  # read in that round, ahead of the timers: the show plays, and the Dial goes back to it
+        assert late.ctl.tape.date.isoformat() == FIRST and late.ctl.play_state == "play"
+        late.pump()
+        late.advance(31)
+        assert late.ctl.state == "playing"
+        return
+    assert "stop" in [item[0] for item in late.app.work.queue]  # the load is cancelled and the player stopped
+    late.pump()
+    late.sound()
+    late.advance(31)
+    assert late.ctl.state == "dial" and late.ctl.tape is None
 
 
 @LOOKS
@@ -1060,6 +1108,29 @@ def test_r12_a_change_that_fails_without_the_new_show_in_the_player_leaves_the_e
     else:
         expected = [("stop",), ("_set_property", "playlist-pos", 2), ("seek", A_AT), ("play",)]
     assert move.to_old() == expected and move.saved == [] and move.on_screen() == FIRST
+    move.counted()
+
+
+@pytest.mark.parametrize("a", ("playing", None), ids=["A playing", "no A"])
+@CHANGES
+def test_r12_a_new_player_that_cannot_be_made_closes_each_count_once(tmp_path, monkeypatch, a, old, target):
+    move = Move(tmp_path, monkeypatch, old, a)
+    was = move.on_screen()
+
+    def unmade(_target):
+        raise OSError("planted: no such player")
+
+    move.app._output = unmade  # the change raises before anything is loaded
+    move.choose_b()
+    if not old:
+        move.run_play()
+    move.ask(target)
+    move.rig.pump()
+    assert move.saved == [] and move.app._adapter.player is move.old and move.rig.count("switched", False) == 1
+    if not old:  # silent on the jack again
+        assert move.on_screen() == was and move.ctl.loading.iso == SECOND
+        move.sound(move.jack)
+    assert move.on_screen() == SECOND and move.ctl.track == 0 and move.ctl.tape.room == old
     move.counted()
 
 
