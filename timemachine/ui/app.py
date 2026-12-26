@@ -267,6 +267,7 @@ class App:
         # While a switch is on its way: the number of the play whose show the screen had when it was asked for (0:
         # no show). ui-app writes it, ui-player takes it. The queued command cannot carry it, as its form is fixed
         self._screen_load = None
+        self._moved = 0  # the number of the last late load that went through a switch; ui-player's alone
         self._volume_set = False
         self._volume_want = None  # the newest level the controller asked for; written by ui-app, read by ui-menu
         self._volume_done = None  # the level ui-menu last put on the player; None until the first set
@@ -755,7 +756,7 @@ class App:
         name, *args = item
         # A newer play replaces the late one: only its count is closed. With a switch on its way the late load is
         # that switch's to report, as it has to be heard on the new speaker first
-        if name in COUNTED and (name == "play" or self._screen_load is None):
+        if name in COUNTED and (name == "play" or (self._screen_load is None and not self._silent_after_switch())):
             self._settle(show=name != "play")
         try:
             getattr(self, "_do_" + name)(*args)
@@ -766,6 +767,17 @@ class App:
         finally:
             if name in COUNTED and not (name == "play" and self._late):  # a late play reports when it settles
                 self._post(("done", name))
+
+    def _jack_sounds(self):
+        """True when the jack has sound. A property that cannot be read counts as silent."""
+        return not self._adapter.is_sonos and self._adapter._prop("core-idle") is False
+
+    def _silent_after_switch(self):
+        """True when the late load went through a speaker change, is still wanted and has no sound. A Stop or a
+        Pause must not settle it: it would be on the screen as playing, in silence (GZ-D-071). `_idle`, a newer play
+        or the give-up closes it."""
+        late = self._late
+        return late is not None and late[0] == self._moved and late[0] >= self._cancelled and not self._jack_sounds()
 
     def _settle(self, show=True):
         """End the wait of a late load: it shows as playing unless a cancel came after it, and its count is closed."""
@@ -1063,6 +1075,7 @@ class App:
         if self._late is None:
             return
         made, shown = self._late
+        self._moved = made
         adapter = self._adapter
         self._late = (made, dataclasses.replace(
             shown, titles=titles_of(adapter.player) or shown.titles, room=self._room_name(adapter),
@@ -1227,7 +1240,7 @@ class App:
             if self._late is not None:
                 adapter = self._adapter
                 # A room has no load left to wait for. A switch that waits takes the late load itself
-                if self._screen_load is None and (adapter.is_sonos or adapter._prop("core-idle") is False):
+                if self._screen_load is None and (adapter.is_sonos or self._jack_sounds()):
                     self._settle(show=not adapter.is_sonos)
             elif self._playing is not None:
                 adapter = self._adapter

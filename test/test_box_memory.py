@@ -1065,7 +1065,37 @@ def test_r11_the_earlier_show_is_not_given_the_new_show_s_saved_badge(tmp_path, 
     assert move.on_screen() == SECOND and move.ctl.tape.saved
 
 
-CHANGES = pytest.mark.parametrize("old, target", [("", "Kitchen"), ("Kitchen", ""), ("Kitchen", "Den")],
+@pytest.mark.parametrize("control, then", [("stop", "nothing"), ("play_pause", "play"), ("play_pause", "nothing")],
+                         ids=["stop", "pause then play", "pause"])
+def test_r11_stop_or_pause_after_a_speaker_change_never_shows_a_silent_show_as_playing(tmp_path, monkeypatch,
+                                                                                       control, then):
+    move = Move(tmp_path, monkeypatch, "Kitchen")
+    move.choose_b()
+    move.ask("")
+    move.rig.pump()
+    move.wait(3)  # the notice goes by
+    assert move.ctl.state == "dial" and move.app._late is not None
+    mark = len(move.jack.calls)
+    move.rig.press(control)
+    move.rig.pump()
+    assert (("stop",) if control == "stop" else ("pause",)) in move.jack.calls[mark:]
+    assert move.on_screen() == FIRST and move.ctl.play_state == ("stop" if control == "stop" else "pause")
+    assert move.rig.count("playing") == 1 and move.ctl.loading.iso == SECOND  # only A's, at the start
+    if then == "play":
+        move.rig.press("play_pause")
+        move.rig.pump()
+        assert move.on_screen() == FIRST
+        move.sound(move.jack)
+        assert move.on_screen() == SECOND and move.ctl.play_state == "play" and move.ctl.loading is None
+    else:
+        move.wait(60)
+        assert move.on_screen() == FIRST and move.ctl.play_state == "stop" and move.ctl.loading is None
+        move.sound(move.jack)
+        assert move.on_screen() == FIRST and move.rig.count("playing") == 1
+    move.counted()
+
+
+CHANGES = pytest.mark.parametrize("old, target",[("", "Kitchen"), ("Kitchen", ""), ("Kitchen", "Den")],
                                   ids=["jack to room", "room to jack", "room to room"])
 
 
