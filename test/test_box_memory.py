@@ -622,3 +622,442 @@ def test_r6_a_tour_show_that_is_late_plays_and_the_next_one_follows(tmp_path, un
     assert late.ctl.state == "travel" and late.ctl.loading.iso == THIRD
     late.sound()
     assert late.ctl.state == "playing" and late.ctl.tape.date.isoformat() == THIRD
+
+
+# --- a speaker change while a show loads -----------------------------------------------------------------
+#
+# A is the show on the screen before, B the one that loads. Which of them moves depends on what is in the player:
+#
+#   owner        ui-app (screen)         ui-player                 the players
+#   Select B --> loading B, A on screen --> play B -------------------> old: insert B, play (silent)
+#   Speaker  --> notes the number of A  --> switch ------------------> old: stop; new: insert B, track 1, play
+#                "Speaker changed"      <-- switched (no list, no track)
+#                Playing shows B        <-- playing B ................ new: B has sound
+
+A_ID, B_ID = f"gd{FIRST}", f"gd{SECOND}"
+A_AT = 40.0  # where A is, in its third track, when B is chosen
+
+
+class SwitchJack(SilentJack):
+    """The jack as a switch meets it. `instant`: it has sound as soon as it is told to play. `on_insert` is called as
+    a show is loaded, and a show named in `broken` cannot be. A property it does not have is an error."""
+
+    def __init__(self, clock):
+        super().__init__(clock)
+        self.instant, self.on_insert, self.on_play, self.broken, self.tape = False, None, None, set(), None
+
+    def insert_tape(self, tape):
+        super().insert_tape(tape)
+        if self.on_insert:
+            self.on_insert(tape)
+        if tape.identifier in self.broken:
+            raise OSError("planted: cannot load")
+        self.tape = tape
+
+    def play(self, *args, **kwargs):
+        super().play(*args, **kwargs)
+        if self.instant:
+            self.sound()
+        if self.on_play:
+            self.on_play()
+
+    def get_prop(self, name):
+        if name == "core-idle":
+            return self._core_idle()
+        return {"playlist-pos": self.pos, "playlist-playing-pos": self.pos, "duration": 300.0}[name]
+
+    def seek(self, destination, reference):
+        assert reference == "absolute"
+        self.calls.append(("seek", destination))
+
+    def property_observer(self, name):
+        return lambda callback: callback
+
+
+class SwitchRoom(Room):
+    """A room that records each call with what it was given. Its list is one track shorter than the archive's, and
+    its files are FLAC. It has sound as soon as it is told to play."""
+
+    room_name = "Kitchen"
+
+    def __init__(self):
+        super().__init__()
+        self._show, self.on_insert, self.on_play, self.broken, self.slot = None, None, None, set(), 0
+
+    def insert_tape(self, tape):
+        self.calls.append(("insert_tape", tape.identifier))
+        if self.on_insert:
+            self.on_insert(tape)
+        if tape.identifier in self.broken:
+            raise OSError("planted: cannot load")
+        view = types.SimpleNamespace(tracks=lambda: tape.tracks()[:-1])
+        self._show = types.SimpleNamespace(view=view, urls=("song.flac",))
+        self.slot = 0
+
+    def jump_to(self, index):
+        self.slot = index
+        self.calls.append(("jump_to", index))
+
+    def play(self, *args, **kwargs):
+        self.calls.append(("play",))
+        if self.on_play:
+            self.on_play()
+
+    def pause(self):
+        self.calls.append(("pause",))
+
+    def stop(self):
+        self.calls.append(("stop",))
+
+    def fseek(self, delta, sleeptime):
+        self.calls.append(("fseek", delta))
+
+    def close(self):
+        pass
+
+    def progress(self):
+        return 0.0, 200.0, 0.0
+
+    def get_prop(self, name):
+        return {"playlist-pos": self.slot}[name]
+
+
+class Den(SwitchRoom):
+    room_name = "Den"
+
+
+class Move:
+    """A rig on the output `old` ("" is the jack) with A playing, paused or not there, and two rooms to move to."""
+
+    def __init__(self, tmp_path, monkeypatch, old="", a="playing"):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        self.rig = Rig(tmp_path, tracks=5, start=False, make_jack=SwitchJack)
+        self.app, self.ctl, self.clock, self.jack = self.rig.app, self.rig.ctl, self.rig.app.clock, self.rig.jack
+        self.players = {"": self.jack, "Kitchen": SwitchRoom(), "Den": Den()}
+        self.saved = []
+        self.app._jack, self.app._sleep, self.app._save_speaker = self.jack, self.clock.sleep, self.saved.append
+        self.app._make_room, self.app._rooms = self.players.get, {"Kitchen": "Kitchen", "Den": "Den"}
+        self.old = self.players[old]
+        if old:
+            self.app._adapter, self.app._speaker_name = adapters.PlayerAdapter(self.old), old
+            self.rig.recv("output", old)
+        if a:
+            self.rig.select(FIRST)
+            self.sound(self.jack)
+            assert self.ctl.state == "playing" and self.ctl.tape.date.isoformat() == FIRST
+            self.rig.position(2, A_AT)
+            if a == "paused":
+                self.rig.press("play_pause")
+                self.rig.pump()
+        self.plays = 1 if a else 0
+
+    def sound(self, player):
+        """The jack's sound comes; a room has had its own since it was told to play."""
+        if player is self.jack:
+            self.jack.sound()
+        self.rig.read()
+
+    def choose_b(self):
+        """B is chosen on the Dial; its play waits for ui-player."""
+        if self.ctl.state != "dial":
+            self.app.handle(self.rig.event("turn", "year", direction=1, steps=1))
+        self.ctl.model.set_date(datetime.date.fromisoformat(SECOND))
+        self.rig.press("select")
+        self.plays += 1
+        assert self.ctl.state == "travel" and self.ctl.loading.iso == SECOND
+
+    def run_play(self):
+        """ui-player runs what waits for it up to and including B's play, and ui-app reads nothing of it yet."""
+        name = None
+        while name != "play":
+            item = self.app.work.get_nowait()
+            name = item[0]
+            self.app.execute(item)
+
+    def ask(self, target):
+        """The speaker list from the menu, and `target` picked on it; the switch waits for ui-player."""
+        if self.ctl.state == "travel":
+            self.app.handle(self.rig.event("turn", "year", direction=1, steps=1))
+        self.rig.press("month")
+        assert self.ctl.state == "menu"
+        self.ctl._row_speaker(None, self.clock())
+        self.ctl._speaker_switch(types.SimpleNamespace(text=target or "THIS BOX"))
+        with self.app._ctl:
+            self.app._dispatch()
+        self.new = self.players[target]
+        self.mark_new, self.mark_old = len(self.new.calls), len(self.old.calls)
+
+    def to_new(self):
+        return self.new.calls[self.mark_new:]
+
+    def to_old(self):
+        return self.old.calls[self.mark_old:]
+
+    def wait(self, seconds):
+        self.clock.advance(seconds)
+        self.app.tick()
+        self.rig.pump()
+
+    def on_screen(self):
+        """The date the screen has as the show that plays or is paused, else None."""
+        return None if self.ctl.tape is None else self.ctl.tape.date.isoformat()
+
+    def counted(self, switches=1):
+        """Nothing is left under way, and each counted command was closed exactly once."""
+        assert not any(self.ctl._pending.values()) and self.app._late is None
+        assert self.rig.count("done", "play") == self.plays and self.rig.count("done", "switch") == switches
+
+    def shows_b(self, output):
+        """B is the show on the screen, from its first track, with the list and the badges of the output."""
+        room = output != ""
+        assert self.on_screen() == SECOND and self.ctl.loading is None and self.ctl.play_state == "play"
+        t = self.ctl.tape
+        assert (self.ctl.track, t.room, t.flac, len(t.titles)) == (0, output, room, 4 if room else 5)
+        for seconds in (3, 31):  # the notice goes by, then the Dial, each on its own
+            self.wait(seconds)
+        assert self.ctl.state == "playing"
+        view = self.app.renderer.requests()[-1].show
+        day = datetime.date.fromisoformat(SECOND)
+        assert (view.track, view.n, view.room, view.date) == ("Song 1", 1, output, (day.month, day.day, day.year))
+
+
+def calls_to_start(player, show):
+    """What a player gets for a show that starts at the beginning: nothing that says where another one was."""
+    jump = [] if isinstance(player, SwitchJack) else [("jump_to", 0)]
+    return [("insert_tape", show), *jump, ("play",)]
+
+
+WAS = pytest.mark.parametrize("a", ("playing", "paused", None), ids=["A playing", "A paused", "no A"])
+
+
+@WAS
+@pytest.mark.parametrize("when", ("sound before the change", "sound after it"))
+def test_r9_to_a_room_the_new_show_starts_at_its_first_track(tmp_path, monkeypatch, a, when):
+    move = Move(tmp_path, monkeypatch, "", a)
+    was = move.on_screen()
+    move.choose_b()
+    if when == "sound before the change":
+        move.jack.instant = True  # it sounds on the jack while the switch already waits
+        move.ask("Kitchen")
+    else:
+        move.run_play()
+        move.ask("Kitchen")
+    move.mark_new = len(move.new.calls)
+    if when == "sound before the change":
+        move.run_play()
+        assert move.on_screen() == was and move.ctl.loading.iso == SECOND
+    move.rig.pump()
+    assert move.to_new() == calls_to_start(move.new, B_ID)
+    move.shows_b("Kitchen")
+    move.counted()
+
+
+@WAS
+@pytest.mark.parametrize("sound", ("at once", "later", "never"))
+def test_r9_to_the_jack_the_new_show_starts_at_its_first_track(tmp_path, monkeypatch, a, sound):
+    move = Move(tmp_path, monkeypatch, "Kitchen", a)
+    was = move.on_screen()
+    place = (move.ctl.track, move.ctl.tape.titles) if a else None
+    move.choose_b()
+    started = move.ctl.loading.started
+    move.clock.advance(5)
+    move.jack.instant = sound == "at once"
+    move.ask("")  # asked while the room is still loading B
+    move.rig.pump()
+    assert move.to_new() == calls_to_start(move.new, B_ID)
+    if sound == "at once":
+        move.shows_b("")
+        move.counted()
+        return
+    assert move.on_screen() == was and move.ctl.loading.iso == SECOND and move.ctl.speaker == "This box"
+    assert move.ctl._pending["play"] == 1 and move.rig.count("playing") == (1 if a else 0)
+    assert place == ((move.ctl.track, move.ctl.tape.titles) if a else None)  # the screen's list and track are A's
+    if sound == "later":
+        move.wait(3)
+        move.sound(move.jack)
+        move.shows_b("")
+        move.counted()
+        return
+    move.wait(started + 59 - move.clock())
+    assert move.ctl.loading is not None
+    move.wait(2)  # 60 s after the load began, not after the change
+    assert move.ctl.loading is None and move.ctl.state != "switching" and move.on_screen() == was
+    assert move.to_new() == calls_to_start(move.new, B_ID) + [("stop",)]
+    move.counted()
+
+
+def b_fails(move):
+    def tracks():
+        raise ValueError("planted: a show that cannot be read")
+
+    move.app._archive.tape_dates[SECOND][0].tracks = tracks
+    move.run_play()
+    move.rig.pump()
+    assert move.ctl.state == "cantplay"
+
+
+def b_is_stopped_before_it_runs(move):
+    move.rig.press("stop")
+
+
+@pytest.mark.parametrize("fate", (b_fails, b_is_stopped_before_it_runs))
+@WAS
+@pytest.mark.parametrize("old", ("", "Kitchen"), ids=["to a room", "to the jack"])
+def test_r10_a_show_that_never_reached_the_player_leaves_the_earlier_one_to_move(tmp_path, monkeypatch, fate, a, old):
+    move = Move(tmp_path, monkeypatch, old, a)
+    move.choose_b()
+    fate(move)
+    move.ask("" if old else "Kitchen")
+    move.rig.pump()
+    # A Stop that came while B was on its way also stopped A, as it does without a switch
+    plays = a == "playing" and fate is b_fails
+    paused = a == "paused" and fate is b_fails
+    if a is None:
+        expected = []
+    elif old:  # the jack
+        expected = [("insert_tape", A_ID), ("_set_property", "playlist-pos", 2), ("seek", A_AT)]
+        expected += [("play",)] if plays else []
+    else:
+        expected = [("insert_tape", A_ID), ("jump_to", 2)]
+        expected += [("play",), ("fseek", A_AT)] if plays or paused else []
+        expected += [("pause",)] if paused else []
+    assert move.to_new() == expected
+    assert move.on_screen() == (FIRST if a else None) and move.ctl.speaker == (move.new.room_name if old == "" else
+                                                                              "This box")
+    move.counted()
+
+
+def stop_while_loading(move):
+    def press(tape):
+        if tape.identifier == B_ID:
+            move.old.on_insert = None
+            move.rig.press("stop")
+
+    move.old.on_insert = press
+
+
+@WAS
+@pytest.mark.parametrize("old", ("", "Kitchen"), ids=["to a room", "to the jack"])
+def test_r10_a_show_cancelled_after_it_reached_the_player_moves_silent_at_its_start(tmp_path, monkeypatch, a, old):
+    move = Move(tmp_path, monkeypatch, old, a)
+    move.choose_b()
+    stop_while_loading(move)
+    move.rig.pump()
+    move.ask("" if old else "Kitchen")
+    move.rig.pump()
+    assert move.to_new() == ([("insert_tape", B_ID)] + ([] if old else [("jump_to", 0)]))
+    assert move.on_screen() == (FIRST if a else None) and move.ctl.loading is None and move.ctl.track == (2 if a else 0)
+    move.counted()
+
+
+def test_r11_a_cancelled_load_still_held_when_the_switch_runs_is_only_closed(tmp_path, monkeypatch):
+    move = Move(tmp_path, monkeypatch)
+    move.choose_b()
+    move.run_play()
+    assert move.app._late is not None
+    move.app.handle(move.rig.event("press", "stop"))  # the Stop waits ahead of the switch
+    move.ask("Kitchen")
+    move.rig.pump()
+    assert move.to_new() == [("insert_tape", B_ID), ("jump_to", 0)] and move.on_screen() == FIRST
+    move.counted()
+
+
+@pytest.mark.parametrize("old", ("", "Kitchen"), ids=["to a room", "to the jack"])
+def test_r11_a_show_replaced_while_the_switch_runs_is_never_shown(tmp_path, monkeypatch, old):
+    move = Move(tmp_path, monkeypatch, old)
+    move.choose_b()
+    if not old:
+        move.run_play()
+    move.ask("" if old else "Kitchen")
+
+    def replaced():
+        move.app._cancelled += 1  # what a cancel or a newer play does, from ui-app's thread
+
+    move.new.on_play = replaced
+    move.rig.pump()
+    assert move.on_screen() == FIRST and move.rig.count("playing") == 1  # A's own, at the start
+    move.counted()
+
+
+def test_r11_two_switches_in_a_row_each_start_the_new_show_at_its_first_track(tmp_path, monkeypatch):
+    move = Move(tmp_path, monkeypatch, "Kitchen")
+    move.choose_b()
+    move.ask("")
+    move.rig.pump()  # silent on the jack
+    move.wait(3)
+    move.ask("Den")
+    move.rig.pump()
+    assert move.to_new() == calls_to_start(move.new, B_ID)
+    move.shows_b("Den")
+    move.counted(switches=2)
+    assert move.saved == ["", "Den"]
+
+
+def test_r11_a_report_that_left_before_the_switch_was_asked_for_brings_the_new_list_along(tmp_path, monkeypatch):
+    move = Move(tmp_path, monkeypatch)
+    move.jack.instant = True
+    move.choose_b()
+    move.run_play()  # B sounds and says so; ui-app has not read it yet
+    assert move.on_screen() == FIRST
+    move.ask("Kitchen")
+    move.rig.pump()
+    assert move.on_screen() == SECOND and move.ctl.track == 0 and move.ctl.tape.room == "Kitchen"
+    assert len(move.ctl.tape.titles) == 4
+    move.counted()
+
+
+def test_r11_the_earlier_show_is_not_given_the_new_show_s_saved_badge(tmp_path, monkeypatch):
+    monkeypatch.setattr(th_app.favorites, "from_card", lambda tape, sonos: tape.identifier == B_ID)
+    move = Move(tmp_path, monkeypatch, "Kitchen")
+    move.choose_b()
+    move.ask("")
+    move.rig.pump()
+    assert move.on_screen() == FIRST and not move.ctl.tape.saved
+    move.sound(move.jack)
+    assert move.on_screen() == SECOND and move.ctl.tape.saved
+
+
+CHANGES = pytest.mark.parametrize("old, target", [("", "Kitchen"), ("Kitchen", ""), ("Kitchen", "Den")],
+                                  ids=["jack to room", "room to jack", "room to room"])
+
+
+@WAS
+@CHANGES
+def test_r12_a_change_that_fails_starts_the_new_show_again_where_it_was_loading(tmp_path, monkeypatch, a, old, target):
+    move = Move(tmp_path, monkeypatch, old, a)
+    was = move.on_screen()
+    move.players[target].broken.add(B_ID)
+    move.choose_b()
+    if not old:
+        move.run_play()
+    move.ask(target)
+    move.rig.pump()
+    used = old or "This box"
+    assert move.saved == [] and move.ctl.speaker == used and move.app._adapter.player is move.old
+    assert move.rig.count("switched", False) == 1 and move.ctl.state == "notice"
+    calls = move.to_old()
+    if old:  # a room: B was still on its way when the change was asked for, so its own play came first
+        assert calls == calls_to_start(move.old, B_ID)[:1] + [("play",), ("stop",), ("jump_to", 0), ("play",)]
+    else:
+        assert calls == [("stop",), ("play",)]
+        assert move.on_screen() == was and move.ctl.loading.iso == SECOND  # silent on the jack again
+        move.sound(move.jack)
+    assert move.on_screen() == SECOND and move.ctl.tape.room == old and move.ctl.track == 0
+    move.counted()
+
+
+@pytest.mark.parametrize("old, target", [("", "Kitchen"), ("Kitchen", "")], ids=["jack to room", "room to jack"])
+def test_r12_a_change_that_fails_without_the_new_show_in_the_player_leaves_the_earlier_one(tmp_path, monkeypatch, old,
+                                                                                          target):
+    move = Move(tmp_path, monkeypatch, old)
+    move.players[target].broken.add(A_ID)
+    move.choose_b()
+    b_fails(move)
+    move.ask(target)
+    move.rig.pump()
+    if old:
+        expected = [("stop",), ("jump_to", 2), ("play",), ("fseek", A_AT)]
+    else:
+        expected = [("stop",), ("_set_property", "playlist-pos", 2), ("seek", A_AT), ("play",)]
+    assert move.to_old() == expected and move.saved == [] and move.on_screen() == FIRST
+    move.counted()

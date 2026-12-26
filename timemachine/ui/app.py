@@ -263,7 +263,10 @@ class App:
         self._refreshed, self._seen_refresh = 0, 0  # refreshes that swapped files in (written by ui-refresh), and seen
         self._refresh_thread = None
         self._playing = None  # what is loaded in the player: (tape id, venue, date), or None
-        self._late = None  # a load whose sound has not started: (play number, shown tape); ui-player's alone
+        self._late = None  # a load not reported as playing yet: (play number, shown tape); ui-player's alone
+        # While a switch is on its way: the number of the play whose show the screen had when it was asked for (0:
+        # no show). ui-app writes it, ui-player takes it. The queued command cannot carry it, as its form is fixed
+        self._screen_load = None
         self._volume_set = False
         self._volume_want = None  # the newest level the controller asked for; written by ui-app, read by ui-menu
         self._volume_done = None  # the level ui-menu last put on the player; None until the first set
@@ -481,7 +484,9 @@ class App:
             c.on_rooms(*a)
         elif kind == "switched":
             # Read here, not sent: the message has a fixed shape. ui-player sets `_source` before it posts.
-            c.on_switched(*a, saved=self._source == "the card")
+            # `_source` is that of the player's show, which says nothing of another one that is still on the screen
+            other = c.tape is not None and c.tape.load != self._tape_load
+            c.on_switched(*a, saved=None if other else self._source == "the card")
         elif kind == "output":
             c.on_output(*a)
         elif kind == "rolled_back":
@@ -508,6 +513,9 @@ class App:
                     self._warm(*args[:4])
                 self._cancelled += 1  # a new number: this play replaces every earlier one
                 args = [args[0], args[1], self._cancelled, *args[2:]]
+            elif name == "switch":
+                shown = self.controller.tape
+                self._screen_load = 0 if shown is None else shown.load
             elif name == "volume":
                 self._volume_want = args[0]
                 args = []
@@ -745,8 +753,10 @@ class App:
     def execute(self, item):
         """One item of the work queue, as ui-player runs it. A counted command is reported when it returns."""
         name, *args = item
-        if name in COUNTED:
-            self._settle(show=name != "play")  # a newer play replaces the late one: only its count is closed
+        # A newer play replaces the late one: only its count is closed. With a switch on its way the late load is
+        # that switch's to report, as it has to be heard on the new speaker first
+        if name in COUNTED and (name == "play" or self._screen_load is None):
+            self._settle(show=name != "play")
         try:
             getattr(self, "_do_" + name)(*args)
         except Exception as e:
@@ -817,13 +827,14 @@ class App:
         self._unsettled.clear()
         self._source = self._source_of(tape, adapter)
         self._log_source(tape)
-        room = adapter.player.room_name if adapter.is_sonos else ""
+        room = self._room_name(adapter)
         index = next((i for i, t in enumerate(tapes) if t.identifier == tape.identifier), -1)
         shown = Tape(tape.artist, datetime.date.fromisoformat(iso),
                      shownum if foreign else artists.index(tape.artist), venue, titles, kind == showdata.SBD, flac, room,
                      1 if foreign else max(1, len(tapes)), -1 if foreign else index, kind == showdata.MATRIX, foreign,
                      made, getattr(tape, "raw", 0) is not None, kind, self._source == "the card")
-        if started is False:  # only False: a player that returns nothing has started
+        # only False: a player that returns nothing has started. A switch that waits reports the show itself
+        if started is False or self._screen_load is not None:
             self._late = (made, shown)
             return
         self._post(("playing", shown, 0))
@@ -968,11 +979,20 @@ class App:
         comes with the command. The same tape is loaded in the new player at the same track (found by title when the
         two lists differ) and the old position and play state are restored. If the new player cannot be made or
         loaded, the old one is restored the same way, nothing is saved and the screen is told. With nothing
-        loaded the output changes and is saved."""
+        loaded the output changes and is saved.
+
+        A show in the player that the screen does not have yet moves to the start of its first track instead, and
+        plays unless it was cancelled; on the new speaker, or on the old one after a failure, it is reported as
+        playing only once it has sound there (GZ-D-071)."""
+        screen_load, self._screen_load = self._screen_load, None
+        # the place that came with the command is then that of the show on the screen
+        other = screen_load is not None and screen_load != self._tape_load
+        if other:
+            track, pos, play_state = 0, 0.0, "stop" if self._tape_load < self._cancelled else "play"
         old, previous = self._adapter, self._speaker_name
         tape, old_titles = self._tape, titles_of(self._adapter.player)
         self._swapping = True
-        player, ok = None, False
+        player, ok, started = None, False, False
         titles, mapped = (), None
         try:
             try:
@@ -993,8 +1013,8 @@ class App:
                     self._adapter = new
                     self._set_saved_volume()
                     titles = titles_of(player)
-                    mapped = map_track(old_titles, titles, track)
-                    self._restore(new, mapped, pos, play_state)
+                    mapped = 0 if other else map_track(old_titles, titles, track)
+                    started = self._restore(new, mapped, pos, play_state)
                 self._adapter = new
             except Exception as e:
                 logger.warning("switch failed: %s (code %s)", type(e).__name__, _code(e))
@@ -1008,7 +1028,7 @@ class App:
                     logger.warning("close of the new player failed: %s (code %s)", type(e2).__name__, _code(e2))
                 try:
                     if tape is not None:
-                        self._restore(old, track, pos, play_state)
+                        started = self._restore(old, track, pos, play_state)
                 except Exception as e2:
                     logger.warning("old player not restored: %s (code %s)", type(e2).__name__, _code(e2))
                 if tape is not None:
@@ -1027,11 +1047,32 @@ class App:
                 self._log_source(tape)
             self._save_speaker(target)
         finally:
-            # The screen's list and place are the new player's, or it keeps its own when the switch failed
-            self._post(("switched", ok, target if ok else previous, previous, titles if ok else (),
-                        mapped if ok else None))
+            # The screen's list and place are the new player's, or it keeps its own when the switch failed or the
+            # player's show is not the screen's. A report that went out just before the switch was asked for is read
+            # ahead of this one: the screen has that show then, and takes its new list and place from here
+            keeps = not ok or (other and (self._late is not None or self._tape_load < self._cancelled))
+            self._post(("switched", ok, target if ok else previous, previous, () if keeps else titles,
+                        None if keeps else mapped))
             self._swapping = False
+            self._report_moved(started)  # after "switched": the screen takes the new speaker first
             self._check_held()
+
+    def _report_moved(self, started):
+        """The late load after a switch: what it says of the output is read again from the player in use. It is
+        reported now when it has sound there, else it stays late; a cancelled one only has its count closed."""
+        if self._late is None:
+            return
+        made, shown = self._late
+        adapter = self._adapter
+        self._late = (made, dataclasses.replace(
+            shown, titles=titles_of(adapter.player) or shown.titles, room=self._room_name(adapter),
+            flac=adapter.is_sonos and adapter.lossless(), saved=self._source == "the card"))
+        if started or made < self._cancelled:
+            self._settle()
+
+    @staticmethod
+    def _room_name(adapter):
+        return adapter.player.room_name if adapter.is_sonos else ""
 
     def _output(self, target):
         """The player of `target`: the jack (made once, when the program did not start on it) or a new room player."""
@@ -1047,17 +1088,20 @@ class App:
     def _restore(self, adapter, track, pos, play_state):
         """Where the show was. A room: the track, play, then a seek by the position it has after playing starts, and a
         pause when it was paused. The jack, which the load left paused: the track, a wait until mpv has it open, the
-        seek, then play. The seek is best effort."""
+        seek, then play. The seek is best effort, and there is none to 0:00. True when a play brought sound."""
         playing = play_state in ("play", "pause")
+        started = False
         if adapter.is_sonos:
             adapter.jump_to(track)
             if playing:
-                adapter.play()
-                self._try_seek(lambda: adapter.player.fseek(pos, 0))
+                started = adapter.play()
+                if pos:
+                    self._try_seek(lambda: adapter.player.fseek(pos, 0))
                 if play_state == "pause":
                     adapter.pause()
         elif self._find_place(adapter, track, pos) and play_state == "play":
-            adapter.play()
+            started = adapter.play()
+        return started
 
     def _find_place(self, adapter, track, pos):
         """Put the jack at `pos` seconds of `track`, or leave it at the start of the track and log that once. False
@@ -1182,7 +1226,8 @@ class App:
         try:
             if self._late is not None:
                 adapter = self._adapter
-                if adapter.is_sonos or adapter._prop("core-idle") is False:  # a room has no load left to wait for
+                # A room has no load left to wait for. A switch that waits takes the late load itself
+                if self._screen_load is None and (adapter.is_sonos or adapter._prop("core-idle") is False):
                     self._settle(show=not adapter.is_sonos)
             elif self._playing is not None:
                 adapter = self._adapter
