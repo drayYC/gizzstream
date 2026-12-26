@@ -107,6 +107,8 @@ class Tape:
     # A favorite of a band that was not chosen when it was loaded: `shownum` and `index` then name nothing on the
     # Dial. Set for the length of the load, so a later change of bands does not move it.
     foreign: bool = False
+    # The number of the play that made this report, so that one of a replaced play can be told apart; 0: none
+    load: int = field(default=0, compare=False)
     savable: bool = True  # False: the tape has no record to make a copy from
     # Out of comparisons, as in `ShowView`
     kind: str = field(default="", compare=False)
@@ -1504,8 +1506,9 @@ class Controller:
     # ---- Notices (S17, S19, Rolled back, and the menus' own)
 
     def _arriving(self):
-        """A load is on its way to Playing: Travel, or the No Wi-Fi notice over it."""
-        return self.state == "travel" or (self.state == "notice" and self._notice.kind == "nowifi")
+        """A load is on its way to Playing: Travel, the No Wi-Fi notice over it, or "didn't load", which a sound that
+        comes late takes back (GZ-D-070)."""
+        return self.state in ("travel", "cantplay") or (self.state == "notice" and self._notice.kind == "nowifi")
 
     def _show_notice(self, kind, now, room="", left=None):
         seconds, title, message, hint = NOTICES[kind]

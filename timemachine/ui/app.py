@@ -252,7 +252,8 @@ class App:
         self._rows = {}  # date -> (kind, stars, reviews) of each tape, in the order of the names; filled with `_facts`
         self._asked = set()
         self._holders = {}  # (kind, collection, date) -> Prebuilt
-        self._cancelled = 0  # play commands made before this count are not run
+        # The number of the newest play or cancel: a play with a lower one has been replaced
+        self._cancelled = 0
         self._health_sent = False
         self._health_base = None
         # ui-player's
@@ -268,6 +269,7 @@ class App:
         self._volume_done = None  # the level ui-menu last put on the player; None until the first set
         self._adapter = None
         self._tape = None  # the tape object that is loaded, which a switch loads again in the new player
+        self._tape_load = 0  # the number of the play that loaded it
         self._jack = None  # the one jack player of the process; never closed
         self._speaker_name = ""  # the output in use: a room's name, or "" for the jack
         self._rooms = {}  # name -> speaker of the latest search, for a switch to a room
@@ -440,7 +442,10 @@ class App:
             # new GPIO devices, which cannot be done from here while the old ones hold the pins; the model clamps.
             c.on_snapshot(snap)
         elif kind == "playing":
-            c.on_playing(*a)
+            # The sound of a replaced play, also one that was already waiting here when it was replaced, changes
+            # nothing: a retry asks for the same show, so the controller could not tell the two apart
+            if not 0 < a[0].load < self._cancelled:
+                c.on_playing(*a)
         elif kind == "favorites":
             c.on_favorites(*a)
         elif kind == "fav_saved":
@@ -501,6 +506,7 @@ class App:
             if name == "play":
                 if not self._paper:
                     self._warm(*args[:4])
+                self._cancelled += 1  # a new number: this play replaces every earlier one
                 args = [args[0], args[1], self._cancelled, *args[2:]]
             elif name == "volume":
                 self._volume_want = args[0]
@@ -807,6 +813,7 @@ class App:
         started = adapter.play()
         self._playing = (tape.identifier, venue, iso)
         self._tape, self._removed = tape, None
+        self._tape_load = made
         self._unsettled.clear()
         self._source = self._source_of(tape, adapter)
         self._log_source(tape)
@@ -815,7 +822,7 @@ class App:
         shown = Tape(tape.artist, datetime.date.fromisoformat(iso),
                      shownum if foreign else artists.index(tape.artist), venue, titles, kind == showdata.SBD, flac, room,
                      1 if foreign else max(1, len(tapes)), -1 if foreign else index, kind == showdata.MATRIX, foreign,
-                     getattr(tape, "raw", 0) is not None, kind, self._source == "the card")
+                     made, getattr(tape, "raw", 0) is not None, kind, self._source == "the card")
         if started is False:  # only False: a player that returns nothing has started
             self._late = (made, shown)
             return
