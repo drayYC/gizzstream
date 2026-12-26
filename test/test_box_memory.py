@@ -1095,7 +1095,7 @@ def test_r11_stop_or_pause_after_a_speaker_change_never_shows_a_silent_show_as_p
     move.counted()
 
 
-CHANGES = pytest.mark.parametrize("old, target",[("", "Kitchen"), ("Kitchen", ""), ("Kitchen", "Den")],
+CHANGES = pytest.mark.parametrize("old, target", [("", "Kitchen"), ("Kitchen", ""), ("Kitchen", "Den")],
                                   ids=["jack to room", "room to jack", "room to room"])
 
 
