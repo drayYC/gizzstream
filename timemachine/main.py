@@ -14,6 +14,11 @@
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
+from timemachine import memory
+
+# Before every other import: the limit cannot take back a pool that exists, and libraries start threads as they load.
+pools = memory.limit_pools()
+
 import logging
 import optparse
 import os
@@ -42,6 +47,7 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger(__name__)
+logger.info(f"memory pools: {pools}")
 
 if parms.debug > 0:
     logger.setLevel(logging.DEBUG)
