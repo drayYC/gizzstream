@@ -855,11 +855,15 @@ def test_stop_during_a_slow_load_stops_the_jack_and_shows_no_late_playing(tmp_pa
     assert rig.count("done", "play") == 1 and rig.count("done", "stop") == 1
 
 
-def test_a_failing_command_after_a_late_load_still_counts_once(tmp_path):
+def test_a_failing_command_leaves_a_silent_late_load_which_still_counts_once(tmp_path):
     rig = slow_rig(tmp_path, None)
     rig.select(FIRST)
     rig.jack.pause = lambda: 1 / 0
     rig.app.execute(("pause",))
+    rig.pump()
+    assert rig.count("done", "play") == 0 and rig.count("done", "pause") == 1  # no sound: the load stays late
+    rig.jack.sound_at = rig.jack.clock()  # the sound comes late
+    rig.app._idle()
     rig.pump()
     assert rig.count("done", "play") == 1 and rig.count("done", "pause") == 1
 

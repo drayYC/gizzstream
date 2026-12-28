@@ -3,6 +3,7 @@
 A test is named `test_r<n>_...`. Every case goes through the app's message path on a made-up clock: A is the show the
 screen has, B the one chosen after it. No test sleeps or reaches the network.
 """
+import dataclasses
 import datetime
 
 import pytest
@@ -14,7 +15,7 @@ from timemachine.ui import adapters
 from . import test_box_memory as box_memory
 from .test_box_memory import A_AT, A_ID, B_ID, LOOKS, Move, b_fails, stop_while_loading
 from .test_paper_stage import Box
-from .test_show_end import FIRST, Archive, Rig, Tape
+from .test_show_end import FIRST, Archive, Rig, Tape, slow_rig
 from .test_ui_app import open_dial
 
 
@@ -342,7 +343,7 @@ def held(tmp_path, monkeypatch, look="now", output="", changed=False, a="playing
     player. "failed": a change away from `output` is asked for while B loads, and does not work."""
     old = {"": "Kitchen", "Kitchen": ""}[output] if changed is True else output
     desk = Desk(tmp_path, monkeypatch, look, old, a)
-    desk.output, desk.changed, desk.player = output, changed, desk.players[output]
+    desk.output, desk.changed, desk.player, desk.a = output, changed, desk.players[output], a
     return desk
 
 
@@ -363,7 +364,7 @@ def lead(desk):
         desk.wait(5)  # "couldn't switch" goes by, and leaves the speaker list
         desk.press("stop")  # which closes it
         assert desk.ctl.state == "dial"
-    assert desk.ctl.loading.iso == box_memory.SECOND and desk.on_screen() == FIRST
+    assert desk.ctl.loading.iso == box_memory.SECOND and desk.on_screen() == (FIRST if desk.a else None)
 
 
 def b_fails_first(desk):
@@ -582,3 +583,603 @@ def test_r6_a_load_left_behind_on_a_screen_of_the_show_is_given_up_at_60_s(tmp_p
     assert desk.ctl.play_state == ("stop" if reached else "pause" if silent else "play")
     assert desk.player.calls[mark:] == ([("stop",)] if reached else []) and desk.on_screen() == FIRST
     all_counted(desk, 2)
+
+
+# --- Stop on the Dial while a show loads, and Play/Pause meanwhile -------------------------------------------
+
+THIRD = box_memory.THIRD
+MENU_SCREENS = ("menu", "settings", "artist", "speaker", "confirm", "thisday", "volume", "favorites")
+
+
+def other_output(desk):
+    return "" if desk.output else "Kitchen"
+
+
+def starts(calls):
+    """The calls that would make a player sound."""
+    return [c for c in calls if c[0] in ("play", "resume")]
+
+
+def resumed(desk, mark):
+    """Since `mark` the show was only resumed: these jacks and rooms record a resume as a play."""
+    return desk.player.calls[mark:] == [("play",)]
+
+
+def facts(desk):
+    c = desk.ctl
+    return c.state, c.play_state, c.tape, c.loading, c.track
+
+
+# B loads: with no change, after one, while one brings it to the jack, or with one that fails
+STOPS = [("", False), ("Kitchen", False), ("", True), ("Kitchen", True), ("", "during"), ("", "failed")]
+STOP_IDS = ["jack", "room", "jack after a change", "room after a change", "brought to the jack", "failed change"]
+
+
+@LOOKS
+@pytest.mark.parametrize("a", ("playing", "paused", None), ids=["A playing", "A paused", "no A"])
+@pytest.mark.parametrize("output, changed", STOPS, ids=STOP_IDS)
+def test_r7_stop_on_the_dial_cancels_the_load_and_ends_the_show(tmp_path, monkeypatch, look, output, changed, a):
+    if changed == "during":
+        desk = held(tmp_path, monkeypatch, look, "Kitchen", a=a)
+        desk.choose_b()
+        desk.ask("")
+        desk.rig.pump()
+        desk.wait(3)  # the notice goes by
+        desk.output, desk.changed, desk.player = "", True, desk.jack
+        assert desk.app._late is not None
+    else:
+        desk = held(tmp_path, monkeypatch, look, output, changed, a)
+        lead(desk)
+    to_dial(desk)
+    shown, playing = desk.ctl.tape, desk.rig.count("playing")
+    mark = len(desk.player.calls)
+    desk.press("stop")
+    assert ("stop",) in desk.player.calls[mark:] and starts(desk.player.calls[mark:]) == []
+    assert desk.ctl.state == "dial" and desk.ctl.loading is None and desk.ctl.tape == shown
+    if a:
+        assert desk.ctl.play_state == "stop"
+    desk.sound(desk.player)
+    desk.wait(61)
+    assert desk.ctl.loading is None and desk.ctl.tape == shown and desk.ctl.state in ("dial", "sleep")
+    assert desk.rig.count("playing") <= playing + 1  # a room's report was on its way, and it is not taken
+    all_counted(desk, 2 if a else 1)
+
+
+@LOOKS
+@pytest.mark.parametrize("a", ("playing", "paused", None), ids=["A playing", "A paused", "no A"])
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+def test_r7_stop_after_a_load_that_failed_before_the_player_stops_only_the_show(tmp_path, monkeypatch, look, output,
+                                                                                a):
+    desk = held(tmp_path, monkeypatch, look, output, a=a)
+    b_fails_first(desk)
+    to_dial(desk)
+    post, drawn = desk.app.renderer.post, []
+    desk.app.renderer.post = lambda *view, **kw: (drawn.append(view), post(*view, **kw))[1]
+    mark = len(desk.player.calls)
+    desk.press("stop")
+    assert desk.player.calls[mark:] == ([("stop",)] if a else []) and desk.ctl.loading is None
+    assert desk.ctl.state == "dial" and drawn
+    desk.sound(desk.player)
+    assert desk.on_screen() == (FIRST if a else None)
+    if a:  # the player still has A
+        mark = len(desk.player.calls)
+        desk.press("play_pause")
+        assert desk.ctl.play_state == "play" and resumed(desk, mark)
+    all_counted(desk, 2 if a else 1)
+
+
+@pytest.mark.parametrize("screen", ("playing", "paused"))
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+def test_r7_stop_on_a_screen_of_the_show_cancels_the_load_too(tmp_path, monkeypatch, output, screen):
+    desk = held(tmp_path, monkeypatch, output=output)
+    lead(desk)
+    to_dial(desk)
+    with desk.app._ctl:  # no control leads here with the load still open
+        desk.ctl._back_to_playing(desk.clock())
+        if screen == "playing":
+            desk.ctl._enter("playing")
+    mark = len(desk.player.calls)
+    desk.press("stop")
+    assert ("stop",) in desk.player.calls[mark:] and starts(desk.player.calls[mark:]) == []
+    assert desk.ctl.loading is None and desk.ctl.state == "paused" and desk.ctl.play_state == "stop"
+    one_play_loads_a(desk)
+
+
+@LOOKS
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+@pytest.mark.parametrize("a", ("playing", "paused", None), ids=["A playing", "A paused", "no A"])
+@pytest.mark.parametrize("screen", ("dial", "menu"))
+def test_r8_play_pause_sends_nothing_while_a_load_is_on_its_way(tmp_path, monkeypatch, look, output, a, screen):
+    desk = held(tmp_path, monkeypatch, look, output, a=a)
+    lead(desk)
+    to_dial(desk)
+    if screen == "menu":
+        desk.rig.press("month")
+    before, queued = facts(desk), list(desk.app.work.queue)
+    for _ in range(2):  # handled only: a room's report stays unread
+        desk.rig.press("play_pause")
+        assert list(desk.app.work.queue) == queued and facts(desk) == before
+    desk.rig.pump()
+    desk.sound(desk.player)
+    assert desk.on_screen() == box_memory.SECOND and desk.ctl.play_state == "play" and desk.ctl.loading is None
+    all_counted(desk, 2 if a else 1)
+
+
+@pytest.mark.parametrize("screen", ("dial", "menu"))
+def test_r8_play_pause_sends_nothing_while_tour_mode_loads_quietly(tmp_path, monkeypatch, screen):
+    desk = held(tmp_path, monkeypatch)
+    quiet_load(desk)
+    if screen == "dial":
+        desk.press("stop")  # closes the menu, which leaves the screen of the ended show
+        desk.app.handle(desk.rig.event("turn", "year", direction=1, steps=1))
+    assert desk.ctl.state == screen and desk.ctl.loading.quiet
+    before, queued = facts(desk), list(desk.app.work.queue)
+    for _ in range(2):
+        desk.rig.press("play_pause")
+        assert list(desk.app.work.queue) == queued and facts(desk) == before
+    desk.sound(desk.jack)
+    assert desk.on_screen() == box_memory.SECOND and desk.ctl.play_state == "play" and desk.ctl.loading is None
+    all_counted(desk, 2)
+
+
+def quiet_load(desk):
+    """A ends under the menu with tour mode on: the next show loads with no word of it."""
+    desk.ctl.tour = True
+    desk.rig.position(4)
+    desk.press("month")
+    desk.jack.pos = -1
+    desk.rig.recv("track", -1)
+    desk.plays += 1
+    desk.run_play()
+    desk.rig.pump()
+    assert desk.ctl.loading.quiet and desk.ctl.loading.iso == box_memory.SECOND and desk.ctl.state == "menu"
+
+
+# --- no command shows a silent show as playing ----------------------------------------------------------------
+
+def replaced(rig):
+    rig.jack.start_after = 0.0
+    rig.select(box_memory.SECOND)
+    return 1, 2
+
+
+def given_up(rig):
+    rig.app.handle(rig.event("turn", "year", direction=1, steps=1))  # on the Dial the limit gives the load up
+    rig.app.clock.advance(61)
+    rig.app.tick()
+    rig.pump()
+    return 0, 1
+
+
+def sounded(rig):
+    rig.jack.sound_at = rig.app.clock()
+    rig.read()
+    return 1, 1
+
+
+def cancelled(rig):
+    rig.press("stop")  # in Travel
+    rig.pump()
+    return 0, 1
+
+
+@pytest.mark.parametrize("end", (replaced, given_up, sounded, cancelled))
+def test_r9_no_command_shows_a_silent_load_as_playing_and_it_is_counted_once(tmp_path, end):
+    rig = slow_rig(tmp_path, None)
+    rig.select(FIRST)
+    for command in (("pause",), ("resume",), ("jump_to", 1), ("seek", 30), ("stop",)):
+        rig.app.execute(command)
+        rig.pump()
+        assert rig.count("playing") == 0 and rig.count("done", "play") == 0 and rig.ctl.state == "travel"
+    shown, plays = end(rig)
+    assert rig.count("playing") == shown and rig.count("done", "play") == plays
+    assert not rig.ctl.busy and rig.app._late is None
+
+
+def test_r9_the_command_after_a_cancel_closes_the_late_load_without_showing_it(tmp_path):
+    rig = slow_rig(tmp_path, None)
+    rig.select(FIRST)
+    rig.press("stop")
+    assert rig.app.work.get_nowait() == ("stop",)
+    assert rig.count("done", "play") == 0
+    rig.app.execute(("stop",))
+    rig.pump()
+    assert rig.count("done", "play") == 1 and rig.count("playing") == 0 and not rig.ctl.busy
+
+
+def test_r9_after_a_speaker_change_a_skip_and_a_seek_leave_the_silent_load_unshown(tmp_path, monkeypatch):
+    desk = held(tmp_path, monkeypatch, output="Kitchen")
+    desk.choose_b()
+    desk.ask("")
+    desk.rig.pump()
+    desk.wait(3)
+    to_dial(desk)
+    desk.hold("ffwd")
+    desk.press("month")
+    desk.press("ffwd")
+    desk.wait(1)
+    assert desk.jack.named("fseek")  # the skip waits for the load
+    assert desk.on_screen() == FIRST and desk.ctl.loading.iso == box_memory.SECOND
+    desk.sound(desk.jack)
+    assert desk.on_screen() == box_memory.SECOND and desk.ctl.loading is None
+    desk.counted(1)
+    assert not desk.ctl.busy
+
+
+@LOOKS
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+@pytest.mark.parametrize("a", ("playing", "paused", None), ids=["A playing", "A paused", "no A"])
+def test_r10_after_the_stop_a_speaker_change_stays_silent(tmp_path, monkeypatch, look, output, a):
+    desk = held(tmp_path, monkeypatch, look, output, a=a)
+    lead(desk)
+    to_dial(desk)
+    desk.press("stop")
+    for target in (other_output(desk), desk.output):
+        desk.wait(3)
+        desk.change(target)
+        assert starts(desk.to_new()) == [] and starts(desk.to_old()) == []
+        desk.old = desk.new
+    assert desk.on_screen() == (FIRST if a else None) and desk.ctl.loading is None
+    desk.counted(2)
+    assert not desk.ctl.busy
+
+
+def test_r10_a_change_to_the_jack_while_a_room_has_the_new_show_unread_brings_it_along(tmp_path, monkeypatch):
+    desk = held(tmp_path, monkeypatch, output="Kitchen")
+    lead(desk)
+    desk.change("")
+    desk.sound(desk.jack)
+    desk.shows_b("")
+    desk.counted(1)
+    assert not desk.ctl.busy
+
+
+# --- the player has the show on the screen no more ------------------------------------------------------------
+
+def stop_on_the_dial(desk):
+    to_dial(desk)
+    desk.rig.press("stop")
+
+
+def stop_in_travel(desk):
+    assert desk.ctl.state == "travel"
+    desk.rig.press("stop")
+
+
+def the_limit_on_the_dial(desk):
+    to_dial(desk)
+    desk.clock.advance(61)
+    desk.app.tick()
+
+
+def did_not_load(desk):
+    if desk.ctl.state != "cantplay":
+        desk.clock.advance(61)
+        desk.app.tick()
+    assert desk.ctl.state == "cantplay"
+
+
+def stop_on_did_not_load(desk):
+    did_not_load(desk)
+    desk.rig.press("stop")
+
+
+def month_on_did_not_load(desk):
+    did_not_load(desk)
+    desk.rig.press("month")
+
+
+WAYS = (stop_on_the_dial, stop_in_travel, the_limit_on_the_dial, stop_on_did_not_load, month_on_did_not_load)
+BY_THE_LIMIT = (the_limit_on_the_dial, stop_on_did_not_load, month_on_did_not_load)
+
+
+def given_up_in(desk, way):
+    """B is chosen, gets to the player, and is given up in `way`. A jack's play has returned with no sound. A room
+    reports with the return of its play, so there the limit runs out while the play still runs."""
+    desk.choose_b()
+    if way in BY_THE_LIMIT and desk.player is not desk.jack:
+        def during():
+            desk.player.on_play = None
+            way(desk)
+
+        desk.player.on_play = during
+        desk.run_play()
+    else:
+        desk.run_play()
+        way(desk)
+    desk.rig.pump()
+    assert ("insert_tape", B_ID) in desk.player.calls
+    assert desk.ctl.loading is None and desk.on_screen() == FIRST
+
+
+def speaker_change(desk, change):
+    """"none", one that works, or one that fails, asked for on the box with the given up load. Silent either way."""
+    if change == "none":
+        return
+    target = other_output(desk)
+    if change == "fails":  # what is moved is what the player has, and that is B
+        desk.players[target].broken.add(B_ID)
+    if desk.ctl.state in MENU_SCREENS:
+        desk.press("stop")
+    desk.change(target)
+    assert starts(desk.to_new()) == [] and starts(desk.to_old()) == []
+    assert desk.rig.count("switched", change == "works") == 1
+    desk.wait(5)
+    if desk.ctl.state != "dial":
+        desk.press("stop")  # closes the speaker list
+    assert desk.ctl.state == "dial"
+    if change == "works":
+        desk.player = desk.players[target]
+    desk.changed = change
+
+
+def nothing_is_skipped(desk):
+    """Taps from a menu, holds on the Dial."""
+    if desk.ctl.state != "dial":
+        desk.press("stop")
+    mark = len(desk.player.calls)
+    desk.hold("ffwd")
+    desk.hold("rewind")
+    desk.press("month")
+    desk.press("ffwd")
+    desk.press("rewind")
+    desk.wait(2)
+    desk.press("stop")
+    assert desk.player.calls[mark:] == [] and desk.ctl.state == "dial"
+
+
+def one_play_loads_a(desk, plays=3):
+    """Play/Pause on the screen there is: Travel to A from its first song."""
+    desk.mark = len(desk.player.calls)
+    desk.rig.press("play_pause")
+    assert desk.ctl.state == "travel" and desk.ctl.loading.iso == FIRST
+    desk.rig.pump()
+    desk.sound(desk.player)
+    assert [c for c in since(desk) if c[0] == "insert_tape"] == [("insert_tape", A_ID)]
+    assert not [c for c in since(desk) if c[0] in ("seek", "fseek")]
+    assert desk.ctl.state == "playing" and desk.on_screen() == FIRST and desk.ctl.loading is None
+    assert desk.ctl.track == 0 and desk.ctl.play_state == "play"
+    skips_work(desk)
+    all_counted(desk, plays)
+
+
+@LOOKS
+@A_WAS
+@pytest.mark.parametrize("change", ("none", "works", "fails"))
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+@pytest.mark.parametrize("way", WAYS)
+def test_r17_after_a_given_up_load_play_loads_the_show_on_the_screen(tmp_path, monkeypatch, way, output, change, a,
+                                                                     look):
+    desk = held(tmp_path, monkeypatch, look, output, a=a)
+    given_up_in(desk, way)
+    speaker_change(desk, change)
+    menu = desk.ctl.state == "menu"  # Month on "didn't load": the first Play is the menu's
+    if not menu:
+        nothing_is_skipped(desk)
+    one_play_loads_a(desk)
+
+
+def on_the_playing_screen(desk):
+    """No control leads here while the player has another show: the screen is entered as the timers would."""
+    with desk.app._ctl:
+        desk.ctl._enter("playing")
+
+
+def on_the_paused_screen(desk):
+    with desk.app._ctl:
+        desk.ctl._back_to_playing(desk.clock())
+    assert desk.ctl.state == "paused"
+
+
+def on_the_ambient_screen(desk):
+    on_the_playing_screen(desk)
+    with desk.app._ctl:
+        desk.ctl._open_ambient(desk.clock())
+    assert desk.ctl.state == "ambient"
+
+
+def on_info(desk):
+    desk.press("month")
+    with desk.app._ctl:
+        desk.ctl._row_info(None, desk.clock())
+        desk.app._dispatch()
+    desk.rig.pump()
+    assert desk.ctl.state == "info"
+
+
+def in_the_menu(desk):
+    desk.press("month")
+
+
+@LOOKS
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+@pytest.mark.parametrize("screen", (on_the_playing_screen, on_the_paused_screen, on_the_ambient_screen,
+                                    in_the_tape_list, in_the_menu, on_info))
+def test_r17_play_loads_the_show_from_every_screen_that_takes_it(tmp_path, monkeypatch, screen, output, look):
+    desk = held(tmp_path, monkeypatch, look, output)
+    offer(desk, in_the_tape_list)
+    given_up_in(desk, stop_on_the_dial)
+    screen(desk)
+    if screen in (on_the_playing_screen, on_the_paused_screen):
+        mark = len(desk.player.calls)
+        for control in ("ffwd", "rewind"):
+            desk.press(control)
+            desk.hold(control)
+        desk.wait(2)
+        assert desk.player.calls[mark:] == []
+    one_play_loads_a(desk)
+
+
+@LOOKS
+@A_WAS
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+@pytest.mark.parametrize("way", (stop_on_the_dial, the_limit_on_the_dial, stop_on_did_not_load,
+                                 month_on_did_not_load))
+def test_r17_a_load_that_never_got_to_the_player_leaves_the_show_as_it_is(tmp_path, monkeypatch, way, output, a, look):
+    desk = held(tmp_path, monkeypatch, look, output, a=a)
+    b_fails_first(desk)
+    mark = len(desk.player.calls)
+    way(desk)
+    desk.rig.pump()
+    stopped = way is stop_on_the_dial  # that Stop is the show's own
+    assert desk.player.calls[mark:] == ([("stop",)] if stopped else [])
+    assert desk.on_screen() == FIRST and desk.ctl.play_state == ("stop" if stopped else {"playing": "play",
+                                                                                         "paused": "pause"}[a])
+    if desk.ctl.state == "menu":
+        desk.press("stop")
+    mark = len(desk.player.calls)
+    desk.press("play_pause")
+    assert desk.player.calls[mark:] == [("pause",)] if desk.ctl.play_state == "pause" else resumed(desk, mark)
+    all_counted(desk, 2)
+
+
+@LOOKS
+def test_r17_with_the_show_in_the_player_play_pause_does_on_a_list_and_on_info_what_it_did(tmp_path, monkeypatch,
+                                                                                          look):
+    desk = held(tmp_path, monkeypatch, look)
+    offer(desk, in_the_tape_list)
+    in_the_tape_list(desk)
+    mark = len(desk.player.calls)
+    desk.press("play_pause")
+    assert desk.ctl.state == "tapes" and desk.player.calls[mark:] == []
+    desk.press("stop")
+    on_info(desk)
+    desk.press("play_pause")
+    assert desk.ctl.state != "info" and desk.player.calls[mark:] == [] and desk.ctl.loading is None
+
+
+def a_third_show_fails(desk):
+    def tracks():
+        raise ValueError("planted: a show that cannot be read")
+
+    desk.app._archive.tape_dates[THIRD][0].tracks = tracks
+    desk.rig.pump()
+    stop_on_did_not_load(desk)
+
+
+def a_third_show_is_cancelled(desk):
+    stop_in_travel(desk)
+
+
+@pytest.mark.parametrize("fate", (a_third_show_fails, a_third_show_is_cancelled))
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+def test_r17_a_load_that_replaced_one_in_the_player_leaves_the_show_to_be_loaded_again(tmp_path, monkeypatch, output,
+                                                                                       fate):
+    desk = held(tmp_path, monkeypatch, output=output)
+    lead(desk)
+    to_dial(desk)
+    desk.ctl.model.set_date(datetime.date.fromisoformat(THIRD))
+    desk.rig.press("select")
+    fate(desk)
+    desk.rig.pump()
+    assert desk.ctl.loading is None and desk.on_screen() == FIRST
+    desk.ctl.model.set_date(datetime.date.fromisoformat(FIRST))
+    one_play_loads_a(desk, plays=4)
+
+
+def test_r17_a_quiet_load_that_was_given_up_leaves_the_ended_show_to_be_loaded_again(tmp_path, monkeypatch):
+    desk = held(tmp_path, monkeypatch)
+    quiet_load(desk)
+    desk.wait(61)
+    assert desk.ctl.loading is None and desk.on_screen() == FIRST
+    desk.changed = False
+    one_play_loads_a(desk)
+
+
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+def test_r17_a_load_that_failed_after_it_touched_the_player_leaves_the_show_to_be_loaded_again(tmp_path, monkeypatch,
+                                                                                               output):
+    desk = held(tmp_path, monkeypatch, output=output)
+    desk.player.broken.add(B_ID)
+    desk.player._must_reload = True
+    desk.choose_b()
+    desk.rig.pump()
+    stop_on_did_not_load(desk)
+    desk.rig.pump()
+    one_play_loads_a(desk)
+
+
+# --- a show that the date's number alone does not name --------------------------------------------------------
+
+def row_one(tmp_path, monkeypatch, look, output, changed, way):
+    """A is the second tape of its date, picked from the tape list, so not the one the date alone would name."""
+    desk = held(tmp_path, monkeypatch, look, output, changed)
+    offer(desk, in_the_band_list if way is in_the_band_list else in_the_tape_list)
+    if way is in_favorites or way is in_this_day:
+        offer(desk, way)
+    player = desk.players["Kitchen" if desk.old is desk.players["Kitchen"] else ""]
+    desk.ctl.model.set_date(datetime.date.fromisoformat(box_memory.SECOND))  # so that the Dial is elsewhere
+    to_dial(desk)
+    desk.ctl._start_travel(FIRST, 0, desk.clock(), tape=1)
+    with desk.app._ctl:
+        desk.app._dispatch()
+    desk.plays += 1
+    desk.rig.pump()
+    desk.sound(player)
+    assert desk.ctl.state == "playing" and desk.ctl.tape.index == 1
+    return desk
+
+
+def the_play_names(desk, row, band):
+    (play,) = desk.rig.plays()
+    assert play[1] == FIRST and tuple(play[4:6]) == ((row,) if band == "" else (row, band))
+
+
+def chosen_through(desk, way):
+    """B is given up and Play is pressed, or `way` picks A while B loads."""
+    if way is None:
+        lead(desk)
+        to_dial(desk)
+        desk.press("stop")
+        if desk.changed:
+            desk.wait(3)
+            desk.change(other_output(desk))
+            desk.wait(5)
+            if desk.ctl.state != "dial":
+                desk.press("stop")
+        return "play_pause"
+    lead(desk)
+    way(desk)
+    return "select"
+
+
+CHOICES = (None, on_the_dial, in_the_tape_list, in_the_band_list, in_favorites, in_this_day)
+
+
+@LOOKS
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+@pytest.mark.parametrize("changed", (False, True), ids=["no change", "after a change"])
+@pytest.mark.parametrize("way", CHOICES)
+def test_r19_a_show_that_is_not_the_date_s_best_tape_is_loaded_again_by_its_row(tmp_path, monkeypatch, way, changed,
+                                                                                output, look):
+    desk = row_one(tmp_path, monkeypatch, look, output, changed, way)
+    control = chosen_through(desk, way)
+    if way is in_the_band_list:  # the row is Phish's here, and the list opens on the first band
+        desk.ctl._bandpick = desk.ctl._bandpick._replace(sel=desk.ctl.tape.shownum)
+    desk.rig.press(control)
+    the_play_names(desk, 1, "")
+
+
+@LOOKS
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+@pytest.mark.parametrize("changed", (False, True), ids=["no change", "after a change"])
+@pytest.mark.parametrize("way", (None, in_favorites))
+def test_r19_a_show_of_a_band_that_is_not_chosen_is_loaded_again_by_its_band(tmp_path, monkeypatch, way, changed,
+                                                                             output, look):
+    desk = held(tmp_path, monkeypatch, look, output, changed)
+    # A is Phish's, and only the Dead are chosen on this date
+    desk.ctl.tape = dataclasses.replace(desk.ctl.tape, collection="Phish", foreign=True, index=-1)
+    if way is in_favorites:
+        desk.ctl.on_favorites((favorites.FavRow("Phish", FIRST, "Barton Hall", "streams", None),))
+        lead(desk)
+        to_dial(desk)
+        desk.rig.press("month")
+        desk.ctl._row_favorites(None, desk.clock())
+        desk.ctl.menus.sel["favorites"] = [item.key[0] for item in desk.ctl._listed].index("fav")
+        control = "select"
+    else:
+        control = chosen_through(desk, None)
+    desk.ctl.model.set_date(datetime.date.fromisoformat(THIRD))
+    desk.rig.press(control)
+    the_play_names(desk, None, "Phish")
+    assert desk.ctl.model.fmtdate() == THIRD

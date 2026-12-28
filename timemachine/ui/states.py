@@ -848,10 +848,16 @@ class Controller:
         self._post_dial(settled=True)
 
     def _dial_stop(self, e, now):
+        """Stop ends the show and any load (GZ-D-075). With no show the player is stopped only for a play that may
+        reach it."""
         self._give_up_tour(stop=False)  # the stop below follows the in-flight play on ui-player
-        if self.tape:
+        loading = self.loading is not None
+        pending = loading and self._drop_load()
+        if self.tape or pending:
             self._emit("stop")
+        if self.tape:
             self.play_state = "stop"
+        if self.tape or loading:
             self._labels = self._labels_for("dial")
             self._post_dial(hot=self._hot, settled=self._settled)
 
@@ -1086,9 +1092,18 @@ class Controller:
         if self.state in ("playing", "paused", "ambient"):
             self._post_play(now)
 
+    def _coming(self):
+        """True while a load may be on its way to the player. A cancelled one is not, even while its play still runs."""
+        return self.loading is not None and bool(self._pending.get("play"))
+
     def _toggle(self, e, now, show=True):
-        """Play or pause. `show` False is a menu's: the command goes out and the facts change, the screen stays."""
-        if not self.tape:
+        """Play or pause. `show` False is a menu's: the command goes out and the facts change, the screen stays.
+        Nothing is sent while a load is on its way (GZ-D-075). When the player may not have the show on the screen
+        any more, that show is loaded again, from a menu too."""
+        if not self.tape or self._coming():
+            return
+        if self._lost:
+            self._load_again(now)
             return
         if self.play_state == "play":
             self._emit("pause")
@@ -1110,6 +1125,8 @@ class Controller:
         if not self.tape:
             return
         self._give_up_tour(stop=False)  # the stop below follows the in-flight play on ui-player
+        if self.loading is not None:
+            self._drop_load()
         self._emit("stop")
         self.play_state = "stop"
         self._burst = None
@@ -1117,7 +1134,7 @@ class Controller:
         self._post_play(now, bump=True)
 
     def _tap_skip(self, e, now, show=True):
-        if not self.tape:
+        if not self.tape or self._lost:  # the player may have another show: a skip would move that one
             return
         b = self._burst
         if b is None:
@@ -1147,7 +1164,7 @@ class Controller:
             self._emit("jump_to", self._target(b))
 
     def _seek(self, e, now):
-        if not self.tape or self._pending.get("seek"):
+        if not self.tape or self._lost or self._pending.get("seek"):
             return
         delta = SEEK_AHEAD if e.control == "ffwd" else SEEK_BACK
         self._emit("seek", delta)
@@ -1219,6 +1236,14 @@ class Controller:
 
     def _tapes_close(self, e, now):
         self._return(self._tapes.left, now)
+
+    def _load_lost(self, e, now):
+        """Play/Pause on a screen where it has nothing to pause: it loads the show on the screen again when the player
+        may not have it. False: nothing was done."""
+        if e is None or e.control != "play_pause" or not (self.tape and self._lost) or self._coming():
+            return False
+        self._load_again(now)
+        return True
 
     # ---- Bands (S24): the choice among the bands that played a date
 
@@ -2324,7 +2349,8 @@ class Controller:
             self.renderer.wake(shown[-1])
 
     def _info_close(self, e, now):
-        self._return(menus.parent("info", self._paper), now)
+        if not self._load_lost(e, now):
+            self._return(menus.parent("info", self._paper), now)
 
     def _step_screens(self, now):
         """Timers of the screens above: notices, the tape list, sleep, the notices waiting, ambient."""
@@ -2399,8 +2425,8 @@ Controller.PRESS = {
     "notice": {c: "_notice_close" for c in CONTROLS},
     "sleep": {c: "_wake" for c in CONTROLS},
     "tapes": {"select": "_tapes_choose", "day": "_tapes_choose", "year": "_tapes_choose", "stop": "_tapes_close",
-              "month": "_tapes_close"},
-    "bandpick": {"select": "_bandpick_choose", "day": "_bandpick_choose", "year": "_bandpick_choose",
+              "month": "_tapes_close", "play_pause": "_load_lost"},
+    "bandpick":{"select": "_bandpick_choose", "day": "_bandpick_choose", "year": "_bandpick_choose",
                  "stop": "_bandpick_close", "month": "_bandpick_close"},
     # The levels of the menu. Update takes a control only once its last text shows; Switching and Power take none.
     "menu": {**_MUSIC, **_choosing("_menu_choose"), "month": "_menu_close", "stop": "_menu_close"},
