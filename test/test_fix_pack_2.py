@@ -1183,3 +1183,335 @@ def test_r19_a_show_of_a_band_that_is_not_chosen_is_loaded_again_by_its_band(tmp
     desk.rig.press(control)
     the_play_names(desk, None, "Phish")
     assert desk.ctl.model.fmtdate() == THIRD
+
+
+# --- the show ends by itself ----------------------------------------------------------------------------------
+
+OUTPUTS = pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+
+
+def ends(desk):
+    """The show ends by itself: after its last song mpv goes idle, or the room reports the end."""
+    if desk.player is desk.jack:
+        desk.rig.position(len(desk.ctl.tape.titles) - 1)
+        desk.jack.pos = -1
+        desk.rig.recv("track", -1)
+    else:
+        desk.rig.recv("track", None)
+
+
+def posted(desk):
+    """What the screen is given to draw from here on."""
+    requests, post, wake = [], desk.ctl.renderer.post, desk.ctl.renderer.wake
+    desk.ctl.renderer.post = lambda request, **kw: (requests.append(request), post(request, **kw))[1]
+    desk.ctl.renderer.wake = lambda request=None: (requests.append(request), wake(request))[1]  # sleep draws this way
+    return requests
+
+
+def named(requests, name):
+    return [r for r in requests if r.name == name]
+
+
+def one_play_restarts(desk):
+    mark = len(desk.player.calls)
+    desk.press("play_pause")
+    assert desk.ctl.play_state == "play" and desk.ctl.loading is None
+    rewind = [("_set_property", "playlist-pos", 0)] if desk.player is desk.jack else []
+    assert [c for c in desk.player.calls[mark:] if c[0] != "wait_for_property"] == [*rewind, ("play",)]
+
+
+def row(name):
+    def open_it(desk):
+        desk.press("month")
+        with desk.app._ctl:
+            getattr(desk.ctl, f"_row_{name}")(None, desk.clock())
+            desk.app._dispatch()
+        desk.rig.pump()
+
+    return open_it
+
+
+def the_confirm_question(desk):
+    desk.press("month")
+    with desk.app._ctl:
+        desk.ctl._confirm_open("restart")
+
+
+def a_notice(desk):
+    with desk.app._ctl:
+        desk.ctl.show_notice("SPEAKER CHANGED", "This box", None, 5)
+
+
+def sleeping(desk):
+    desk.rig.hold("day")
+
+
+def the_tapes(desk):
+    desk.rig.hold("select")
+
+
+UNDER_THE_END = (in_the_menu, row("settings"), row("favorites"), row("thisday"), row("speaker"), row("artist"),
+                 the_confirm_question, on_info, a_notice, sleeping, the_tapes)
+UNDER_IDS = ["menu", "settings", "favorites", "this day", "speaker", "artist", "confirm", "info", "notice", "sleep",
+             "tape list"]
+
+
+def ready(tmp_path, monkeypatch, look, output, a="playing"):
+    """A on its screen, with a second tape so that its date has a list."""
+    desk = held(tmp_path, monkeypatch, look, output, a=a)
+    offer(desk, in_the_tape_list)
+    desk.ctl.on_favorites((favorites.FavRow("Grateful Dead", FIRST, "Barton Hall", "streams", None),))
+    return desk
+
+
+@LOOKS
+@OUTPUTS
+@pytest.mark.parametrize("origin", ("playing", "dial"))
+@pytest.mark.parametrize("screen", UNDER_THE_END, ids=UNDER_IDS)
+def test_r12_a_show_that_ends_under_a_screen_is_marked_and_the_way_back_shows_it(tmp_path, monkeypatch, look, output,
+                                                                                origin, screen):
+    desk = ready(tmp_path, monkeypatch, look, output)
+    if origin == "dial":
+        to_dial(desk)
+    screen(desk)
+    was, mark, queued = desk.ctl.state, len(desk.player.calls), list(desk.app.work.queue)
+    assert was != origin
+    seen = posted(desk)
+    ends(desk)
+    assert desk.ctl.play_state == "ended" and desk.ctl.state == was
+    assert desk.player.calls[mark:] == [] and list(desk.app.work.queue) == queued
+    for _ in range(3):
+        if desk.ctl.state not in ("playing", "paused", "dial"):
+            desk.press("stop")
+    assert desk.ctl.play_state == "ended"
+    if origin == "dial":
+        assert desk.ctl.state == "dial" and named(seen, "Dial")[-1].options["now_playing"] is None
+    else:
+        assert desk.ctl.state == "paused" and named(seen, "Spin")[-1].state == "ended"
+    one_play_restarts(desk)
+
+
+@LOOKS
+@OUTPUTS
+@pytest.mark.parametrize("a, screen", [("playing", "playing"), ("paused", "paused"), ("playing", "ambient")])
+def test_r12_a_show_that_ends_on_its_own_screen_is_drawn_ended(tmp_path, monkeypatch, look, output, a, screen):
+    desk = ready(tmp_path, monkeypatch, look, output, a)
+    assert desk.ctl.state == a
+    if screen == "ambient":  # the art does not open over a paused show
+        with desk.app._ctl:
+            desk.ctl._open_ambient(desk.clock())
+    seen = posted(desk)
+    ends(desk)
+    assert (desk.ctl.state, desk.ctl.play_state) == ("paused", "ended")
+    desk.wait(1)  # over the art, the still picture waits for Closing
+    assert named(seen, "Spin")[-1].state == "ended"
+    one_play_restarts(desk)
+
+
+@LOOKS
+@OUTPUTS
+@A_WAS
+@pytest.mark.parametrize("settled", (False, True), ids=["just turned", "settled"])
+def test_r12_the_dial_keeps_its_picture_and_loses_now_playing(tmp_path, monkeypatch, look, output, a, settled):
+    desk = ready(tmp_path, monkeypatch, look, output, a)
+    seen = posted(desk)
+    desk.app.handle(desk.rig.event("turn", "year", direction=-1, steps=1))
+    if settled:
+        desk.wait(1)
+    before = named(seen, "Dial")[-1]
+    assert before.options["now_playing"] is not None and before.options["settled"] is settled
+    count = len(named(seen, "Dial"))
+    ends(desk)
+    after = named(seen, "Dial")[count]
+    assert after.options["now_playing"] is None and desk.ctl.state == "dial" and desk.ctl.play_state == "ended"
+    assert (after.show, after.hot, after.direction) == (before.show, before.hot, before.direction)
+    assert after.options["settled"] is settled and before.hot is not None and before.direction == -1
+    one_play_restarts(desk)
+    assert named(seen, "Dial")[-1].options["now_playing"] is not None and desk.ctl.state == "dial"
+
+
+@LOOKS
+@OUTPUTS
+@A_WAS
+def test_r12_the_tape_list_loses_its_mark_and_keeps_the_highlight(tmp_path, monkeypatch, look, output, a):
+    desk = ready(tmp_path, monkeypatch, look, output, a)
+    desk.rig.hold("select")
+    desk.app.handle(desk.rig.event("turn", "year", direction=1, steps=1))
+    assert (desk.ctl._tapes.playing, desk.ctl._tapes.sel) == (0, 1)
+    seen = posted(desk)
+    ends(desk)
+    assert (desk.ctl._tapes.playing, desk.ctl._tapes.sel, desk.ctl.state) == (None, 1, "tapes")
+    assert len(named(seen, "Tapes")) == 1
+    desk.press("stop")
+    assert (desk.ctl.state, desk.ctl.play_state) == ("paused", "ended")
+
+
+@LOOKS
+@OUTPUTS
+def test_r12_a_tape_list_opened_after_the_end_marks_no_tape_and_starts_on_the_show(tmp_path, monkeypatch, look,
+                                                                                  output):
+    desk = ready(tmp_path, monkeypatch, look, output)
+    desk.ctl.tape = dataclasses.replace(desk.ctl.tape, index=1)  # the second row, so that a highlight of 0 would show
+    ends(desk)
+    desk.rig.hold("select")
+    assert (desk.ctl.state, desk.ctl._tapes.playing, desk.ctl._tapes.sel) == ("tapes", None, 1)
+
+
+@LOOKS
+@OUTPUTS
+def test_r12_the_band_list_open_at_the_end_leads_to_a_dial_with_nothing_playing(tmp_path, monkeypatch, look, output):
+    desk = held(tmp_path, monkeypatch, look, output)
+    offer(desk, in_the_band_list)
+    in_the_band_list(desk)
+    mark = len(desk.player.calls)
+    ends(desk)
+    assert (desk.ctl.state, desk.ctl.play_state) == ("bandpick", "ended") and desk.player.calls[mark:] == []
+    seen = posted(desk)
+    desk.press("stop")
+    assert desk.ctl.state == "dial" and named(seen, "Dial")[-1].options["now_playing"] is None
+    one_play_restarts(desk)
+
+
+@LOOKS
+@OUTPUTS
+@pytest.mark.parametrize("way", CHOICES[1:])
+def test_r12_the_ended_show_chosen_again_is_loaded_and_plays(tmp_path, monkeypatch, way, output, look):
+    desk = held(tmp_path, monkeypatch, look, output)
+    offer(desk, way)
+    ends(desk)
+    choose_a(desk, way)
+    assert desk.ctl.state == "travel" and desk.ctl.loading.iso == FIRST
+    desk.rig.pump()
+    desk.sound(desk.player)
+    assert [c for c in since(desk) if c[0] == "insert_tape"] == [("insert_tape", A_ID)]
+    assert (desk.ctl.state, desk.ctl.play_state, desk.ctl.track) == ("playing", "play", 0)
+    all_counted(desk, 2)
+
+
+@LOOKS
+def test_r12_a_room_s_end_while_the_next_show_loads_marks_the_show_and_the_load_goes_on(tmp_path, monkeypatch, look):
+    desk = held(tmp_path, monkeypatch, look, "Kitchen")
+    desk.choose_b()
+    to_dial(desk)
+    seen = posted(desk)
+    ends(desk)
+    assert desk.ctl.play_state == "ended" and desk.ctl.loading.iso == box_memory.SECOND
+    assert named(seen, "Dial")[-1].options["now_playing"] is None
+    queued = list(desk.app.work.queue)
+    desk.rig.press("play_pause")  # not swallowed by the end: nothing is sent while the other show is on its way
+    assert list(desk.app.work.queue) == queued and desk.ctl.play_state == "ended"
+    desk.rig.pump()
+    assert desk.on_screen() == box_memory.SECOND and desk.ctl.play_state == "play"
+    all_counted(desk, 2)
+
+
+def test_r12_the_ended_show_chosen_while_the_next_one_may_be_in_the_room_is_loaded_again(tmp_path, monkeypatch):
+    desk = held(tmp_path, monkeypatch, output="Kitchen")
+    desk.choose_b()
+    ends(desk)
+    choose_a(desk, on_the_dial)
+    assert desk.ctl.state == "travel" and desk.ctl.loading.iso == FIRST
+    desk.rig.pump()
+    assert [c for c in since(desk) if c[0] == "insert_tape"] == [("insert_tape", A_ID)]
+    assert desk.on_screen() == FIRST and desk.ctl.play_state == "play"
+
+
+@LOOKS
+@OUTPUTS
+def test_r12_an_end_around_a_load_that_failed_before_the_player_is_marked(tmp_path, monkeypatch, look, output):
+    desk = held(tmp_path, monkeypatch, look, output)
+    b_fails_first(desk)
+    ends(desk)
+    # the jack's idle says nothing while the failed load is still there; mpv goes on saying it with every read
+    assert (desk.ctl.state, desk.ctl.play_state) == ("cantplay", "play" if not output else "ended")
+    desk.press("stop")
+    if not output:
+        desk.rig.recv("track", -1)
+    assert (desk.ctl.state, desk.ctl.play_state) == ("dial", "ended")
+    one_play_restarts(desk)
+
+
+@LOOKS
+@OUTPUTS
+def test_r12_an_end_after_the_show_left_the_player_changes_nothing(tmp_path, monkeypatch, look, output):
+    desk = held(tmp_path, monkeypatch, look, output)
+    lead(desk)
+    to_dial(desk)
+    desk.press("stop")
+    ends(desk)
+    assert (desk.ctl.state, desk.ctl.play_state) == ("dial", "stop")
+    one_play_loads_a(desk)
+
+
+def test_r12_wifi_setup_keeps_a_room_s_end_unmarked(tmp_path, monkeypatch):
+    desk = held(tmp_path, monkeypatch, output="Kitchen")
+    with desk.app._ctl:
+        desk.ctl._enter("setup")
+    ends(desk)
+    assert desk.ctl.play_state == "play"
+
+
+# with tour mode on nothing changes: the next show loads quietly, or the end stays unmarked where it did
+
+def on_the_dial_screen(desk):
+    to_dial(desk)
+
+
+def in_the_bands(desk):
+    in_the_band_list(desk)
+
+
+QUIET_UNDER = (on_the_dial_screen, the_tapes, in_the_bands, in_the_menu, row("favorites"), on_info, a_notice, sleeping)
+QUIET_IDS = ["dial", "tape list", "band list", "menu", "favorites", "info", "notice", "sleep"]
+
+
+def touring(tmp_path, monkeypatch, look, output, screen):
+    desk = held(tmp_path, monkeypatch, look, output)
+    offer(desk, in_the_band_list if screen is in_the_bands else in_the_tape_list)
+    desk.ctl.on_favorites(())
+    desk.ctl.tour = True
+    screen(desk)
+    return desk
+
+
+@LOOKS
+@OUTPUTS
+@pytest.mark.parametrize("screen", QUIET_UNDER, ids=QUIET_IDS)
+def test_r13_with_tour_on_the_end_loads_the_next_show_and_redraws_nothing(tmp_path, monkeypatch, look, output, screen):
+    desk = touring(tmp_path, monkeypatch, look, output, screen)
+    was, seen = desk.ctl.state, posted(desk)
+    ends(desk)
+    assert desk.ctl.state == was and desk.ctl.loading.quiet and desk.ctl.loading.iso == box_memory.SECOND
+    assert not named(seen, "Dial") and not named(seen, "Tapes")
+    if screen is the_tapes:
+        assert desk.ctl._tapes.playing == 0
+    desk.rig.pump()
+    desk.sound(desk.player)
+    assert desk.on_screen() == box_memory.SECOND and desk.ctl.play_state == "play"
+    assert desk.ctl.state == was or screen is a_notice  # its few seconds are up while the jack's sound is awaited
+
+
+@LOOKS
+@OUTPUTS
+@pytest.mark.parametrize("screen", (on_the_dial_screen, the_tapes, in_the_bands, a_notice, sleeping),
+                         ids=["dial", "tape list", "band list", "notice", "sleep"])
+def test_r13_with_tour_on_and_no_next_show_the_end_stays_unmarked(tmp_path, monkeypatch, look, output, screen):
+    desk = touring(tmp_path, monkeypatch, look, output, screen)
+    monkeypatch.setattr(type(desk.ctl.model.snap), "next_show", lambda *a: None)
+    was, seen = desk.ctl.state, posted(desk)
+    ends(desk)
+    assert (desk.ctl.state, desk.ctl.play_state, desk.ctl.loading) == (was, "play", None)
+    assert not named(seen, "Dial") and not named(seen, "Tapes")
+    if screen is the_tapes:
+        assert desk.ctl._tapes.playing == 0
+
+
+@LOOKS
+@OUTPUTS
+def test_r13_with_tour_on_a_tape_list_opened_on_an_ended_show_still_marks_it(tmp_path, monkeypatch, look, output):
+    desk = touring(tmp_path, monkeypatch, look, output, on_the_dial_screen)
+    ends(desk)
+    assert desk.ctl.play_state == "ended"
+    desk.ctl.model.set_date(datetime.date.fromisoformat(FIRST))
+    desk.rig.hold("select")
+    assert (desk.ctl.state, desk.ctl._tapes.playing) == ("tapes", 0)

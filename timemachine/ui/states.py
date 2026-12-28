@@ -525,6 +525,14 @@ class Controller:
             self._post_play(self.clock(), bump=True)
         elif self.tape and (self.state in menus.LEVELS or (self.state == "notice" and self._notice.kind == "fav")):
             self.play_state = "ended"  # the origin is drawn from this when the menu or the notice closes
+        elif not self.tour and self._playing() and not self._player_stopping():
+            # The screen stays. Every way back to the show is drawn from this fact (GZ-D-078).
+            self.play_state = "ended"
+            if self.state == "dial":
+                self._post_dial(hot=self._hot, direction=self._direction, settled=self._settled)
+            elif self.state == "tapes":
+                self._tapes = self._tapes._replace(playing=None)
+                self._post_tapes()
 
     def _tour_pick(self):
         """`(iso, shownum)` of the show TOUR MODE plays now that the show ended, or None. Only a show that ended by
@@ -1205,6 +1213,8 @@ class Controller:
         playing = (t.index if t and not t.foreign and t.date.isoformat() == iso and 0 <= t.index < len(ids)
                    else None)
         sel = 0 if playing is None else playing
+        if self.play_state == "ended" and not self.tour:
+            playing = None  # a show that is over is not marked, and the highlight still starts on it
         rows = self.tape_rows(iso) if self.tape_rows is not None else None
         rows = rows if rows is not None and len(rows) == len(ids) else None
         self._tapes = TapeList(iso, ids, sel, left, playing, rows)
@@ -2426,7 +2436,7 @@ Controller.PRESS = {
     "sleep": {c: "_wake" for c in CONTROLS},
     "tapes": {"select": "_tapes_choose", "day": "_tapes_choose", "year": "_tapes_choose", "stop": "_tapes_close",
               "month": "_tapes_close", "play_pause": "_load_lost"},
-    "bandpick":{"select": "_bandpick_choose", "day": "_bandpick_choose", "year": "_bandpick_choose",
+    "bandpick": {"select": "_bandpick_choose", "day": "_bandpick_choose", "year": "_bandpick_choose",
                  "stop": "_bandpick_close", "month": "_bandpick_close"},
     # The levels of the menu. Update takes a control only once its last text shows; Switching and Power take none.
     "menu": {**_MUSIC, **_choosing("_menu_choose"), "month": "_menu_close", "stop": "_menu_close"},
