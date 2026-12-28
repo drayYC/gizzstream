@@ -312,7 +312,7 @@ class Controller:
     def on_no_wifi(self, reached=False):
         """A load found no network: S19 over the load, which is tried again every 10 s. `reached`: it failed with the
         player already touched."""
-        if reached:
+        if reached or (self._lost and self._pending.get("play", 0) <= 1):
             self._lose_to_failure()
         if self.loading and self.loading.quiet:
             self._give_up_tour(failed=True)
@@ -600,7 +600,7 @@ class Controller:
 
     def on_player_error(self, reached=False):
         """A load failed. `reached`: with the player already touched."""
-        if reached:
+        if reached or (self._lost and self._pending.get("play", 0) <= 1):
             self._lose_to_failure()
         if self.loading and self.loading.quiet:
             self._give_up_tour(failed=True)
@@ -976,8 +976,9 @@ class Controller:
         self._burst, self._verify_at = None, None
 
     def _lose_to_failure(self):
-        """A load failed with the player already touched, so the show on the screen does not play any more. A room may
-        go on with what it had, so a stop goes out, but not behind a later play, which it would silence."""
+        """A load failed with the player already touched, or after an earlier one may have taken the show out of it, so
+        the show on the screen is not known to play any more. A room may go on with what it had, and a replaced load may
+        have reached the player late, so a stop goes out, but not behind a later play, which it would silence."""
         self._lose()
         if self.play_state not in ("play", "pause"):
             return
@@ -1029,7 +1030,7 @@ class Controller:
     def _leave_cant_play(self):
         """Stop and Month: the Dial is left on the date that failed. `_cancel_load` clears `loading`, and with it the
         date the failed load named, so the model is set first. A show that was playing before keeps playing only if the
-        failed load never reached the player; else it is stopped."""
+        failed load never reached the player and replaced none on its way; else it is stopped."""
         if self.loading and not self._foreign(self.loading.iso, self.loading.band):
             self.model.set_date(datetime.date.fromisoformat(self.loading.iso), self.loading.shownum)
         self._cancel_load()

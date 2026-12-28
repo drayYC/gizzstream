@@ -1201,8 +1201,6 @@ def test_r17_a_load_that_failed_after_it_touched_the_player_leaves_the_show_to_b
     one_play_loads_a(desk)
 
 
-# --- a show that the date's number alone does not name --------------------------------------------------------
-
 def b_fails_in_the_player(desk, read):
     """B is chosen, a knob goes to the Dial and B fails there with the player already touched: the jack's list is
     cleared, a room's queue was touched. `read` False: the box has not heard of the error yet."""
@@ -1304,6 +1302,87 @@ def test_r17_a_show_that_has_ended_stays_ended_when_the_quiet_load_fails_in_the_
     assert ("insert_tape", B_ID) in desk.jack.calls[mark:] and desk.ctl.loading is None
     assert desk.ctl.state == "menu" and desk.ctl.play_state == "ended"
 
+
+def c_replaces_b(desk, error, knob=False, b_error=None):
+    """While B's play runs, C is chosen; `knob` then turns to the Dial. C fails with `error` before it reaches the
+    player, and so does B with `b_error`; else B's play succeeds, too late for the screen."""
+    def fails(kind):
+        def tracks():
+            raise kind("planted")
+
+        return tracks
+
+    def choose_c():
+        to_dial(desk)
+        desk.ctl.model.set_date(datetime.date.fromisoformat(THIRD))
+        desk.rig.press("select")
+        if knob:
+            to_dial(desk)
+
+    desk.app._archive.tape_dates[THIRD][0].tracks = fails(error)
+    if b_error:
+        def tracks():
+            choose_c()
+            raise b_error("planted")
+
+        desk.app._archive.tape_dates[box_memory.SECOND][0].tracks = tracks
+    else:
+        def on_insert(tape):
+            if tape.identifier == B_ID:
+                desk.player.on_insert = None
+                choose_c()
+
+        desk.player.on_insert = on_insert
+    desk.choose_b()
+
+
+def silenced(desk, mark):
+    """True when a stop went out after `mark` and nothing was started behind it."""
+    calls = desk.player.calls[mark:]
+    return ("stop",) in calls and starts(calls[len(calls) - calls[::-1].index(("stop",)):]) == []
+
+
+@pytest.mark.parametrize("knob", (True, False), ids=["Dial", "Travel"])
+@pytest.mark.parametrize("output, sounds", [("", True), ("", False), ("Kitchen", True)],
+                         ids=["jack sounding", "jack about to", "room"])
+def test_r17_a_late_replaced_load_is_silenced_when_the_next_one_fails(tmp_path, monkeypatch, output, sounds, knob):
+    desk = held(tmp_path, monkeypatch, output=output)
+    desk.jack.instant = sounds
+    drawn, mark = posted(desk), len(desk.player.calls)
+    c_replaces_b(desk, ValueError, knob)
+    desk.rig.pump()
+    assert ("insert_tape", B_ID) in desk.player.calls[mark:] and silenced(desk, mark)
+    assert desk.ctl.state == ("dial" if knob else "cantplay") and desk.ctl.play_state == "stop"
+    if knob:
+        assert named(drawn, "Dial")[-1].options["now_playing"] is None
+    else:
+        desk.press("stop")  # leaves "didn't load", which takes no Play
+    one_play_loads_a(desk, plays=4)
+
+
+def test_r17_no_network_for_the_next_load_silences_a_late_replaced_one_once(tmp_path, monkeypatch):
+    desk = held(tmp_path, monkeypatch)
+    mark = len(desk.jack.calls)
+    c_replaces_b(desk, ConnectionError)
+    desk.rig.pump()
+    assert desk.ctl.state == "notice" and desk.ctl.play_state == "stop" and silenced(desk, mark)
+    stops, errors = desk.jack.calls.count(("stop",)), desk.rig.count("no_wifi")
+    desk.wait(11)  # the retry
+    assert desk.rig.count("no_wifi") == errors + 1 and desk.jack.calls.count(("stop",)) == stops
+    assert desk.ctl.state == "notice" and desk.ctl.loading.iso == THIRD
+
+
+@pytest.mark.parametrize("knob", (True, False), ids=["Dial", "Travel"])
+def test_r17_two_loads_that_fail_before_the_player_leave_nothing_playing_unseen(tmp_path, monkeypatch, knob):
+    """A sounds on while the replaced load's failure is read, so it is not called stopped until a stop can go out."""
+    desk = held(tmp_path, monkeypatch)
+    mark = len(desk.jack.calls)
+    c_replaces_b(desk, ValueError, knob, b_error=ValueError)
+    desk.rig.pump()
+    assert desk.ctl.play_state == "stop" and silenced(desk, mark)
+
+
+# --- a show that the date's number alone does not name --------------------------------------------------------
 
 def row_one(tmp_path, monkeypatch, look, output, changed, way):
     """A is the second tape of its date, picked from the tape list, so not the one the date alone would name."""

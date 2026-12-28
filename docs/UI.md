@@ -944,7 +944,7 @@ token is old is dropped.
   - After a load that may have reached the player is cancelled, replaced or fails, Play/Pause on the Dial, Playing,
     Paused, the tape list, a menu or Info loads A again, and FFwd and Rewind (tap and hold) send nothing, until a show
     plays. After a cancel, or such a failure (which also stops a playing or paused A), a speaker change stays silent
-    (GZ-D-076).
+    (GZ-D-076). A load that replaced one on its way counts as such a failure when it fails.
   - B has 60 s from its start on the Dial and in Travel and, as a net, on Playing, Paused and the art.
 - Play/Pause flips the screen at once. FFwd and Rewind taps move the shown track at once and add up. The player gets
   one `jump_to(track)` 0.6 s after the last tap, or when its worker is free. A burst that only ends on the last track
@@ -977,7 +977,7 @@ token is old is dropped.
 | Notice | Text | Ends |
 | --- | --- | --- |
 | Sonos room not found | `SONOS` / Can't find the room / Playing on this box instead. | 4 s, or any control |
-| Couldn't play | `COULDN'T PLAY` / the date / SELECT tries again · STOP goes back | Select retries; Stop goes to the Dial on that date; Month opens the menu (it returns to the Dial); a date knob goes to the Dial; other buttons do nothing. A show already playing keeps playing if the one that failed never reached the player; else Play/Pause loads it again (see "While a show loads"). Sound that comes late for the show given up goes to Playing, as from the flight (GZ-D-070); after Stop, Month, a retry or another choice it changes nothing. A date knob gives the show up: its 60 s have run out, so it is cancelled at once on the Dial and later sound changes nothing. Only sound already reported when the knob turns still counts: it plays on the Dial, which goes back to Playing after its 30 s |
+| Couldn't play | `COULDN'T PLAY` / the date / SELECT tries again · STOP goes back | Select retries; Stop goes to the Dial on that date; Month opens the menu (it returns to the Dial); a date knob goes to the Dial; other buttons do nothing. A show already playing keeps playing if the one that failed never reached the player and replaced no load on its way; else Play/Pause loads it again (see "While a show loads"). Sound that comes late for the show given up goes to Playing, as from the flight (GZ-D-070); after Stop, Month, a retry or another choice it changes nothing. A date knob gives the show up: its 60 s have run out, so it is cancelled at once on the Dial and later sound changes nothing. Only sound already reported when the knob turns still counts: it plays on the Dial, which goes back to Playing after its 30 s |
 | No Wi-Fi | `NO WI-FI` / Can't reach the archive / Music resumes on its own | when a retry (every 10 s) works; any control closes it |
 | Rolled back | `UPDATE` / Rolled back / The last update was undone. | 5 s, or any control |
 | Favorite | `FAVORITES` / Favorite added, or Couldn't add it (see "Favorites") | 2 s, or any control |
