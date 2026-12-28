@@ -279,6 +279,9 @@ class App:
         self._adapter = None
         self._tape = None  # the tape object that is loaded, which a switch loads again in the new player
         self._tape_load = 0  # the number of the play that loaded it
+        # ui-player's: the number of the last play that touched the player. When it is not `_tape_load`, a load that
+        # failed may have taken the show on the screen out of the player
+        self._inserted = 0
         self._jack = None  # the one jack player of the process; never closed
         self._speaker_name = ""  # the output in use: a room's name, or "" for the jack
         self._rooms = {}  # name -> speaker of the latest search, for a switch to a room
@@ -460,9 +463,9 @@ class App:
         elif kind == "fav_saved":
             c.on_fav_saved(*a)
         elif kind == "player_error":
-            c.on_player_error()
+            c.on_player_error(reached=self._inserted != self._tape_load)
         elif kind == "no_wifi":
-            c.on_no_wifi()
+            c.on_no_wifi(reached=self._inserted != self._tape_load)
         elif kind == "done":
             c.call_done(*a)
         elif kind == "position":
@@ -834,7 +837,14 @@ class App:
             venue = tape.venue()
         if self.favorites is not None:
             self.favorites.set_source(tape, entry, self._room_address(adapter), down)
-        adapter.insert_tape(tape)
+        try:
+            adapter.insert_tape(tape)
+        except Exception:
+            # The jack has cleared its list by now. A room has only if it no longer knows what its queue holds
+            if not adapter.is_sonos or getattr(adapter.player, "_must_reload", False):
+                self._inserted = made
+            raise
+        self._inserted = made
         # A room queues fewer tracks than the archive lists (set breaks): the screen counts the player's own
         titles = titles_of(getattr(adapter, "player", None)) or titles
         flac = adapter.is_sonos and adapter.lossless()  # only after the load: it is what the room was given
