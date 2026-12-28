@@ -1515,3 +1515,44 @@ def test_r13_with_tour_on_a_tape_list_opened_on_an_ended_show_still_marks_it(tmp
     desk.ctl.model.set_date(datetime.date.fromisoformat(FIRST))
     desk.rig.hold("select")
     assert (desk.ctl.state, desk.ctl._tapes.playing) == ("tapes", 0)
+
+
+# --- the docs ---------------------------------------------------------------------------------------------
+
+# Each decision of this change, with words its entry in docs/UI.md has to hold.
+DECISIONS = {
+    "GZ-D-073": ("speaker change", "jack counts as loading until its first sound", "60 s"),
+    "GZ-D-074": ("Choosing the show on the screen again", "same tape"),
+    "GZ-D-075": ("Stop cancels a show that loads", "Play/Pause does nothing"),
+    "GZ-D-076": ("speaker change after that Stop", "silent"),
+    "GZ-D-077": ("FLAC badge follows the speaker",),
+    "GZ-D-078": ("marked ended on every screen", "replaces RB3 of show-end"),
+}
+
+
+@pytest.mark.parametrize("ruling", DECISIONS)
+def test_r14_each_decision_stands_in_the_ui_decisions_and_the_architecture(ruling):
+    text = (box_memory.ROOT / "docs/UI.md").read_text(encoding="utf-8")
+    decided = text.split("\n### What was decided\n")[1].split("\n## ")[0]
+    assert decided.count(f"\n- **{ruling}.** ") == 1
+    entry = " ".join(decided.split(f"\n- **{ruling}.** ")[1].split("\n- **")[0].split())
+    for words in DECISIONS[ruling]:
+        assert words in entry, words
+    assert ruling in box_memory.doc("docs/ARCHITECTURE.md")
+
+
+def test_r14_the_architecture_names_the_new_fields_and_no_removed_one():
+    built = box_memory.doc("docs/ARCHITECTURE.md")
+    for name in ("_unheard", "_flac", "_inserted", "_lost"):
+        assert f"`{name}`" in built or f"`App.{name}`" in built, name
+    for name in ("_moved", "_silent_after_switch"):
+        assert name not in built, name
+
+
+def test_r14_the_change_log_and_the_code_map_tell_of_the_build():
+    log = (box_memory.ROOT / "agents/IMPLEMENTATION.md").read_text(encoding="utf-8").split("\n## Change log\n")[1]
+    entries = [" ".join(e.split()) for e in log.split("\n### ")[1:]]
+    told = [e for e in entries if e.startswith("2026-12-28 fix-pack-2 ")]
+    assert len(told) == 1 and "GZ-D-073 to GZ-D-078" in told[0]
+    listed = (box_memory.ROOT / "docs/CODEMAP.md").read_text(encoding="utf-8")
+    assert listed.count("\n- `test_fix_pack_2.py`: ") == 1

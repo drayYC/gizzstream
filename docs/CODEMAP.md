@@ -153,6 +153,7 @@ Style: one header per folder: path, number of tracked files below it, descriptio
 - `test_ui_screens.py`: the new screens against their reference pictures, title cleaning, the render tool, the classic line-break fix, long titles and empty bars
 - `test_favorites.py`: favorites: store, copier, tapes, server, players, screens, menu, app and docs; every address is on `127.0.0.1`
 - `test_box_memory.py`: the memory pools at start, the jack's stream cache, late sound, a speaker change during a load, and the docs
+- `test_fix_pack_2.py`: the wait and the FLAC badge after a speaker change, the show on the screen chosen again, Stop and Play around a load, the end of a show on every screen, and the docs
 - `ui_samples.py`: sample data, the call behind each reference, and the comparison the tests and the tool share
 - `test_ui_app.py`: the app, the switch, the Sonos skip window, settings, pre-built frames and the import bound
 - `test_ui_menus.py`: the menus (navigation, speaker switch, artist, info, update, power), saving, the default, skips, pre-built transitions and the classic menu
