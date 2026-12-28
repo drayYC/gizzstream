@@ -21,7 +21,7 @@ The program limits the C library's memory pools to two before anything loads (`t
 
 ### 2026-12-28 fix-pack-2
 
-The screen now says what the box does. After a speaker change the jack counts as loading until its first sound, and the FLAC badge follows the speaker (`ui/app.py`, `ui/states.py`). The show on the screen, chosen again, is loaded again while another loads; Stop cancels a show that loads; after a cancelled or failed load Play/Pause loads the show on the screen; a show that ends by itself is marked ended on every screen. New tests in `test/test_fix_pack_2.py`; they use fakes. Real mpv, a real Sonos room and the box are for the owner to check after the merge. Details: `plans/fix-pack-2/` (decisions GZ-D-073 to GZ-D-078, D-657 to D-682).
+The screen now says what the box does. After a speaker change the jack counts as loading until its first sound, and the FLAC badge follows the speaker (`ui/app.py`, `ui/states.py`). The show on the screen, chosen again, is loaded again while another loads; Stop cancels a show that loads; after a cancelled or failed load Play/Pause loads the show on the screen; a show that ends by itself is marked ended on every screen. New tests in `test/test_fix_pack_2.py`; they use fakes. Real mpv, a real Sonos room and the box are for the owner to check after the merge. Details: `plans/fix-pack-2/` (decisions GZ-D-073 to GZ-D-078, D-657 and on).
 
 ### 2026-12-25 paper-release
 
