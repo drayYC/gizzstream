@@ -2186,13 +2186,18 @@ class Controller:
         self._enter("switching")
         self._post(ListMenu("Speaker", shown, sel, acc, self._speaker_current(shown), data=data))
 
-    def on_switched(self, ok, output, previous, titles=(), track=None, saved=None):
+    def on_switched(self, ok, output, previous, titles=(), track=None, saved=None, flac=None):
         """The switch came back. Done: the notice names the room (or this box), then the screen the menu came from.
         Failed: the old output plays on, and the notice leads back to S16 so another row can be tried.
         `titles` is the new player's own track list and `track` the place in it; they replace the screen's even when
         the screen has moved on, because the player has changed whichever screen this report finds. The same goes
-        for `saved`, whether the new player reads the card; None when the caller does not say."""
+        for `saved`, whether the new player reads the card, and for `flac`, the badge of the new output; None when
+        the caller does not say."""
         self._end_told = False  # the player restarted, whichever screen this report finds
+        if ok and not output:
+            self.offline = False  # the jack counts as loading from here on (GZ-D-073)
+        if ok and self.tape and flac is not None:
+            self.tape = replace(self.tape, flac=flac)
         if ok and self.tape and saved is not None:
             self.tape = replace(self.tape, saved=saved)
         if ok and self.tape and titles:

@@ -39,7 +39,7 @@ from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Boot, Opening
 from timemachine.ui.input import GpioInput
 from timemachine.ui.prebuild import ArtWarm, Builder, Prebuilt, SceneWarm
-from timemachine.ui.states import COUNTED, Controller, Tape
+from timemachine.ui.states import COUNTED, NO_AUDIO, Controller, Tape
 from timemachine.wifi import setup as wifi_setup
 
 logger = logging.getLogger(__name__)
@@ -268,6 +268,11 @@ class App:
         # no show). ui-app writes it, ui-player takes it. The queued command cannot carry it, as its form is fixed
         self._screen_load = None
         self._moved = 0  # the number of the last late load that went through a switch; ui-player's alone
+        # ui-player's alone. `_unheard` is set while the jack has given no sound since a speaker change: the time at
+        # which a show that stands still is judged again (GZ-D-073). `_flac` is the badge of the output in use, read
+        # here because a room's answer comes from its player; ui-app takes it with "switched" (GZ-D-077)
+        self._unheard = None
+        self._flac = False
         self._volume_set = False
         self._volume_want = None  # the newest level the controller asked for; written by ui-app, read by ui-menu
         self._volume_done = None  # the level ui-menu last put on the player; None until the first set
@@ -487,7 +492,9 @@ class App:
             # Read here, not sent: the message has a fixed shape. ui-player sets `_source` before it posts.
             # `_source` is that of the player's show, which says nothing of another one that is still on the screen
             other = c.tape is not None and c.tape.load != self._tape_load
-            c.on_switched(*a, saved=None if other else self._source == "the card")
+            # A room's badge is that of the show it was given, so it says nothing of another one. The jack's is none
+            c.on_switched(*a, saved=None if other else self._source == "the card",
+                          flac=None if other and a[1] else self._flac)
         elif kind == "output":
             c.on_output(*a)
         elif kind == "rolled_back":
@@ -836,6 +843,7 @@ class App:
         self._playing = (tape.identifier, venue, iso)
         self._tape, self._removed = tape, None
         self._tape_load = made
+        self._unheard = None  # a new show is judged by its own load, not by the change before it
         self._unsettled.clear()
         self._source = self._source_of(tape, adapter)
         self._log_source(tape)
@@ -1063,6 +1071,12 @@ class App:
             # player's show is not the screen's. A report that went out just before the switch was asked for is read
             # ahead of this one: the screen has that show then, and takes its new list and place from here
             keeps = not ok or (other and (self._late is not None or self._tape_load < self._cancelled))
+            used = self._adapter  # the new player, or the old one after a failure
+            self._flac = used.is_sonos and used.lossless()
+            # The jack can take far longer than `_restore` waited for its first sound, and a late load has its own wait
+            silent = (not used.is_sonos and tape is not None and self._late is None and started is False
+                      and play_state in ("play", "pause"))
+            self._unheard = self.clock() + NO_AUDIO if silent else None
             self._post(("switched", ok, target if ok else previous, previous, () if keeps else titles,
                         None if keeps else mapped))
             self._swapping = False
@@ -1245,6 +1259,11 @@ class App:
             elif self._playing is not None:
                 adapter = self._adapter
                 position, duration, read_at = adapter.progress()
+                if self._unheard is not None:
+                    if self.clock() >= self._unheard or self._jack_sounds():
+                        self._unheard = None
+                    else:  # no place to judge yet: a stall is counted from the sound on
+                        position = duration = None
                 self._post(("position", position, duration, read_at, adapter.track_index()))
                 self._ask_venue()
             found, changed = self._updater, False
