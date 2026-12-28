@@ -1014,6 +1014,9 @@ class App:
         other = screen_load is not None and screen_load != self._tape_load
         if other:
             track, pos, play_state = 0, 0.0, "stop" if self._tape_load < self._cancelled else "play"
+        # A load that failed took the show out of the player, and the command may have left before the screen knew
+        if self._inserted != self._tape_load:
+            play_state = "stop"
         old, previous = self._adapter, self._speaker_name
         tape, old_titles = self._tape, titles_of(self._adapter.player)
         self._swapping = True

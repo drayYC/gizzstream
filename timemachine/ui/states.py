@@ -313,7 +313,7 @@ class Controller:
         """A load found no network: S19 over the load, which is tried again every 10 s. `reached`: it failed with the
         player already touched."""
         if reached:
-            self._lose()
+            self._lose_to_failure()
         if self.loading and self.loading.quiet:
             self._give_up_tour(failed=True)
         elif self.state == "travel" and self.loading:
@@ -601,7 +601,7 @@ class Controller:
     def on_player_error(self, reached=False):
         """A load failed. `reached`: with the player already touched."""
         if reached:
-            self._lose()
+            self._lose_to_failure()
         if self.loading and self.loading.quiet:
             self._give_up_tour(failed=True)
         elif self.state == "travel":
@@ -975,6 +975,18 @@ class Controller:
         self._lost = True
         self._burst, self._verify_at = None, None
 
+    def _lose_to_failure(self):
+        """A load failed with the player already touched, so the show on the screen does not play any more. A room may
+        go on with what it had, so a stop goes out, but not behind a later play, which it would silence."""
+        self._lose()
+        if self.play_state not in ("play", "pause"):
+            return
+        if self._pending.get("play", 0) <= 1:  # the failed one is counted until its "done" is read
+            self._emit("stop")
+        self.play_state = "stop"
+        if self.state == "dial":
+            self._post_dial(hot=self._hot, direction=self._direction, settled=self._settled)
+
     def _drop_load(self, failed=False):
         """Take the load away. True when its play may still be on its way. `failed`: the play has reported an error,
         which has already said whether the player was touched."""
@@ -1016,7 +1028,8 @@ class Controller:
 
     def _leave_cant_play(self):
         """Stop and Month: the Dial is left on the date that failed. `_cancel_load` clears `loading`, and with it the
-        date the failed load named, so the model is set first; a show that was playing before it keeps playing."""
+        date the failed load named, so the model is set first. A show that was playing before keeps playing only if the
+        failed load never reached the player; else it is stopped."""
         if self.loading and not self._foreign(self.loading.iso, self.loading.band):
             self.model.set_date(datetime.date.fromisoformat(self.loading.iso), self.loading.shownum)
         self._cancel_load()

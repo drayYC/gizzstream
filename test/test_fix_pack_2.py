@@ -1203,6 +1203,108 @@ def test_r17_a_load_that_failed_after_it_touched_the_player_leaves_the_show_to_b
 
 # --- a show that the date's number alone does not name --------------------------------------------------------
 
+def b_fails_in_the_player(desk, read):
+    """B is chosen, a knob goes to the Dial and B fails there with the player already touched: the jack's list is
+    cleared, a room's queue was touched. `read` False: the box has not heard of the error yet."""
+    desk.jack.broken.add(B_ID)
+    if desk.player is not desk.jack:
+        desk.player.broken.add(B_ID)
+        desk.player._must_reload = True
+    desk.choose_b()
+    to_dial(desk)
+    if read:
+        desk.rig.pump()
+
+
+@pytest.mark.parametrize("look, a", [("now", "playing"), ("paper", "paused")])
+@pytest.mark.parametrize("read", (True, False), ids=["error read first", "change asked first"])
+@pytest.mark.parametrize("change", ("works", "fails"))
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+def test_r17_a_change_after_a_load_that_failed_in_the_player_stays_silent(tmp_path, monkeypatch, output, change, read,
+                                                                          look, a):
+    desk = held(tmp_path, monkeypatch, look, output, a=a)
+    b_fails_in_the_player(desk, read)
+    target = other_output(desk)
+    if change == "fails":
+        desk.players[target].broken.add(A_ID)
+    drawn = posted(desk)
+    desk.change(target)
+    assert desk.rig.count("switched", change == "works") == 1
+    assert starts(desk.to_new()) == [] and starts(desk.to_old()) == []
+    desk.wait(5)  # the notice goes by
+    if desk.ctl.state != "dial":
+        desk.press("stop")  # closes the speaker list
+    assert desk.ctl.state == "dial" and desk.ctl.play_state == "stop" and desk.on_screen() == FIRST
+    assert named(drawn, "Dial")[-1].options["now_playing"] is None
+    mark = len(desk.player.calls), len(desk.players[target].calls)
+    desk.wait(61)  # B's limit: nothing left to hear
+    assert starts(desk.player.calls[mark[0]:]) == [] and starts(desk.players[target].calls[mark[1]:]) == []
+    assert desk.ctl.loading is None and desk.ctl.state == "dial"
+    desk.changed = change
+    if change == "works":
+        desk.player = desk.players[target]
+    one_play_loads_a(desk)
+
+
+@pytest.mark.parametrize("output", ("", "Kitchen"), ids=["jack", "room"])
+def test_r17_a_load_that_failed_in_the_player_leaves_nothing_shown_as_playing(tmp_path, monkeypatch, output):
+    """A room may go on with what it had, so a stop goes out, and Play need not wait for the 60 s of the load."""
+    desk = held(tmp_path, monkeypatch, output=output)
+    drawn, mark = posted(desk), len(desk.player.calls)
+    b_fails_in_the_player(desk, read=True)
+    assert desk.ctl.state == "dial" and desk.ctl.play_state == "stop" and ("stop",) in desk.player.calls[mark:]
+    assert named(drawn, "Dial")[-1].options["now_playing"] is None
+    one_play_loads_a(desk)
+
+
+def test_r17_no_network_after_the_player_was_touched_leaves_nothing_shown_as_playing(tmp_path, monkeypatch):
+    desk = held(tmp_path, monkeypatch)
+
+    def no_network(tape):
+        if tape.identifier == B_ID:
+            raise ConnectionError("planted: no network")
+
+    desk.jack.on_insert = no_network
+    desk.choose_b()
+    to_dial(desk)
+    desk.rig.pump()
+    assert desk.ctl.play_state == "stop"
+    desk.change("Kitchen")
+    assert starts(desk.to_new()) == [] and starts(desk.to_old()) == []
+
+
+def test_r17_the_failure_of_a_replaced_load_sends_no_stop_behind_the_next_one(tmp_path, monkeypatch):
+    desk = held(tmp_path, monkeypatch)
+
+    def third_is_chosen(tape):
+        if tape.identifier == B_ID:
+            desk.jack.on_insert = None
+            to_dial(desk)
+            desk.ctl.model.set_date(datetime.date.fromisoformat(THIRD))
+            desk.rig.press("select")
+
+    desk.jack.on_insert, mark = third_is_chosen, len(desk.jack.calls)
+    desk.jack.broken.add(B_ID)
+    desk.choose_b()
+    desk.rig.pump()
+    desk.sound(desk.jack)
+    assert desk.on_screen() == THIRD and desk.ctl.play_state == "play" and ("stop",) not in desk.jack.calls[mark:]
+
+
+def test_r17_a_show_that_has_ended_stays_ended_when_the_quiet_load_fails_in_the_player(tmp_path, monkeypatch):
+    desk = held(tmp_path, monkeypatch)
+    desk.jack.broken.add(B_ID)
+    mark = len(desk.jack.calls)
+    desk.ctl.tour = True
+    desk.rig.position(4)
+    desk.press("month")  # under the menu the next show loads with no word of it
+    desk.jack.pos = -1
+    desk.rig.recv("track", -1)
+    desk.rig.pump()
+    assert ("insert_tape", B_ID) in desk.jack.calls[mark:] and desk.ctl.loading is None
+    assert desk.ctl.state == "menu" and desk.ctl.play_state == "ended"
+
+
 def row_one(tmp_path, monkeypatch, look, output, changed, way):
     """A is the second tape of its date, picked from the tape list, so not the one the date alone would name."""
     desk = held(tmp_path, monkeypatch, look, output, changed)

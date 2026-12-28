@@ -943,7 +943,8 @@ token is old is dropped.
   - While B may be on its way to the player, also as tour mode's quiet load, Play/Pause does nothing.
   - After a load that may have reached the player is cancelled, replaced or fails, Play/Pause on the Dial, Playing,
     Paused, the tape list, a menu or Info loads A again, and FFwd and Rewind (tap and hold) send nothing, until a show
-    plays. After a cancel, a speaker change stays silent (GZ-D-076).
+    plays. After a cancel, or such a failure (which also stops a playing or paused A), a speaker change stays silent
+    (GZ-D-076).
   - B has 60 s from its start on the Dial and in Travel and, as a net, on Playing, Paused and the art.
 - Play/Pause flips the screen at once. FFwd and Rewind taps move the shown track at once and add up. The player gets
   one `jump_to(track)` 0.6 s after the last tap, or when its worker is free. A burst that only ends on the last track
