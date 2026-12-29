@@ -1067,8 +1067,8 @@ def test_r11_the_earlier_show_is_not_given_the_new_show_s_saved_badge(tmp_path, 
 
 @pytest.mark.parametrize("control, then", [("stop", "nothing"), ("play_pause", "play"), ("play_pause", "nothing")],
                          ids=["stop", "pause then play", "pause"])
-def test_r11_stop_or_pause_after_a_speaker_change_never_shows_a_silent_show_as_playing(tmp_path, monkeypatch,
-                                                                                       control, then):
+def test_r11_after_a_speaker_change_stop_cancels_a_silent_load_and_play_pause_sends_nothing(tmp_path, monkeypatch,
+                                                                                            control, then):
     move = Move(tmp_path, monkeypatch, "Kitchen")
     move.choose_b()
     move.ask("")
@@ -1078,20 +1078,25 @@ def test_r11_stop_or_pause_after_a_speaker_change_never_shows_a_silent_show_as_p
     mark = len(move.jack.calls)
     move.rig.press(control)
     move.rig.pump()
-    assert (("stop",) if control == "stop" else ("pause",)) in move.jack.calls[mark:]
-    assert move.on_screen() == FIRST and move.ctl.play_state == ("stop" if control == "stop" else "pause")
-    assert move.rig.count("playing") == 1 and move.ctl.loading.iso == SECOND  # only A's, at the start
-    if then == "play":
-        move.rig.press("play_pause")
-        move.rig.pump()
-        assert move.on_screen() == FIRST
-        move.sound(move.jack)
-        assert move.on_screen() == SECOND and move.ctl.play_state == "play" and move.ctl.loading is None
-    else:
-        move.wait(60)
-        assert move.on_screen() == FIRST and move.ctl.play_state == "stop" and move.ctl.loading is None
+    assert move.on_screen() == FIRST and move.rig.count("playing") == 1  # only A's, at the start
+    if control == "stop":
+        assert ("stop",) in move.jack.calls[mark:] and move.app._late is None
+        assert move.ctl.play_state == "stop" and move.ctl.loading is None
         move.sound(move.jack)
         assert move.on_screen() == FIRST and move.rig.count("playing") == 1
+    else:
+        if then == "play":
+            move.rig.press("play_pause")
+            move.rig.pump()
+        assert move.jack.calls[mark:] == [] and move.ctl.loading.iso == SECOND
+        if then == "play":
+            move.sound(move.jack)
+            assert move.on_screen() == SECOND and move.ctl.play_state == "play" and move.ctl.loading is None
+        else:
+            move.wait(60)
+            assert move.on_screen() == FIRST and move.ctl.play_state == "stop" and move.ctl.loading is None
+            move.sound(move.jack)
+            assert move.on_screen() == FIRST and move.rig.count("playing") == 1
     move.counted()
 
 

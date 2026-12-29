@@ -895,7 +895,7 @@ token is old is dropped.
 | Collecting | `Collecting`: the collections in a row of records, one turning, with the count read. Up to 8 bands all show; from 9 a window of 7 slides along, the bands out of view counted by `+N` at the left and right of "First time only" (S03b, S03c). Steps not yet shown are dropped when the Dial opens | the Dial, when the saved date's facts are read or after 3 s (see the Dial note below) |
 | Dial | `Dial`: the reels, venue, year bars or the now-playing footer | Travel (Select), Bands (Select on a date with two or more bands), Tapes, Random, Sleep, a notice |
 | Bands | `Static` band list (S24): a row per band with its tape count, then BACK | Travel (a band row), or the Dial unchanged (BACK, Stop, Month, 30 s idle) |
-| Travel | `Travel`, then `Landing` once the player reports playback | Playing; the Dial on a knob (the load goes on) or Stop (it is cancelled); Couldn't play after 60 s with no audio |
+| Travel | `Travel`, then `Landing` once the player reports playback | Playing; the Dial on a knob (the load goes on) or Stop (it is cancelled, see "While a show loads" below); Couldn't play after 60 s with no audio |
 | Playing | `Spin`, with `seek` while FFwd or Rewind is held | Paused or Stopped, the Dial, Ambient, Sleep |
 | Paused, Stopped, Ended | `Spin` with that state | Playing, the Dial, Sleep after 60 min |
 | Tapes | `Static` tape list | Travel (choose), or back where it came from |
@@ -911,14 +911,14 @@ token is old is dropped.
   loaded, the year footer is the same for every date: the span of all bands, a bar per year counting shows, dimmed
   neutral bars, the current year amber. A date with shows by two or more bands reads `N BANDS` top right in place of
   `N TAPES`, and Select opens S24: one row per band (its name, `N TAPES` or `1 TAPE`), then BACK, with the highlight
-  on the band the Dial shows. Select, Day or Year on a band row plays that band's best tape (or returns to Playing if
-  it is the show playing); BACK, Stop, Month or 30 s idle return to the Dial with the date unchanged. Hold Select
+  on the band the Dial shows. Select, Day or Year on a band row plays that band's best tape (if it is the show on the
+  screen, see "While a show loads" below); BACK, Stop, Month or 30 s idle return to the Dial with the date unchanged. Hold Select
   still opens the tape list. A refresh during the startup wait can show `Venue unknown` until the venue is read again. The first-run hint shows until the first Select that starts a
   show (`seen_dial_hint`). Select on a date with no show blinks the date twice. A Year press shows `TODAY IN HISTORY`
   for 3 s; a second press on that date goes to the next year with a show. A Day press moves to the next show and does
   not play it. After 30 s idle with a show playing the Dial goes back to Playing and resets to the playing date. It
   does not go back while a chosen show loads: the Dial stays until that show plays or is given up at 60 s (GZ-D-065).
-  Stop stops the player and stays on the Dial.
+  Stop stops the player, cancels a show that loads and stays on the Dial (GZ-D-075).
 - **Year knob (D-641).** One detent moves to the next year with a recording, not the next year of the list; the month
   lands on the first show at or after it, else the last. A turn with too few such years left stops at the last. From a
   year with no recording the next one in the direction turned is one step. At either end nothing moves, and the date
@@ -933,6 +933,19 @@ token is old is dropped.
     There is a 2 px gap between bars up to 37 years; from 38 years the whole footer has none.
   - The chosen year is full amber, at least 3 px high, with the triangle centred on it (an even width rounds left).
     A chosen year outside the span draws no amber and no triangle.
+- **While a show loads (GZ-D-074, GZ-D-075).** A is the show on the screen, B the one chosen after it.
+  - Choosing A again (on the Dial, in the tape list, the band list, Favorites or This day) while it plays or is paused
+    returns to it when nothing else loads. While B may be in the player, loading or cancelled, A is loaded again through
+    Travel, from its first song, and B is dropped. If B failed before it reached the player, A plays on.
+  - A is loaded again as the same tape: by its row when the date has more than one tape, and by its band when that band
+    is not chosen, where the Dial stays. If its row is gone, the band's saved tape plays, else its best.
+  - Stop on the Dial, Travel, Playing or Paused cancels B and stops A.
+  - While B may be on its way to the player, also as tour mode's quiet load, Play/Pause does nothing.
+  - After a load that may have reached the player is cancelled, replaced or fails, Play/Pause on the Dial, Playing,
+    Paused, the tape list, a menu or Info loads A again, and FFwd and Rewind (tap and hold) send nothing, until a show
+    plays. After a cancel, or such a failure (which also stops a playing or paused A), a speaker change stays silent
+    (GZ-D-076). A load that replaced one on its way counts as such a failure when it fails.
+  - B has 60 s from its start on the Dial and in Travel and, as a net, on Playing, Paused and the art.
 - Play/Pause flips the screen at once. FFwd and Rewind taps move the shown track at once and add up. The player gets
   one `jump_to(track)` 0.6 s after the last tap, or when its worker is free. A burst that only ends on the last track
   sends nothing. While a jump runs, a burst is open, or less than 4 s has passed since the newest jump returned, the
@@ -943,7 +956,9 @@ token is old is dropped.
   that sends no seek logs one `sonos fseek: <outcome>` line. The player's position estimate does not see a pause made
   in the Sonos app.
 - `OFFLINE` shows when a show is playing and its position has not moved for over 3 s. It is not judged while a
-  player call is running, nor when the player gives no position.
+  player call is running, nor when the player gives no position. After a speaker change to the box's jack it is not
+  judged until the jack's first sound, for at most 60 s from the end of the change (GZ-D-073). A change that fails and
+  goes back to the jack gets the same wait, and one that succeeds clears a standing `OFFLINE`.
 - Holds: Select with two or more tapes on the date goes to Tapes. Play goes to Random. Day puts the screen to sleep and
   leaves the audio alone. After 60 min with nothing playing the screen sleeps and, on the jack, the audio device is set
   to `null`, as classic does, unless it is already `null` or `pulse`. The labels exist only on the Dial, Playing and Paused or Stopped. Everywhere else every
@@ -962,7 +977,7 @@ token is old is dropped.
 | Notice | Text | Ends |
 | --- | --- | --- |
 | Sonos room not found | `SONOS` / Can't find the room / Playing on this box instead. | 4 s, or any control |
-| Couldn't play | `COULDN'T PLAY` / the date / SELECT tries again · STOP goes back | Select retries; Stop goes to the Dial on that date; Month opens the menu (it returns to the Dial); a date knob goes to the Dial; other buttons do nothing. A show already playing keeps playing. Sound that comes late for the show given up goes to Playing, as from the flight (GZ-D-070); after Stop, Month, a retry or another choice it changes nothing. A date knob gives the show up: its 60 s have run out, so it is cancelled at once on the Dial and later sound changes nothing. Only sound already reported when the knob turns still counts: it plays on the Dial, which goes back to Playing after its 30 s |
+| Couldn't play | `COULDN'T PLAY` / the date / SELECT tries again · STOP goes back | Select retries; Stop goes to the Dial on that date; Month opens the menu (it returns to the Dial); a date knob goes to the Dial; other buttons do nothing. A show already playing keeps playing if the one that failed never reached the player and replaced no load on its way; else Play/Pause loads it again (see "While a show loads"). Sound that comes late for the show given up goes to Playing, as from the flight (GZ-D-070); after Stop, Month, a retry or another choice it changes nothing. A date knob gives the show up: its 60 s have run out, so it is cancelled at once on the Dial and later sound changes nothing. Only sound already reported when the knob turns still counts: it plays on the Dial, which goes back to Playing after its 30 s |
 | No Wi-Fi | `NO WI-FI` / Can't reach the archive / Music resumes on its own | when a retry (every 10 s) works; any control closes it |
 | Rolled back | `UPDATE` / Rolled back / The last update was undone. | 5 s, or any control |
 | Favorite | `FAVORITES` / Favorite added, or Couldn't add it (see "Favorites") | 2 s, or any control |
@@ -1389,6 +1404,17 @@ In `tools/papermoon/`:
 - **GZ-D-071.** A speaker change while a show loads starts that show at its first song on the new speaker. If it never
   reached the player, the earlier show moves with its place. A show is shown as playing only once it has sound.
 - **GZ-D-072.** mpv's stream cache on the box's jack is limited to 64 MiB ahead and 16 MiB behind.
+- **GZ-D-073.** After a speaker change the box's jack counts as loading until its first sound, for at most 60 s. No
+  stall is judged in that time.
+- **GZ-D-074.** Choosing the show on the screen again while another loads loads it again, from its first song and as the
+  same tape, and drops the other. If the other failed before it reached the player, the show plays on.
+- **GZ-D-075.** Stop cancels a show that loads. Play/Pause does nothing while a load may be on its way to the player,
+  and no command shows a late load as playing before it has sound. After the cancel of a load that may have reached the
+  player, Play loads the show on the screen again from its first song.
+- **GZ-D-076.** What was stopped stays stopped: a speaker change after that Stop moves the show silent.
+- **GZ-D-077.** The FLAC badge follows the speaker after every change that succeeds. After one that fails it stays.
+- **GZ-D-078.** With tour mode off, a show that ends by itself is marked ended on every screen, and the screen stays the
+  one it is. This replaces RB3 of show-end, which left an end under the Dial, the tape list, a notice or sleep unmarked.
 
 ## The menus
 
@@ -1433,8 +1459,9 @@ Settings in the paper look.
   `menu`, `settings`, `artist`, `speaker`, `confirm`, `thisday`, `volume` and `favorites`, not Info, Update, a switch or a power screen. Closing redraws the screen the
   menu came from, as it is now. BACK is always last. Holds do nothing in a menu.
 - **Music keeps playing.** Opening, moving in, going back and closing send no player command (except a VOLUME turn, which sets the jack's level). Play/Pause, FFwd and Rew
-  act as on Playing and leave the menu open. On Info they only close it. A track that ends while a menu is open shows
-  when the menu closes.
+  act as on Playing and leave the menu open. On Info they only close it. After a cancelled load, Play/Pause in a menu
+  or on Info loads the show again instead and goes to Travel (see "While a show loads"). A track that ends while a menu
+  is open shows when the menu closes.
 - **Rows.** RANDOM SHOW closes the menu and starts the random trip. TAPES opens the tape list with the Dial's date when
   opened from the Dial, else the playing show's date, and is muted with one tape or none; a tape from another band's row
   shows that band on Travel. VISUALS flips at once and saves `visuals` in `ui.json`, keeping its other keys: off means no
@@ -1458,6 +1485,9 @@ Settings in the paper look.
   playing (silent if it was cancelled), and the screen shows it only once it has sound, with its own track list; the
   60 s count from the start of the load. A failed switch starts it again at 0:00 on the old output. If it never
   reached the player, the earlier show moves as above.
+  On the jack `OFFLINE` waits for the first sound (GZ-D-073). The `FLAC` chip is that of the new output after a change
+  that succeeds, and stays after one that fails (GZ-D-077). With another show in the player than on the screen, a change
+  to a room keeps the chip until that show sounds, and a change to the jack clears it.
 - **Info.** Each value reads on `ui-menu` and shows `...` until known: Wi-Fi name (or `Not connected`), IP, version
   as `gizzstream <tag> (<short commit>)`, and the MAC. A read that fails or takes over 5 s shows `unknown`.
 - **Update.** The worker waits up to 10 s for an IP. With none, the screen says `No network` and the update unit is not
@@ -1485,7 +1515,8 @@ Settings in the paper look.
   `Dec 17: 3 shows` and is muted (`No shows on Dec 17`) when the date has none. It opens S22: one row per show on that
   month and day across the installed bands, oldest first. The row name is the band alone; the value is
   `<year> · <venue>` (a middle dot, U+00B7), or `<year> · ...` until the venue is known.
-  Select plays that show through Travel; the show already playing just returns to Playing. TOUR MODE (after THIS DAY)
+  Select plays that show through Travel; the show already playing just returns to Playing, or is loaded again while
+  another loads (see "While a show loads"). TOUR MODE (after THIS DAY)
   flips at once and saves `tour` in `ui.json`: on, the next show of the same band plays when a show ends, through
   Travel from Playing, Paused or Ambient, and as a quiet load (the screen stays) from the Dial or a menu; Stop,
   a speaker or band change, Restart, Shut down, Wi-Fi setup or Update give a quiet load up. VOLUME (after VISUALS) opens
@@ -1497,6 +1528,11 @@ Settings in the paper look.
   after the end restarts the show from track 1; Rewind and FFwd do nothing. The jack waits at most 10 s for each start
   of sound; a slower load shows Playing only once sound starts and is given up at 60 s (GZ-D-065). The saved track
   after the end is `null`.
+- **The end of a show on every screen (GZ-D-078).** With Tour mode off, jack and Sonos, both looks, a show that ends by
+  itself is marked ended whatever screen is up, and the screen stays. On Playing, Paused and the art it is the Ended
+  screen. The Dial shows no `now playing`, one Play starts the show again from track 1, and the Dial no longer goes back
+  to Playing by itself. The tape list has no playing mark, also when it is opened after the end. After a notice, sleep or
+  a list, the way back shows the end of the show.
 
 The speaker switch, the skip rule and the pre-built frames are also described in `docs/ARCHITECTURE.md`.
 
@@ -1527,7 +1563,8 @@ Menu > FAVORITES. Its second line reads `Hold YEAR to save a show`, `1 show` or 
 - `RANDOM FAVORITE` (with two or more saved): another favorite than the loaded one.
 - `SAVE THIS SHOW` or `REMOVE THIS SHOW`: the show of the screen the menu was opened from.
 - One row per favorite, newest first: the band, then the date and the venue, or how the copy stands: `Waiting to save`,
-  `Saving N%`, `Card is full` or `Streams only`. Choosing the show already playing returns to it.
+  `Saving N%`, `Card is full` or `Streams only`. Choosing the show already playing returns to it, or loads it again
+  while another loads (see "While a show loads").
 - `BACK`.
 
 A favorite of a band that is not chosen plays too. The Dial stays where it was, the menu's TAPES row reads

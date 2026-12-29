@@ -1,0 +1,65 @@
+{
+ "about": "Planted pass of V2, laid over the files of the base: the new test file, and in the older files the kind of change that the spec asks for, a test with a new name among them. It shows that V2 lets them through; the build's real text will differ.",
+ "files": {
+  "test/test_fix_pack_2.py": "\"\"\"The tests of the speaker change, the loads that are replaced or stopped, and the end of a show on every screen.\"\"\"\n",
+  "plans/fix-pack-2/REPORT.md": "# Report: fix-pack-2\n",
+  "timemachine/ui/states.py": [
+   [
+    "        if not self.tape:\n            return\n        if self.play_state == \"play\":\n            self._emit(\"pause\")\n",
+    "        if not self.tape or (self.loading is not None and self._pending.get(\"play\")):\n            return\n        if self.play_state == \"play\":\n            self._emit(\"pause\")\n"
+   ]
+  ],
+  "timemachine/ui/app.py": [
+   [
+    "from timemachine.ui.states import COUNTED, Controller, Tape\n",
+    "from timemachine.ui.states import COUNTED, NO_AUDIO, Controller, Tape\n"
+   ]
+  ],
+  "docs/ARCHITECTURE.md": [
+   [
+    "- **Late sound (GZ-D-070).**",
+    "- **After a change to the jack (GZ-D-073).** No stall is judged before the first sound.\n- **Late sound (GZ-D-070).**"
+   ]
+  ],
+  "docs/CODEMAP.md": [
+   [
+    "- `test_box_memory.py`:",
+    "- `test_fix_pack_2.py`: speaker changes, replaced and stopped loads, the end of a show\n- `test_box_memory.py`:"
+   ]
+  ],
+  "docs/UI.md": [
+   [
+    "- **GZ-D-072.** mpv's stream cache",
+    "- **GZ-D-078.** A show that ends by itself is marked ended on every screen.\n- **GZ-D-072.** mpv's stream cache"
+   ]
+  ],
+  "agents/IMPLEMENTATION.md": [
+   [
+    "### 2026-12-26 box-memory\n",
+    "### 2026-12-28 fix-pack-2\n\nSix faults of the player and the screen are gone.\n\n### 2026-12-26 box-memory\n"
+   ]
+  ],
+  "test/test_paper_release.py": [
+   [
+    "def test_r10_select_on_the_show_playing_leaves_the_load_with_no_limit_until_the_dial(in_paper, way):",
+    "def test_r10_select_on_the_show_playing_loads_it_again(in_paper, way):"
+   ]
+  ],
+  "test/test_box_memory.py": [
+   [
+    "    assert ((\"stop\",) if control == \"stop\" else (\"pause\",)) in move.jack.calls[mark:]\n",
+    "    assert ((\"stop\",) in move.jack.calls[mark:]) == (control == \"stop\")\n"
+   ]
+  ],
+  "test/test_show_end.py": [
+   [
+    "    assert rig.count(\"done\", \"play\") == 1 and rig.count(\"done\", \"pause\") == 1\n\n\ndef test_a_core_idle_that_raises",
+    "    assert rig.count(\"done\", \"play\") == 0 and rig.count(\"done\", \"pause\") == 1\n\n\ndef test_a_core_idle_that_raises"
+   ],
+   [
+    "def test_the_end_under_the_dial_with_tour_off_is_not_marked_and_play_twice_restarts_the_show(tmp_path):",
+    "def test_the_end_under_the_dial_with_tour_off_is_marked_and_play_once_restarts_the_show(tmp_path):"
+   ]
+  ]
+ }
+}

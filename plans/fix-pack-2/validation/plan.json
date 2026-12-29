@@ -1,0 +1,71 @@
+{
+  "contract": "mason-validation/1",
+  "feature": "fix-pack-2",
+  "checks": [
+    {
+      "id": "V1",
+      "title": "pytest over test/ passes offline and runs to its end: test/test_fix_pack_2.py has a passing test for each of R1 to R14 and R17 to R19 and takes at most 60 s alone (R16); none fail, none is skipped, none tries the network, and the older files report no fewer tests than the 10133 of the base, the four that the spec changes judged apart",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/fix-pack-2/validation/v1-fix-pack-2-tests-pass.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V1: no test passed from test/test_fix_pack_2.py"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/fix-pack-2/validation/v1-fix-pack-2-tests-pass.py",
+          "--cases",
+          "plans/fix-pack-2/validation/v1-base-cases.json",
+          "--add",
+          "plans/fix-pack-2/validation/v1-planted-additions.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 1620
+    },
+    {
+      "id": "V2",
+      "title": "Only what the spec allows changed since the base (R15): GD.py, papermoon/, updater.py, sonos.py, the service files, the installer, the tools, the reference pictures, the other documents, the older tests but the four that the spec names and the other plans are untouched; every named number and every text of today is still there; nothing outside plans/ changed outside the release lines",
+      "kind": "script",
+      "run": [
+        "python3",
+        "plans/fix-pack-2/validation/v2-only-allowed-files-change.py"
+      ],
+      "target_free": true,
+      "before": {
+        "expect": "fail",
+        "signature": "V2: 1 of 1 new files are missing"
+      },
+      "after": {
+        "expect": "pass"
+      },
+      "pass_control": {
+        "run": [
+          "python3",
+          "plans/fix-pack-2/validation/v2-only-allowed-files-change.py",
+          "--planted",
+          "plans/fix-pack-2/validation/v2-planted-pass.json"
+        ],
+        "from": "base-output"
+      },
+      "timeout_s": 30
+    },
+    {
+      "id": "H1",
+      "title": "H1 (speaker)",
+      "kind": "human",
+      "human": {
+        "look_at": "After the merge, on unit 1 only (Wi-Fi \"This One\"), never on the gift box. The check takes 5 minutes, plus the first command. You need: to be at the box, headphones or a speaker on the jack, the Sonos room Office, and the login, without sudo. Put the merged program on the box first. On the Mac run `ssh tm1`. On the box run `[ \"$(hostname)\" = tm1 ] && cd ~/gizzstream && git fetch origin && git checkout --detach origin/main && ~/tm-env/bin/pip install -e . -q && ~/tm-env/bin/python -c 'import json,os;p=os.path.expanduser(\"~/.timemachine_options.txt\");d=json.load(open(p));d[\"UPDATE_BRANCH\"]=\"main\";json.dump(d,open(p,\"w\"),indent=1)' && sync`. If it reports an error, stop and say what you see. Then, at the box, choose Settings > Restart; never pull the power. (a) Choose Office as the speaker and play a show for a minute. Press Month, and choose Speaker and then This box. Look at the screen until the sound comes. (b) While that show plays, note its date. Turn to another date and press Select. At once turn a knob one step, so that the Dial comes back while the new show loads. Go back to the first show's date and press Select. If the new show already plays before you press Select, that try does not count: do (b) again. (c) Turn to another date and press Select, at once turn a knob one step, and press Stop. Wait a minute, and look and listen. If the show plays before you press Stop, that try does not count: do (c) again. Record in the build session with `record fix-pack-2 H1 pass` or `record fix-pack-2 H1 fail`.",
+        "pass_when": "(a) No \"offline\" before the sound comes, and the FLAC badge is gone. (b) The first show loads and plays from its first song. (c) Silence, and nothing says that it is playing."
+      }
+    }
+  ]
+}

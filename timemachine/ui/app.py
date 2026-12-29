@@ -39,7 +39,7 @@ from timemachine.ui import settings as ui_settings
 from timemachine.ui.anim import Ambient, Boot, Opening
 from timemachine.ui.input import GpioInput
 from timemachine.ui.prebuild import ArtWarm, Builder, Prebuilt, SceneWarm
-from timemachine.ui.states import COUNTED, Controller, Tape
+from timemachine.ui.states import COUNTED, NO_AUDIO, Controller, Tape
 from timemachine.wifi import setup as wifi_setup
 
 logger = logging.getLogger(__name__)
@@ -267,13 +267,20 @@ class App:
         # While a switch is on its way: the number of the play whose show the screen had when it was asked for (0:
         # no show). ui-app writes it, ui-player takes it. The queued command cannot carry it, as its form is fixed
         self._screen_load = None
-        self._moved = 0  # the number of the last late load that went through a switch; ui-player's alone
+        # ui-player's alone. `_unheard` is set while the jack has given no sound since a speaker change: the time at
+        # which a show that stands still is judged again (GZ-D-073). `_flac` is the badge of the output in use, read
+        # here because a room's answer comes from its player; ui-app takes it with "switched" (GZ-D-077)
+        self._unheard = None
+        self._flac = False
         self._volume_set = False
         self._volume_want = None  # the newest level the controller asked for; written by ui-app, read by ui-menu
         self._volume_done = None  # the level ui-menu last put on the player; None until the first set
         self._adapter = None
         self._tape = None  # the tape object that is loaded, which a switch loads again in the new player
         self._tape_load = 0  # the number of the play that loaded it
+        # ui-player's: the number of the last play that touched the player. When it is not `_tape_load`, a load that
+        # failed may have taken the show on the screen out of the player
+        self._inserted = 0
         self._jack = None  # the one jack player of the process; never closed
         self._speaker_name = ""  # the output in use: a room's name, or "" for the jack
         self._rooms = {}  # name -> speaker of the latest search, for a switch to a room
@@ -455,9 +462,9 @@ class App:
         elif kind == "fav_saved":
             c.on_fav_saved(*a)
         elif kind == "player_error":
-            c.on_player_error()
+            c.on_player_error(reached=self._inserted != self._tape_load)
         elif kind == "no_wifi":
-            c.on_no_wifi()
+            c.on_no_wifi(reached=self._inserted != self._tape_load)
         elif kind == "done":
             c.call_done(*a)
         elif kind == "position":
@@ -487,7 +494,9 @@ class App:
             # Read here, not sent: the message has a fixed shape. ui-player sets `_source` before it posts.
             # `_source` is that of the player's show, which says nothing of another one that is still on the screen
             other = c.tape is not None and c.tape.load != self._tape_load
-            c.on_switched(*a, saved=None if other else self._source == "the card")
+            # A room's badge is that of the show it was given, so it says nothing of another one. The jack's is none
+            c.on_switched(*a, saved=None if other else self._source == "the card",
+                          flac=None if other and a[1] else self._flac)
         elif kind == "output":
             c.on_output(*a)
         elif kind == "rolled_back":
@@ -754,9 +763,12 @@ class App:
     def execute(self, item):
         """One item of the work queue, as ui-player runs it. A counted command is reported when it returns."""
         name, *args = item
-        # A newer play replaces the late one: only its count is closed. With a switch on its way the late load is
-        # that switch's to report, as it has to be heard on the new speaker first
-        if name in COUNTED and (name == "play" or (self._screen_load is None and not self._silent_after_switch())):
+        # A newer play replaces the late one: only its count is closed. Another command ends its wait only when it has
+        # sound or was cancelled, so that no silent show is shown as playing (GZ-D-075). With a switch on its way the
+        # late load is that switch's to report, as it has to be heard on the new speaker first
+        late = self._late
+        if name == "play" or (name in COUNTED and late is not None and self._screen_load is None
+                              and (late[0] < self._cancelled or self._jack_sounds())):
             self._settle(show=name != "play")
         try:
             getattr(self, "_do_" + name)(*args)
@@ -771,13 +783,6 @@ class App:
     def _jack_sounds(self):
         """True when the jack has sound. A property that cannot be read counts as silent."""
         return not self._adapter.is_sonos and self._adapter._prop("core-idle") is False
-
-    def _silent_after_switch(self):
-        """True when the late load went through a speaker change, is still wanted and has no sound. A Stop or a
-        Pause must not settle it: it would be on the screen as playing, in silence (GZ-D-071). `_idle`, a newer play
-        or the give-up closes it."""
-        late = self._late
-        return late is not None and late[0] == self._moved and late[0] >= self._cancelled and not self._jack_sounds()
 
     def _settle(self, show=True):
         """End the wait of a late load: it shows as playing unless a cancel came after it, and its count is closed."""
@@ -827,7 +832,14 @@ class App:
             venue = tape.venue()
         if self.favorites is not None:
             self.favorites.set_source(tape, entry, self._room_address(adapter), down)
-        adapter.insert_tape(tape)
+        try:
+            adapter.insert_tape(tape)
+        except Exception:
+            # The jack has cleared its list by now. A room has only if it no longer knows what its queue holds
+            if not adapter.is_sonos or getattr(adapter.player, "_must_reload", False):
+                self._inserted = made
+            raise
+        self._inserted = made
         # A room queues fewer tracks than the archive lists (set breaks): the screen counts the player's own
         titles = titles_of(getattr(adapter, "player", None)) or titles
         flac = adapter.is_sonos and adapter.lossless()  # only after the load: it is what the room was given
@@ -836,6 +848,7 @@ class App:
         self._playing = (tape.identifier, venue, iso)
         self._tape, self._removed = tape, None
         self._tape_load = made
+        self._unheard = None  # a new show is judged by its own load, not by the change before it
         self._unsettled.clear()
         self._source = self._source_of(tape, adapter)
         self._log_source(tape)
@@ -1001,6 +1014,9 @@ class App:
         other = screen_load is not None and screen_load != self._tape_load
         if other:
             track, pos, play_state = 0, 0.0, "stop" if self._tape_load < self._cancelled else "play"
+        # A load that failed took the show out of the player, and the command may have left before the screen knew
+        if self._inserted != self._tape_load:
+            play_state = "stop"
         old, previous = self._adapter, self._speaker_name
         tape, old_titles = self._tape, titles_of(self._adapter.player)
         self._swapping = True
@@ -1063,6 +1079,12 @@ class App:
             # player's show is not the screen's. A report that went out just before the switch was asked for is read
             # ahead of this one: the screen has that show then, and takes its new list and place from here
             keeps = not ok or (other and (self._late is not None or self._tape_load < self._cancelled))
+            used = self._adapter  # the new player, or the old one after a failure
+            self._flac = used.is_sonos and used.lossless()
+            # The jack can take far longer than `_restore` waited for its first sound, and a late load has its own wait
+            silent = (not used.is_sonos and tape is not None and self._late is None and started is False
+                      and play_state in ("play", "pause"))
+            self._unheard = self.clock() + NO_AUDIO if silent else None
             self._post(("switched", ok, target if ok else previous, previous, () if keeps else titles,
                         None if keeps else mapped))
             self._swapping = False
@@ -1075,7 +1097,6 @@ class App:
         if self._late is None:
             return
         made, shown = self._late
-        self._moved = made
         adapter = self._adapter
         self._late = (made, dataclasses.replace(
             shown, titles=titles_of(adapter.player) or shown.titles, room=self._room_name(adapter),
@@ -1245,6 +1266,11 @@ class App:
             elif self._playing is not None:
                 adapter = self._adapter
                 position, duration, read_at = adapter.progress()
+                if self._unheard is not None:
+                    if self.clock() >= self._unheard or self._jack_sounds():
+                        self._unheard = None
+                    else:  # no place to judge yet: a stall is counted from the sound on
+                        position = duration = None
                 self._post(("position", position, duration, read_at, adapter.track_index()))
                 self._ask_venue()
             found, changed = self._updater, False

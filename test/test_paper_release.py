@@ -864,29 +864,30 @@ def test_r10_a_screen_left_up_past_60_s_drops_the_load_at_once_when_it_closes(in
 
 @LOOKS
 @pytest.mark.parametrize("way", ("dial", "tapes"))
-def test_r10_select_on_the_show_playing_leaves_the_load_with_no_limit_until_the_dial(in_paper, way):
-    for end in ("its sound", "a knob"):
+def test_r10_select_on_the_show_playing_loads_it_again_with_its_own_60_s(in_paper, way):
+    for end in ("its sound", "its limit"):
         rig = dial_during_a_load(in_paper)
-        want = rig.ctl.loading
+        other = rig.ctl.loading
         rig.after(35)  # 40 s
         rig.go_to(MENU_TWO)
         if way == "tapes":
             rig.hold("select")
-        rig.press("select")
-        assert rig.ctl.state == "playing" and rig.ctl.tape.date.isoformat() == MENU_TWO
         rig.commands()
-        rig.after(60)
-        assert rig.ctl.loading == want and not message_up(rig) and sent(rig) == []
+        rig.press("select")
+        want = rig.ctl.loading
+        assert rig.ctl.state == "travel" and (want.iso, want.tape, want.quiet) == (MENU_TWO, 0, False)
+        assert [command[:2] for command in sent(rig)] == [("cancel_play",), ("play", MENU_TWO)]
+        sound(rig, other)  # the other show's sound changes nothing
+        rig.after(59)
+        assert rig.ctl.state == "travel" and rig.ctl.loading == want and not message_up(rig)
         if end == "its sound":
             sound(rig, want)
-            assert rig.ctl.tape.date.isoformat() == OTHER and rig.ctl.play_state == "play"
+            rig.after(0.25)
+            assert rig.ctl.state == "playing" and rig.ctl.tape.date.isoformat() == MENU_TWO
+            assert rig.ctl.loading is None and rig.ctl.play_state == "play"
         else:
-            rig.ctl.on_player_error()  # nothing of it is shown here
-            assert rig.ctl.loading == want and not message_up(rig)
-            rig.turn("day", 1)
-            rig.after(0)
-            assert rig.ctl.state == "dial" and rig.ctl.loading is None and rig.ctl.play_state == "stop"
-            assert sent(rig) == [("cancel_play",), ("stop",)]
+            rig.after(1)
+            assert rig.ctl.state == "cantplay" and message_up(rig)
 
 
 def choose_another(rig):

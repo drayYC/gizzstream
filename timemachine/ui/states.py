@@ -309,10 +309,13 @@ class Controller:
     def on_rolled_back(self):
         self._queued.append(("rollback", ""))
 
-    def on_no_wifi(self):
-        """A load found no network: S19 over the load, which is tried again every 10 s."""
+    def on_no_wifi(self, reached=False):
+        """A load found no network: S19 over the load, which is tried again every 10 s. `reached`: it failed with the
+        player already touched."""
+        if reached or (self._lost and self._pending.get("play", 0) <= 1):
+            self._lose_to_failure()
         if self.loading and self.loading.quiet:
-            self._give_up_tour()
+            self._give_up_tour(failed=True)
         elif self.state == "travel" and self.loading:
             self._show_notice("nowifi", self.clock(), left="dial")
             self._retry_at = self.clock() + RETRY_EVERY
@@ -429,7 +432,7 @@ class Controller:
             return
         now = self.clock()
         quiet = self.loading.quiet
-        self.loading = None
+        self.loading, self._lost = None, False
         self.tape, self.play_state = tape, "play"
         self.track, self._pos, self._dur, self._read_at = track, 0.0, None, now
         self._player_track, self._end_told = track, False  # a track of the old show must not count for this one
@@ -522,6 +525,14 @@ class Controller:
             self._post_play(self.clock(), bump=True)
         elif self.tape and (self.state in menus.LEVELS or (self.state == "notice" and self._notice.kind == "fav")):
             self.play_state = "ended"  # the origin is drawn from this when the menu or the notice closes
+        elif not self.tour and self._playing() and not self._player_stopping():
+            # The screen stays. Every way back to the show is drawn from this fact (GZ-D-078).
+            self.play_state = "ended"
+            if self.state == "dial":
+                self._post_dial(hot=self._hot, direction=self._direction, settled=self._settled)
+            elif self.state == "tapes":
+                self._tapes = self._tapes._replace(playing=None)
+                self._post_tapes()
 
     def _tour_pick(self):
         """`(iso, shownum)` of the show TOUR MODE plays now that the show ended, or None. Only a show that ended by
@@ -565,16 +576,13 @@ class Controller:
             s = self.menus.origin
         return s == "dial"
 
-    def _give_up_tour(self, stop=True):
+    def _give_up_tour(self, stop=True, failed=False):
         """Drop a quiet load without a word: the box stays Ended. `cancel_play` skips plays still queued; one already
         on ui-player (`_pending`) still runs, so `stop` follows it on the same FIFO. A caller that stops anyway
-        passes `stop=False`. A no-op when no quiet load runs."""
+        passes `stop=False`, and `failed` is that of `_drop_load`. A no-op when no quiet load runs."""
         if self.loading is None or not self.loading.quiet:
             return
-        reached = bool(self._pending.get("play"))
-        self.loading = None
-        self._emit("cancel_play", counted=False)
-        if reached and stop:
+        if self._drop_load(failed) and stop:
             self._emit("stop")
         self._labels = self._labels_for(self.state)  # with no load running the show can be saved again
         if self.state == "dial":
@@ -590,9 +598,12 @@ class Controller:
                 self._enter("playing" if want == "play" else "paused")
                 self._post_play(self.clock(), bump=True)
 
-    def on_player_error(self):
+    def on_player_error(self, reached=False):
+        """A load failed. `reached`: with the player already touched."""
+        if reached or (self._lost and self._pending.get("play", 0) <= 1):
+            self._lose_to_failure()
         if self.loading and self.loading.quiet:
-            self._give_up_tour()
+            self._give_up_tour(failed=True)
         elif self.state == "travel":
             self._cant_play(self.clock())
 
@@ -662,6 +673,12 @@ class Controller:
                 self._cant_play(now)
             else:
                 self._cancel_load()
+        elif self.loading and self.state in PLAYING_SCREENS and now - self.loading.started >= NO_AUDIO:
+            # A load chosen and then left for the show on the screen has no other limit here
+            self._close_ambient(now)
+            self._cancel_load()
+            self._enter("playing" if self.play_state == "play" else "paused")
+            self._post_play(now, bump=True)
         if self._next_save is not None and now >= self._next_save and not self._player_stopping():
             self._next_save = now + SAVE_EVERY
             self._emit("save", counted=False)
@@ -737,6 +754,8 @@ class Controller:
         self.offline, self._known, self._last_pos, self._last_move = False, False, None, 0.0
         self._last_view, self._last_post, self._last_seek = None, 0.0, None
         self._last_art = None
+        # True when the player may no longer have the show on the screen: it is loaded again, never resumed
+        self._lost = False
 
     def _emit(self, name, *args, counted=True):
         self._commands.append((name, *args))
@@ -813,8 +832,7 @@ class Controller:
             self._open_bandpick()
             return
         if (self.tape and not self.tape.foreign and (m.date, m.shownum) == (self.tape.date, self.tape.shownum)
-                and self._playing()):
-            self._back_to_playing(now)
+                and self._chosen_again(now)):
             return
         self._start_travel(m.fmtdate(), m.shownum, now)
 
@@ -838,10 +856,16 @@ class Controller:
         self._post_dial(settled=True)
 
     def _dial_stop(self, e, now):
+        """Stop ends the show and any load (GZ-D-075). With no show the player is stopped only for a play that may
+        reach it."""
         self._give_up_tour(stop=False)  # the stop below follows the in-flight play on ui-player
-        if self.tape:
+        loading = self.loading is not None
+        pending = loading and self._drop_load()
+        if self.tape or pending:
             self._emit("stop")
+        if self.tape:
             self.play_state = "stop"
+        if self.tape or loading:
             self._labels = self._labels_for("dial")
             self._post_dial(hot=self._hot, settled=self._settled)
 
@@ -850,6 +874,32 @@ class Controller:
         self._dial_to_show()
         self._enter("playing" if self.play_state == "play" else "paused")
         self._post_play(now, bump=True)
+
+    def _chosen_again(self, now):
+        """The show on the screen was chosen (GZ-D-074). False: it is loaded as any other choice. This acts, so a
+        caller asks it only after it knows that the choice is that show."""
+        chosen = self.loading is not None and not self.loading.quiet
+        if self._lost or (chosen and self._pending.get("play")):
+            self._load_again(now)  # the player has, or may be taking, another show
+            return True
+        if not self._playing():
+            return False
+        if chosen:
+            self._cancel_load()  # it failed before it reached the player, so this show plays on
+        self._back_to_playing(now)
+        return True
+
+    def _load_again(self, now):
+        """Load the show on the screen once more, from its first song: the same tape, by its row when the date has
+        more than one, else by its band when that names what the date's list does not. The Dial is not moved to a
+        show of a band that is not chosen."""
+        t = self.tape
+        self._dial_to_show()
+        iso = t.date.isoformat()
+        rows = self.model.snap.tapes.get(iso, 1)
+        there = not t.foreign and 0 <= t.index < rows
+        self._start_travel(iso, t.shownum, now, tape=t.index if there and rows > 1 else None,
+                           band="" if there else t.collection)
 
     def _dial_to_show(self):
         """Set the Dial to the loaded show. A show of a band that is not chosen has no place there: the Dial stays."""
@@ -892,8 +942,11 @@ class Controller:
             self._post(trip)
             return
         self.loading = Loading(iso, shownum, now, tape, False, band)
-        if old is not None and not same:
-            self._emit("cancel_play", counted=False)  # the old show must not start behind the new one
+        if old is not None:
+            if not same:
+                self._emit("cancel_play", counted=False)  # the old show must not start behind the new one
+            if self._pending.get("play"):
+                self._lose()  # the replaced play, or the first try of this one, may be in the player
         self._enter("travel")
         self._emit_play()
         self._post(trip)
@@ -917,15 +970,41 @@ class Controller:
         self._enter("dial")
         self._post_dial(settled=True)
 
-    def _cancel_load(self):
-        """Give up the load. The player is stopped only if the play may have reached it (still in flight): one that
-        failed before it started has nothing to stop, and a stop would end audio that is not this load's."""
-        reached = bool(self._pending.get("play"))
+    def _lose(self):
+        """The player may no longer have the show on the screen. A skip and its check were meant for that show."""
+        self._lost = True
+        self._burst, self._verify_at = None, None
+
+    def _lose_to_failure(self):
+        """A load failed with the player already touched, or after an earlier one may have taken the show out of it, so
+        the show on the screen is not known to play any more. A room may go on with what it had, and a replaced load may
+        have reached the player late, so a stop goes out, but not behind a later play, which it would silence."""
+        self._lose()
+        if self.play_state not in ("play", "pause"):
+            return
+        if self._pending.get("play", 0) <= 1:  # the failed one is counted until its "done" is read
+            self._emit("stop")
+        self.play_state = "stop"
+        if self.state == "dial":
+            self._post_dial(hot=self._hot, direction=self._direction, settled=self._settled)
+
+    def _drop_load(self, failed=False):
+        """Take the load away. True when its play may still be on its way. `failed`: the play has reported an error,
+        which has already said whether the player was touched."""
+        pending = bool(self._pending.get("play"))
         self.loading = None
-        if reached or not self.tape:  # else an earlier show still plays: its state and now-playing info stand
-            self.play_state = "stop"
         self._emit("cancel_play", counted=False)
-        if reached:
+        if pending and not failed:
+            self._lose()
+        return pending
+
+    def _cancel_load(self):
+        """Give up the load. The player is stopped only if the play may have reached it: one that failed before it
+        did has nothing to stop, and a stop would end audio that is not this load's."""
+        self._drop_load()
+        if self._lost or not self.tape:  # else an earlier show still plays: its state and now-playing info stand
+            self.play_state = "stop"
+        if self._lost:
             self._emit("stop")
         if self.state == "dial":
             self._labels = self._labels_for("dial")
@@ -950,7 +1029,8 @@ class Controller:
 
     def _leave_cant_play(self):
         """Stop and Month: the Dial is left on the date that failed. `_cancel_load` clears `loading`, and with it the
-        date the failed load named, so the model is set first; a show that was playing before it keeps playing."""
+        date the failed load named, so the model is set first. A show that was playing before keeps playing only if the
+        failed load never reached the player and replaced none on its way; else it is stopped."""
         if self.loading and not self._foreign(self.loading.iso, self.loading.band):
             self.model.set_date(datetime.date.fromisoformat(self.loading.iso), self.loading.shownum)
         self._cancel_load()
@@ -1034,9 +1114,18 @@ class Controller:
         if self.state in ("playing", "paused", "ambient"):
             self._post_play(now)
 
+    def _coming(self):
+        """True while a load may be on its way to the player. A cancelled one is not, even while its play still runs."""
+        return self.loading is not None and bool(self._pending.get("play"))
+
     def _toggle(self, e, now, show=True):
-        """Play or pause. `show` False is a menu's: the command goes out and the facts change, the screen stays."""
-        if not self.tape:
+        """Play or pause. `show` False is a menu's: the command goes out and the facts change, the screen stays.
+        Nothing is sent while a load is on its way (GZ-D-075). When the player may not have the show on the screen
+        any more, that show is loaded again, from a menu too."""
+        if not self.tape or self._coming():
+            return
+        if self._lost:
+            self._load_again(now)
             return
         if self.play_state == "play":
             self._emit("pause")
@@ -1058,6 +1147,8 @@ class Controller:
         if not self.tape:
             return
         self._give_up_tour(stop=False)  # the stop below follows the in-flight play on ui-player
+        if self.loading is not None:
+            self._drop_load()
         self._emit("stop")
         self.play_state = "stop"
         self._burst = None
@@ -1065,7 +1156,7 @@ class Controller:
         self._post_play(now, bump=True)
 
     def _tap_skip(self, e, now, show=True):
-        if not self.tape:
+        if not self.tape or self._lost:  # the player may have another show: a skip would move that one
             return
         b = self._burst
         if b is None:
@@ -1095,7 +1186,7 @@ class Controller:
             self._emit("jump_to", self._target(b))
 
     def _seek(self, e, now):
-        if not self.tape or self._pending.get("seek"):
+        if not self.tape or self._lost or self._pending.get("seek"):
             return
         delta = SEEK_AHEAD if e.control == "ffwd" else SEEK_BACK
         self._emit("seek", delta)
@@ -1136,6 +1227,8 @@ class Controller:
         playing = (t.index if t and not t.foreign and t.date.isoformat() == iso and 0 <= t.index < len(ids)
                    else None)
         sel = 0 if playing is None else playing
+        if self.play_state == "ended" and not self.tour:
+            playing = None  # a show that is over is not marked, and the highlight still starts on it
         rows = self.tape_rows(iso) if self.tape_rows is not None else None
         rows = rows if rows is not None and len(rows) == len(ids) else None
         self._tapes = TapeList(iso, ids, sel, left, playing, rows)
@@ -1161,14 +1254,20 @@ class Controller:
         t = self._tapes
         if t.sel >= len(t.ids):
             self._tapes_close(e, now)
-        elif t.sel == t.playing and self._playing():
-            self._back_to_playing(now)
-        else:
+        elif not (t.sel == t.playing and self._chosen_again(now)):
             self.model.set_date(datetime.date.fromisoformat(t.iso))
             self._start_travel(t.iso, 0, now, tape=t.sel)
 
     def _tapes_close(self, e, now):
         self._return(self._tapes.left, now)
+
+    def _load_lost(self, e, now):
+        """Play/Pause on a screen where it has nothing to pause: it loads the show on the screen again when the player
+        may not have it. False: nothing was done."""
+        if e is None or e.control != "play_pause" or not (self.tape and self._lost) or self._coming():
+            return False
+        self._load_again(now)
+        return True
 
     # ---- Bands (S24): the choice among the bands that played a date
 
@@ -1205,10 +1304,8 @@ class Controller:
         date = datetime.date.fromisoformat(b.iso)
         if b.sel >= len(b.artists):
             self._bandpick_close(e, now)
-        elif (self.tape and not self.tape.foreign and (date, b.sel) == (self.tape.date, self.tape.shownum)
-              and self._playing()):
-            self._back_to_playing(now)
-        else:
+        elif not (self.tape and not self.tape.foreign and (date, b.sel) == (self.tape.date, self.tape.shownum)
+                  and self._chosen_again(now)):
             self.model.set_date(date, b.sel)
             self._start_travel(b.iso, b.sel, now)
 
@@ -1876,9 +1973,7 @@ class Controller:
         elif item.key[0] == "this":
             self._emit_save(*item.show, self.menus.origin)
         elif item.key[0] == "fav":
-            if item.show == self._loaded_show() and self._playing():
-                self._back_to_playing(now)
-            else:
+            if not (item.show == self._loaded_show() and self._chosen_again(now)):
                 self._play_favorite(*item.show, now)
         elif item.key[0] == "random":
             pool = [i.show for i in self._listed if i.key[0] == "fav" and i.show != self._loaded_show()]
@@ -2019,8 +2114,7 @@ class Controller:
             return
         iso, shownum, artist = self._this_day[self.menus.at("thisday")]
         t = self.tape
-        if t and (t.date.isoformat(), t.collection) == (iso, artist) and self._playing():
-            self._back_to_playing(now)
+        if t and (t.date.isoformat(), t.collection) == (iso, artist) and self._chosen_again(now):
             return
         self.model.set_date(datetime.date.fromisoformat(iso), shownum)
         self._start_travel(iso, shownum, now)
@@ -2186,13 +2280,18 @@ class Controller:
         self._enter("switching")
         self._post(ListMenu("Speaker", shown, sel, acc, self._speaker_current(shown), data=data))
 
-    def on_switched(self, ok, output, previous, titles=(), track=None, saved=None):
+    def on_switched(self, ok, output, previous, titles=(), track=None, saved=None, flac=None):
         """The switch came back. Done: the notice names the room (or this box), then the screen the menu came from.
         Failed: the old output plays on, and the notice leads back to S16 so another row can be tried.
         `titles` is the new player's own track list and `track` the place in it; they replace the screen's even when
         the screen has moved on, because the player has changed whichever screen this report finds. The same goes
-        for `saved`, whether the new player reads the card; None when the caller does not say."""
+        for `saved`, whether the new player reads the card, and for `flac`, the badge of the new output; None when
+        the caller does not say."""
         self._end_told = False  # the player restarted, whichever screen this report finds
+        if ok and not output:
+            self.offline = False  # the jack counts as loading from here on (GZ-D-073)
+        if ok and self.tape and flac is not None:
+            self.tape = replace(self.tape, flac=flac)
         if ok and self.tape and saved is not None:
             self.tape = replace(self.tape, saved=saved)
         if ok and self.tape and titles:
@@ -2274,7 +2373,8 @@ class Controller:
             self.renderer.wake(shown[-1])
 
     def _info_close(self, e, now):
-        self._return(menus.parent("info", self._paper), now)
+        if not self._load_lost(e, now):
+            self._return(menus.parent("info", self._paper), now)
 
     def _step_screens(self, now):
         """Timers of the screens above: notices, the tape list, sleep, the notices waiting, ambient."""
@@ -2349,7 +2449,7 @@ Controller.PRESS = {
     "notice": {c: "_notice_close" for c in CONTROLS},
     "sleep": {c: "_wake" for c in CONTROLS},
     "tapes": {"select": "_tapes_choose", "day": "_tapes_choose", "year": "_tapes_choose", "stop": "_tapes_close",
-              "month": "_tapes_close"},
+              "month": "_tapes_close", "play_pause": "_load_lost"},
     "bandpick": {"select": "_bandpick_choose", "day": "_bandpick_choose", "year": "_bandpick_choose",
                  "stop": "_bandpick_close", "month": "_bandpick_close"},
     # The levels of the menu. Update takes a control only once its last text shows; Switching and Power take none.

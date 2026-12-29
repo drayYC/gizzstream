@@ -855,11 +855,15 @@ def test_stop_during_a_slow_load_stops_the_jack_and_shows_no_late_playing(tmp_pa
     assert rig.count("done", "play") == 1 and rig.count("done", "stop") == 1
 
 
-def test_a_failing_command_after_a_late_load_still_counts_once(tmp_path):
+def test_a_failing_command_leaves_a_silent_late_load_which_still_counts_once(tmp_path):
     rig = slow_rig(tmp_path, None)
     rig.select(FIRST)
     rig.jack.pause = lambda: 1 / 0
     rig.app.execute(("pause",))
+    rig.pump()
+    assert rig.count("done", "play") == 0 and rig.count("done", "pause") == 1  # no sound: the load stays late
+    rig.jack.sound_at = rig.jack.clock()  # the sound comes late
+    rig.app._idle()
     rig.pump()
     assert rig.count("done", "play") == 1 and rig.count("done", "pause") == 1
 
@@ -1205,17 +1209,17 @@ def test_the_end_under_a_menu_or_ambient_with_tour_off_marks_the_show_ended(tmp_
         assert rig.ctl.state == "paused"
 
 
-def test_the_end_under_the_dial_with_tour_off_is_not_marked_and_play_twice_restarts_the_show(tmp_path):
+def test_the_end_under_the_dial_with_tour_off_is_marked_and_play_once_restarts_the_show(tmp_path):
     rig = Rig(tmp_path)
     rig.position(2)
     open_dial_over(rig)
     rig.idle()
-    assert rig.ctl.state == "dial" and rig.ctl.play_state == "play" and rig.plays() == []
-    rig.press("play_pause")  # pauses
+    assert rig.ctl.state == "dial" and rig.ctl.play_state == "ended" and rig.plays() == []
     rig.press("play_pause")  # resumes: the adapter sees the end
     rig.pump()
+    assert rig.ctl.play_state == "play"
     assert rig.jack.named("_set_property") == [("_set_property", "playlist-pos", 0)]
-    assert rig.jack.named("pause") and len(rig.jack.named("play")) == 2
+    assert not rig.jack.named("pause") and len(rig.jack.named("play")) == 2
 
 
 @pytest.mark.parametrize("screen", ["menu", "dial", "ambient"])
